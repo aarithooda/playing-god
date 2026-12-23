@@ -14,6 +14,8 @@ interface CollisionEffectsLayerProps {
 }
 
 const SPRAY_COUNT = 420;
+/** A destroyed body is drawn on what is left of it, which is much smaller than what blew up. */
+const DESTROYED_SCALE = 3.5;
 const UP = new Vector3(0, 1, 0);
 const FORWARD = new Vector3(0, 0, 1);
 
@@ -105,7 +107,7 @@ const Burst: React.FC<{ effect: CollisionEffectInput; transform: RenderTransform
     const size = (effect.anchorBodyId ? displayPositions.radiusOf(effect.anchorBodyId) : undefined) ?? effect.anchorRadiusM / transform.metersPerUnit;
     const lift = effect.allAround ? 0 : size;
     node.position.set(anchor[0] + dir.x * lift, anchor[1] + dir.y * lift, anchor[2] + dir.z * lift);
-    node.scale.setScalar(size);
+    node.scale.setScalar(effect.allAround ? size * DESTROYED_SCALE : size);
     oriented.current?.quaternion.setFromUnitVectors(UP, dir);
     spray.uniforms.uAge!.value = age;
     spray.uniforms.uReach!.value = 3.2 * effect.strength;
@@ -114,7 +116,7 @@ const Burst: React.FC<{ effect: CollisionEffectInput; transform: RenderTransform
       const t = Math.min(1, age * 1.7);
       ring.current.quaternion.setFromUnitVectors(FORWARD, dir);
       ring.current.scale.setScalar(0.2 + 2.6 * effect.strength * (1 - (1 - t) ** 3));
-      (ring.current.material as MeshBasicMaterial).opacity = 0.55 * (1 - t) ** 1.5;
+      (ring.current.material as MeshBasicMaterial).opacity = 0.35 * (1 - t) ** 2;
     }
     if (flash.current) {
       const t = Math.min(1, ageS / 0.9);
@@ -129,13 +131,13 @@ const Burst: React.FC<{ effect: CollisionEffectInput; transform: RenderTransform
         <points geometry={geometry} material={spray} raycast={() => undefined} frustumCulled={false} />
       </group>
       <mesh ref={ring} raycast={() => undefined}>
-        <ringGeometry args={[0.86, 1, 64]} />
+        <ringGeometry args={[0.965, 1, 96]} />
         <meshBasicMaterial color="#ffd9a0" transparent opacity={0} side={DoubleSide} depthWrite={false} blending={AdditiveBlending} />
       </mesh>
       <sprite ref={flash} raycast={() => undefined}>
         <spriteMaterial map={glowTexture()} transparent opacity={0} depthWrite={false} depthTest={false} blending={AdditiveBlending} />
       </sprite>
-      <Html center pointerEvents="none" style={{ pointerEvents: 'none', fontSize: '10px', color: '#c8d1dc', whiteSpace: 'nowrap', transform: 'translateY(-34px)' }}>
+      <Html center pointerEvents="none" style={{ pointerEvents: 'none', fontSize: '10px', color: '#c8d1dc', whiteSpace: 'nowrap', transform: 'translateY(-64px)' }}>
         {/* data-* mirror what is drawn so a browser test can read it */}
         <span ref={label} data-testid="collision-effect-label" data-event-id={effect.eventId} data-anchor={effect.anchorBodyId ?? ''} data-state="waiting" style={{ display: 'none' }}>
           {effect.label}

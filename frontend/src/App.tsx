@@ -140,6 +140,7 @@ export default function App() {
       onAxesChange={setShowAxes}
       onGridChange={setShowGrid}
       onScopeInvalid={onScopeInvalid}
+      onReconnected={onScopeInvalid}
       onBusyWriteChange={setWritePending}
     />
     </>

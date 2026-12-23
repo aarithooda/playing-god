@@ -47,6 +47,8 @@ export interface SimulationOptions {
   initialSpeedExp?: number;
   /** The backend refused because this universe is gone, inactive or the activation epoch is stale: resync the scope. */
   onScopeInvalid?: (error: ApiError) => void;
+  /** The backend answers again after it did not: it may have restarted, which moves the activation epoch. */
+  onReconnected?: () => void;
   /** True while a non-step write (edit, create, delete, reset) is in flight: the universe must not be switched. */
   onBusyWriteChange?: (pending: boolean) => void;
   /** The simulation-speed slider moved (so the owner can keep it across a universe switch). */
@@ -107,6 +109,8 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
   const pendingWrites = useRef(0);
   const onScopeInvalidRef = useRef(options.onScopeInvalid);
   onScopeInvalidRef.current = options.onScopeInvalid;
+  const onReconnectedRef = useRef(options.onReconnected);
+  onReconnectedRef.current = options.onReconnected;
   const onBusyRef = useRef(options.onBusyWriteChange);
   onBusyRef.current = options.onBusyWriteChange;
   const onSpeedRef = useRef(options.onSpeedExpChange);
@@ -259,22 +263,23 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
     };
   }, [load]);
 
-  // Health polling (/healthz), infrequent by design.
+  // Health polling (/healthz), infrequent by design; more often while the backend is away.
   useEffect(() => {
     let cancelled = false;
+    let wasDown = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const check = async () => {
-      try {
-        const ok = await client.health();
-        if (!cancelled) setHealth(ok ? "ok" : "down");
-      } catch {
-        if (!cancelled) setHealth("down");
-      }
+      const ok = await client.health().catch(() => false);
+      if (cancelled) return;
+      setHealth(ok ? "ok" : "down");
+      if (ok && wasDown) onReconnectedRef.current?.();
+      wasDown = !ok;
+      timer = setTimeout(check, ok ? healthPollMs : Math.min(healthPollMs, 2_000));
     };
     void check();
-    const id = setInterval(check, healthPollMs);
     return () => {
       cancelled = true;
-      clearInterval(id);
+      clearTimeout(timer);
     };
   }, [client, healthPollMs]);
 

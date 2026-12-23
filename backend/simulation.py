@@ -17,7 +17,7 @@ Model (decisions D-007, D-008, D-010; evidence in context/PHYSICS_SPIKE.md):
   StepTimeoutError and takes the same rollback path, so a timed-out step advances nothing. The engine is rebuilt from
   the saved state, so the replay uses a different internal step grid (same physics, not bitwise identical).
 - Structural edits (add/remove/patch) re-select IAS15 so no stale predictor state survives.
-- State is in-memory, single process, lost on restart; every mutation (and every step) is serialized by one lock.
+- State is in memory, single process; backend/storage.py saves it to disk and loads it at the next start. Every mutation (and every step) is serialized by one lock.
 - One instance is one universe's engine (backend/universes.py owns many). A mutation takes an optional `guard`
   callable, invoked right after the lock is taken and again immediately before the change is published; it raises to
   refuse (universe inactive, stale activation epoch, stale revision). A refusal at the second point rolls the
@@ -26,13 +26,13 @@ Model (decisions D-007, D-008, D-010; evidence in context/PHYSICS_SPIKE.md):
 - Reads never wait for that lock: `snapshot()` returns the last *committed* state, published at the end of every
   successful mutation or step, so a long or stuck step can neither block nor tear a read. Mutations wait for the
   lock only a bounded time (`lock_wait_s`) and then fail with SimulationBusyError (HTTP 503) instead of hanging.
-- Collision resolution has two modes (backend/impact/config.py). "legacy-merge" (default for every universe) merges inside the
-  REBOUND callback exactly as before. "outcome-v1" only RECORDS contacts in the callback, stops integration, and resolves
-  them between `integrate` calls (backend/impact/engine.py): the callback must never add or remove particles.
+- Collision resolution has three modes (backend/impact/config.py). "outcome-v1" (default for every universe, D-072) only RECORDS
+  contacts in the callback, stops integration, and resolves them between `integrate` calls (backend/impact/engine.py): the
+  callback must never add or remove particles. "legacy-merge" merges inside the REBOUND callback; only code can name it.
 - Spacecraft (backend/spaceflight/engine.py, the `SpaceflightMixin` base of this class) are particles of the same REBOUND simulation.
   Their propulsion state, manoeuvre nodes and missions live in one more side table, the spaceflight book, copied with every
   checkpoint, capture and snapshot like the others. Manoeuvre nodes are integration targets (the engine lands exactly on them); a
-  finite burn adds a thrust force for its duration. A third collision mode, "stop-on-contact", resolves nothing: it stops the
+  finite burn adds a thrust force for its duration. The mode "stop-on-contact" resolves nothing: it stops the
   simulation at the contact (also what happens to ANY contact of a spacecraft, in every mode).
 Known limits: see context/API_CONTRACT.md ("Physics limitations") and docs/SPACE_MISSION_DESIGN.md.
 """

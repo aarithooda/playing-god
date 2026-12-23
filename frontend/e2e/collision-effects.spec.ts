@@ -1,7 +1,7 @@
 // Stage 9 browser checks of the collision effects (stubbed API, real Chromium, real WebGL when the browser provides it).
 //
-// What this spec can show: the effect layers mount and draw without runtime errors, the displayed values of the effect (read from the data-*
-// attributes of the effect label) follow the pause / play / seek rules of DQ-12 (a), the inspector works against the stubbed records, the
+// What this spec can show: the effect layers mount and draw without runtime errors, the state of the burst (read from the data-*
+// attributes of its label) follows the pause / play / seek rules of sim/collision/burst.ts, the inspector works against the stubbed records, the
 // empty and error states are quiet, and a body-local surface mark follows the body's orientation on screen (pixel centroid check, with
 // screenshots written to the test's own output directory; set PG_UPDATE_EVIDENCE=1 to refresh the committed
 // copies under context/evidence/stage9-webgl/ on purpose, they are never rewritten by an ordinary run).
@@ -137,33 +137,43 @@ test.describe("collision effects in a browser", () => {
     expect(errors).toEqual([]);
   });
 
-  test("draws the effect for a collision event, labelled as visual, with deterministic debris samples", async ({ page }) => {
-    const errors = await install(page, { bodies: [target(), parcel], events: [collisionEvent], timeS: 1500, visual: visual() });
+  test("plays the burst when the display crosses the contact, labelled as visual, and it ends", async ({ page }) => {
+    const errors = await install(page, { bodies: [target(), parcel], events: [collisionEvent], timeS: 500, visual: visual() });
     await page.goto("/");
-    await expect(label(page)).toContainText("visual");
-    await expect(label(page)).toContainText("no physical meaning");
-    const first = Number(await label(page).getAttribute("data-particles"));
-    expect(first).toBeGreaterThan(0);
-    await page.reload();
-    await expect(label(page)).toHaveAttribute("data-particles", String(first)); // the same sample count after a reload (the samples themselves are unit-tested)
-    expect(errors).toEqual([]);
-  });
-
-  test("a paused display keeps the flash's remaining life; playing lets it run out; pausing again freezes it", async ({ page }) => {
-    const errors = await install(page, { bodies: [target(), parcel], events: [collisionEvent], timeS: 1500, visual: visual() });
-    await page.goto("/");
-    await expect(label(page)).toHaveAttribute("data-flash-remaining", "1.000");
-    await page.waitForTimeout(1500); // longer than the whole 0.8 s life: paused wall time must not count
-    await expect(label(page)).toHaveAttribute("data-flash-remaining", "1.000");
+    await expect(label(page)).toHaveAttribute("data-state", "waiting");
+    await expect(label(page)).toBeHidden();
     await page.getByRole("button", { name: /^Play/ }).click();
-    await expect(label(page)).toHaveAttribute("data-flash-remaining", "0", { timeout: 6000 });
-    await page.getByRole("button", { name: /^Pause/ }).click();
-    await page.waitForTimeout(600);
-    await expect(label(page)).toHaveAttribute("data-flash-remaining", "0");
+    await expect(label(page)).toHaveAttribute("data-state", "playing");
+    await expect(label(page)).toContainText("visual");
+    await expect(label(page)).toHaveAttribute("data-anchor", "body-target");
+    await expect(label(page)).toHaveAttribute("data-state", "over", { timeout: 10_000 });
+    await expect(label(page)).toBeHidden();
     expect(errors).toEqual([]);
   });
 
-  test("a history seek: before the event nothing is drawn, at the event the flash is fresh, past it there is none", async ({ page }) => {
+  test("a pause freezes the burst for any length of time; playing lets it go on", async ({ page }) => {
+    await install(page, { bodies: [target(), parcel], events: [collisionEvent], timeS: 500, visual: visual() });
+    await page.goto("/");
+    await page.getByRole("button", { name: /^Play/ }).click();
+    await expect(label(page)).toHaveAttribute("data-state", "playing");
+    await page.getByRole("button", { name: /^Pause/ }).click();
+    await page.waitForTimeout(300); // the pause itself takes a frame
+    const age = await label(page).getAttribute("data-age-s");
+    await page.waitForTimeout(3000); // longer than the burst's whole life
+    await expect(label(page)).toHaveAttribute("data-age-s", age!);
+    await page.getByRole("button", { name: /^Play/ }).click();
+    await expect(label(page)).toHaveAttribute("data-state", "over", { timeout: 10_000 });
+  });
+
+  test("an impact that was over before the page opened is not played on its own", async ({ page }) => {
+    await install(page, { bodies: [target(), parcel], events: [collisionEvent], timeS: 1500, visual: visual() });
+    await page.goto("/");
+    await expect(label(page)).toHaveCount(1);
+    await page.waitForTimeout(1000);
+    await expect(label(page)).toHaveAttribute("data-state", "waiting");
+  });
+
+  test("a history seek: before the event nothing is drawn, reaching it plays the burst", async ({ page }) => {
     const sample = (index: number, t: number) => ({ index, simulationTimeS: t, segment: 0, positionsM: { "body-target": [0, 0, 0], "debris-1-0": [3e7, 0, 0] } });
     const history = {
       universeId: UNIVERSE_ID, mode: "step", sampleIntervalS: null, generation: 0, firstIndex: 0, nextIndex: 3, droppedBefore: 0, truncated: false,
@@ -188,15 +198,12 @@ test.describe("collision effects in a browser", () => {
         input.dispatchEvent(new Event("change", { bubbles: true }));
       }, v);
     };
-    await setPosition(0); // t = 500, before the event
-    await expect(label(page)).toHaveCount(0);
-    await setPosition(1); // t = 1000, the event time: the flash plays again from the start
-    await expect(label(page)).toHaveAttribute("data-flash-remaining", "1.000");
-    await setPosition(0);
-    await expect(label(page)).toHaveCount(0);
-    await setPosition(2); // t = 2000, a jump past the event: no flash, the material effects stay
-    await expect(label(page)).toHaveAttribute("data-flash-remaining", "0");
-    expect(Number(await label(page).getAttribute("data-particles"))).toBeGreaterThan(0);
+    for (let k = 0; k < 2; k += 1) { // as often as the user goes back
+      await setPosition(0); // t = 500, before the event
+      await expect(label(page)).toHaveAttribute("data-state", "waiting");
+      await setPosition(1); // t = 1000, the event time
+      await expect(label(page)).toHaveAttribute("data-state", "playing");
+    }
     expect(errors).toEqual([]);
   });
 

@@ -20,7 +20,7 @@ interface SnapshotPanelProps {
   onError?: (e: unknown) => void;
 }
 
-/** Save, restore and delete in-memory snapshots of this universe. Snapshots last until the backend restarts. */
+/** Save, restore and delete snapshots of this universe. The backend saves them to disk with the universe. */
 export const SnapshotPanel: React.FC<SnapshotPanelProps> = ({
   client, blockedReason, disabled, onBeforeRestore, onRestored, onBusyChange, onError,
 }) => {
@@ -116,7 +116,7 @@ export const SnapshotPanel: React.FC<SnapshotPanelProps> = ({
               ))}
             </ul>
           )}
-          <p style={{ margin: 0, fontSize: 11, color: theme.textMuted }}>Snapshots are kept in backend memory and are lost when it restarts.</p>
+          <p style={{ margin: 0, fontSize: 11, color: theme.textMuted }}>Snapshots are saved with the universe and are still there after a restart.</p>
         </>
       )}
       {error && <p role="alert" style={{ ...errorTextStyle, margin: 0 }}>{error}</p>}

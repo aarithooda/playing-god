@@ -683,3 +683,27 @@ Lab `legacy-merge`) as far as the collision mode of a universe is concerned.
   guard and a budget stop. Tests: `tests/spaceflight/test_step_collapse.py`.
 - **PR structure.** PR #27 is retargeted from `main` to `checkpoint/collision-engine-repair-2026-10-28`, so it contains the
   mission-design work only; the checkpoint's own content reaches `main` separately, when the owner decides.
+
+## D-072 — Owner decision: real collision outcomes everywhere, assumed materials, universes saved to disk (2026-12-23)
+
+Supersedes D-071 (stop on contact in every universe) and the material part (M1) of D-069. The step-collapse guard of D-071 stays.
+
+- **Policy.** Every universe the application creates (sandbox, presets, Orbit Lab runs) resolves contacts with the outcome models
+  (`outcome-v1`). A contact that involves a spacecraft still stops the simulation and fails its mission. A sandbox may ask for
+  `stop-on-contact`; `legacy-merge` is reachable from code only.
+- **Materials.** A body without a chosen material gets one assumed from its type (`assumed_material`); the create form names it.
+- **Energy check.** The self-gravity of a merged remnant is computed as layers (denser body as core). With a uniform remnant, 17 of
+  48 natural rock impacts on an Earth failed the energy check and were silently replaced by a plain merge; now none.
+- **Budgets.** At most 8 fragments and 2 debris parcels per event, to keep a universe light after an impact.
+- **Display.** A step reports the positions at each contact (`contactFrames`), so approach, touch and debris are shown in order.
+  The burst is started by the displayed time, anchored to the struck body and labelled as a visual effect; it has no influence on the
+  physics. The earlier, heavier effect layers were removed.
+- **Persistence.** `backend/storage.py` saves universes, snapshots, missions and Orbit Lab runs every 3 s and at shutdown, by
+  atomic rename, one file per universe. An unreadable file is set aside, never deleted. Files are read by a restricted unpickler.
+- **numpy.** REBOUND tries `import numpy` at every particle access; where numpy is missing that cost 3.3 ms each time on Windows
+  and mission design ran out of time. `backend/__init__.py` records the absence once.
+- **Tests.** The marker `dormant_collisions` is now `plain_merges`: those tests pin the engine without assumed materials.
+- **Orbit Lab view.** A run no longer shows the outer Solar System guides of D-064: they framed the scene so wide that the two compared
+  orbits were a few pixels. This was the cause of the failing Experiment 01 journey (`npm run e2e`), which passes now.
+- **Reconnect.** When the backend answers again, the page re-reads the universes, so the first Play after a restart works.
+- **Not done.** Tidal deformation and craters (offered, not chosen). The outcome models remain provisional and unreviewed.

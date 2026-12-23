@@ -91,6 +91,7 @@ export interface UniverseWorkspaceProps {
   onAxesChange: (on: boolean) => void;
   onGridChange: (on: boolean) => void;
   onScopeInvalid: (error: ApiError) => void;
+  onReconnected: () => void;
   onBusyWriteChange: (pending: boolean) => void;
 }
 
@@ -113,6 +114,7 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
   const { client, universe, sidebars, setSidebars, windowWidth, showAxes, showGrid } = props;
   const simulation = useSimulation(client, {
     onScopeInvalid: props.onScopeInvalid,
+    onReconnected: props.onReconnected,
     initialSpeedExp: props.speedExp,
     onSpeedExpChange: props.onSpeedExpChange,
   });
@@ -257,7 +259,9 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
 
   // Solar System presets (D-064): display-only J2000 reference orbits, the outer-body web and the main-belt sample.
   const displayBodyIds = displayBodies.map((b) => b.id);
-  const hasReferenceOrbits = referenceOrbitsApply(universe?.presetId, displayBodyIds);
+  // Not in an Orbit Lab run, although it starts from the same preset: framed on the outer Solar System, the two orbits it compares are a few
+  // pixels wide.
+  const hasReferenceOrbits = !universe?.experimentId && referenceOrbitsApply(universe?.presetId, displayBodyIds);
   const displayTimeS = frame ? frame.simulationTimeS : sim ? sim.simulationTimeS : 0;
   const referenceOrbitIds = displayBodyIds.join("|");
   const referenceOrbitList = useMemo(
@@ -622,7 +626,7 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
                 <p style={{ margin: "0 0 12px 0", fontSize: 12, color: theme.textMuted }}>
                   The backend answers health checks, but the simulation itself did not respond. A step may still be
                   running or stuck; the simulation state on the backend is unchanged. Retry, or restart the backend
-                  (restarting clears the in-memory universe).
+                  (it saves universes every few seconds and loads them again).
                 </p>
               )}
               <button style={btnStyle} onClick={() => void simulation.reload()}>Retry</button>

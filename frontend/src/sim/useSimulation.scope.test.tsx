@@ -108,4 +108,21 @@ describe("useSimulation scope handling", () => {
     await act(async () => void (await result.current.stepOnce()));
     expect(result.current.revision).toBe(5);
   });
+
+  it("asks for a resync when the backend answers again after being away (a restart moves the activation epoch)", async () => {
+    const onReconnected = vi.fn();
+    let up = true;
+    const client = fakeClient({ health: vi.fn(async () => { if (!up) throw new Error("refused"); return true; }) });
+    const { result } = renderHook(() => useSimulation(client, { tickMs: 100, healthPollMs: 10_000, onReconnected }));
+    await flush();
+    expect(result.current.health).toBe("ok");
+    expect(onReconnected).not.toHaveBeenCalled();
+    up = false;
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)));
+    expect(result.current.health).toBe("down");
+    up = true;
+    await act(async () => void (await vi.advanceTimersByTimeAsync(2_000))); // asked more often while it is away
+    expect(onReconnected).toHaveBeenCalledTimes(1);
+    expect(result.current.health).toBe("ok");
+  });
 });

@@ -1,7 +1,7 @@
 // The list of universes and which one is active. The backend owns both: this hook only mirrors what it last
 // reported, and always adopts the backend's active universe and activation epoch when they differ from its own
-// (another tab switched, a request was refused as stale, or the backend restarted). Universes live in backend memory
-// only, so a restart makes known ids disappear: that is detected and shown as a notice, never as stale state.
+// (another tab switched, a request was refused as stale, or the backend restarted). The backend
+// saves universes to disk and loads them at start; when known ids are gone all the same, that is shown as a notice, never as stale state.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApiClient } from "../api/client";
 import type {
@@ -15,7 +15,7 @@ import type {
 export type UniversesStatus = "loading" | "ready" | "error";
 
 export const UNIVERSES_LOST_NOTICE =
-  "The backend restarted or universes were removed; universes held in memory were lost. Showing the backend's current active universe.";
+  "Some universes are no longer on the backend: they were removed, or it restarted without its saved data. Showing the backend's current active universe.";
 
 function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);

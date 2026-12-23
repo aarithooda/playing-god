@@ -34,7 +34,7 @@ synchronisation, regression and scientific validation, performance, preset fidel
   `PART` rows of `context/COLLISION_REQUIREMENT_TRACEABILITY.md`, add cross-platform replay in CI.
 - **Acceptance:** each model carries a documented validity envelope tested at its edges; the traceability matrix has no unexplained `PART`/`MISS`.
 
-### 5. Persistence and state-consistency hardening
+### 5. Persistence and state-consistency hardening — delivered 2026-12-23 (D-072, `backend/storage.py`)
 - **Why:** all universes, snapshots and history die with the process; the frontend/back-end contract relies on in-memory epochs.
 - **Do:** versioned on-disk save/load using the existing `CollisionState` serialisation; a backend-restart test through the real UI path.
 - **Depends on:** #1, #2. **Acceptance:** restart keeps a saved universe bit-identically (same platform) and the UI reconnects without stale lookahead.
@@ -42,9 +42,8 @@ synchronisation, regression and scientific validation, performance, preset fidel
 ## Space Mission Design (pillar 2) — delivered 2026-11-15 on `claude/clever-curie-d7sf4k` (D-070; PR open, not merged)
 Spacecraft as simulation entities, orbits from elements, impulsive and finite burns, planet → moon transfer design, missions judged on
 the simulated state, stop-on-contact. Reference and limits: [SPACE_MISSION_DESIGN.md](SPACE_MISSION_DESIGN.md). Open items, in order:
-1. ~~Owner decision on the default collision mode~~ DONE 2026-11-16 (D-071): every universe stops on contact; the merge and
-   outcome engines are dormant. Follow-up for the owner: delete the dormant collision engine and its tests, or keep them for a
-   later collision phase.
+1. ~~Owner decision on the default collision mode~~ DONE 2026-12-23 (D-072): real outcomes in every universe; a spacecraft
+   collision stops the simulation.
 2. Mission design inside the full Solar System presets through the UI (works by script; not yet covered by a browser test).
 3. More transfer geometries (interplanetary, return leg, plane change), each with its own validation; J2 and drag as optional models.
 
