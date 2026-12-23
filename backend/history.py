@@ -17,12 +17,14 @@ uncommitted tail (a failed or cancelled step), so a reader never sees a half-fin
 """
 import itertools
 import threading
+import time
 from array import array
 
 MAX_HISTORY_POINTS = 200_000  # body-position records per universe (24 B each in the coordinate array)
 MAX_PAGE_SAMPLES = 5000
 
-_generations = itertools.count(1)
+# Starts at the clock, not at 1: after a restart a client may still hold a history of the previous process under its old number.
+_generations = itertools.count(int(time.time() * 1000))
 
 
 def next_generation() -> int:
@@ -186,6 +188,16 @@ class HistoryBuffer:
     def committed_next_index(self) -> int:
         with self._lock:
             return self._c_next
+
+    # ---------- saving (backend/storage.py) ----------
+    def __getstate__(self) -> dict:
+        with self._lock:
+            return {k: v for k, v in self.__dict__.items() if k not in ("_lock", "generation")}
+
+    def __setstate__(self, state: dict) -> None:
+        self.__dict__.update(state)
+        self._lock = threading.Lock()
+        self.generation = next_generation()
 
     # ---------- copy ----------
     def copy(self) -> "HistoryBuffer":

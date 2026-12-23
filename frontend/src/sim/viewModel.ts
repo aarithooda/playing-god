@@ -30,6 +30,8 @@ export interface BodyView {
   speedMPerS: number;
   /** Unit quaternion (w, x, y, z) of the body's orientation, only when the backend supplied one (a body with a rotation state). */
   orientation?: readonly [number, number, number, number];
+  /** A piece an impact made: one tracked fragment, or a parcel standing for a swarm of small ones. Absent for an ordinary body. */
+  representation?: "fragment" | "debris-parcel";
   /** Present only for kind "spacecraft": propulsion and the osculating orbit, exactly as the backend reported them. */
   spacecraft?: SpacecraftDto;
 }
@@ -77,6 +79,8 @@ export interface SceneBody {
   moonRoom?: number;
   /** Orientation (w, x, y, z) in the simulation frame; absent = the body is drawn exactly as before (D-053). */
   orientation?: readonly [number, number, number, number];
+  /** A piece an impact made (drawn small, or as a cloud): see BodyView. */
+  representation?: "fragment" | "debris-parcel";
   /** A spacecraft whose engine is burning (backend state); drawn on its marker. */
   thrusting?: boolean;
 }
@@ -108,6 +112,7 @@ export function toBodyView(dto: BodyDto): BodyView {
     ...(dto.orientation === undefined || dto.orientation.quaternion.length !== 4
       ? {}
       : { orientation: [dto.orientation.quaternion[0]!, dto.orientation.quaternion[1]!, dto.orientation.quaternion[2]!, dto.orientation.quaternion[3]!] as const }),
+    ...(dto.representation === undefined ? {} : { representation: dto.representation }),
     ...(dto.spacecraft === undefined ? {} : { spacecraft: dto.spacecraft }),
     speedMPerS: Math.hypot(v.x, v.y, v.z),
   };
@@ -129,7 +134,10 @@ export function toSimulationView(dto: SimulationStateDto): SimulationView {
 
 /** What the scene needs of a body: a live BodyView and a recorded history frame both provide it. */
 export type DisplayBody = Pick<BodyView, "id" | "name" | "colorHex" | "kind" | "positionM" | "radiusM"> &
-  Partial<Pick<BodyView, "bodyType" | "assetKey" | "primaryId" | "orientation" | "massKg" | "spacecraft">>;
+  Partial<Pick<BodyView, "bodyType" | "assetKey" | "primaryId" | "orientation" | "massKg" | "spacecraft" | "representation">>;
+
+/** Minimum on-screen radius (CSS px) of an impact fragment: visible, and clearly smaller than any planet. */
+const DEBRIS_PX = 1.2;
 
 export function toSceneBody(body: DisplayBody, t: RenderTransform, sizeMode: SizeMode = DEFAULT_SIZE_MODE): SceneBody {
   const law = SIZE_LAWS[sizeMode];
@@ -143,15 +151,18 @@ export function toSceneBody(body: DisplayBody, t: RenderTransform, sizeMode: Siz
     ...(body.primaryId === undefined ? {} : { primaryId: body.primaryId }),
     ...(body.orientation === undefined ? {} : { orientation: body.orientation }),
     ...(body.spacecraft?.thrusting ? { thrusting: true } : {}),
+    ...(body.representation === undefined ? {} : { representation: body.representation }),
     position: toScenePosition(body.positionM, t),
     radius: physicalRadiusUnits(body.radiusM, t),
     // Keep star visibility separate from the planet radius curve: the solar disc must fit inside
     // the compact inner-orbit spacing, while planet sizes still reflect their own radii.
     visiblePx: body.kind === "star"
       ? law.starPx
-      : Math.min(law.maxBodyPx, minimumRadiusPx(body.radiusM, sizeMode)),
+      : body.representation !== undefined
+        ? DEBRIS_PX
+        : Math.min(law.maxBodyPx, minimumRadiusPx(body.radiusM, sizeMode)),
     // The star keeps a fixed world-space visibility boost, so its projected size follows camera zoom.
-    maxGrowth: body.kind === "star" ? 1 : law.maxZoomGrowth,
+    maxGrowth: body.kind === "star" || body.representation !== undefined ? 1 : law.maxZoomGrowth,
   };
 }
 

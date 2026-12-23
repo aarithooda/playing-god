@@ -56,7 +56,7 @@ class CreateUniverseRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=64)
     source: Annotated[EmptySource | PresetSource, Field(discriminator="kind")]
     activate: bool = False
-    # Only for an empty universe: "stop-on-contact" makes every contact stop the simulation (the default stays the sandbox mode).
+    # Only for an empty universe: "stop-on-contact" makes every contact stop the simulation (by default collisions have real outcomes, D-072).
     collisionMode: Literal["stop-on-contact"] | None = None
 
 

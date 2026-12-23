@@ -18,7 +18,7 @@ from pathlib import Path
 
 from backend.errors import CodedError
 from backend.presets.loader import PresetDataError, UnknownPresetError, load_preset
-from backend.simulation import STOP_ON_CONTACT_CONFIG, InitialBody, SimulationService
+from backend.simulation import InitialBody, SimulationService
 from backend.universes import UniverseRegistry, get_registry
 
 SYSTEMS_FILE = Path(__file__).resolve().parent / "orbit_lab_systems.json"
@@ -86,7 +86,7 @@ class OrbitLab:
         except KeyError as exc:
             raise CodedError(f"the preset has no body {exc.args[0]}", code="preset_invalid", status=500) from exc
         bodies = _recentre(chosen)
-        engine = SimulationService(STOP_ON_CONTACT_CONFIG)  # like every universe (D-071)
+        engine = SimulationService()  # like every universe (D-072)
         try:
             engine.load_bodies(bodies, history_mode=system["historyMode"], sample_interval_s=system["sampleIntervalS"])
         except Exception as exc:  # noqa: BLE001
@@ -105,6 +105,15 @@ class OrbitLab:
             exp = Experiment(eid, system_id, u.id, _now())
             self._experiments[eid] = exp
             return self._dto(exp)
+
+    def experiments(self) -> list[Experiment]:
+        with self._lock:
+            return list(self._experiments.values())
+
+    def adopt(self, experiments: list[Experiment]) -> None:
+        """Take over saved experiments at startup (backend/storage.py); their universes are already in the registry."""
+        with self._lock:
+            self._experiments = {e.id: e for e in experiments}
 
     def list_experiments(self) -> list[dict]:
         with self._lock:
@@ -180,7 +189,7 @@ class OrbitLab:
 
             engine = SimulationService.from_snapshot(snap, transform=scale, history_mode=system["historyMode"],
                                                      sample_interval_s=system["sampleIntervalS"],
-                                                     collision_config=STOP_ON_CONTACT_CONFIG)
+                                                     collision_config=baseline.engine.collision_config)
             engine.audit_edits = True
             modified_v = [factor * v for v in original_v]
             modification = {

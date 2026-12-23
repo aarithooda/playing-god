@@ -327,3 +327,21 @@ test_a_parcel_hitting_a_same_material_spinning_body_keeps_the_bodys_material_and
 seed the debris realisation; in about one run in ten the targeted parcel meets another fragment first, and the test requires the
 parcel to take part in exactly one event. A one-line fix is proposed in a comment on the PR; it is not applied (it changes an
 existing collision-engine test).
+
+## 16. Collision outcomes everywhere, persistence and repairs (2026-12-23)
+
+Branch `overnight/collisions-and-repairs-2026-12-23`, stacked on pull request #27. Decision D-072. It supersedes what §15 says about the
+collision policy, the dormant engine and the unapplied fix of the intermittent test.
+
+Checked on Windows 11, Python 3.11, Node 24 (the project pins Node 20, which CI uses), installed Chrome:
+
+| Check | Result |
+|---|---|
+| Backend suite (80 files) | 1754 passed, 4 failed in `test_contact_refinement.py` (it lacked the `plain_merges` marker); the file passes since |
+| The same suite on PR #27 before this work, same machine | 1694 passed, 29 failed, 3 errors (mostly mission design running out of time: the numpy lookup of D-072) |
+| `tsc`, Vitest, build | clean; 759 passed; OK |
+| Playwright, stubbed API | 21 passed |
+| Real-backend journeys | collision, mission and Experiment 01 all passed |
+| Backend killed under an open page and started again | same universe and state, no false notice, first Play works (checked by a throw-away script; the backend half is `tests/smoke/`) |
+
+Not verified: the outcome models against an independent review; the visuals on more than one machine.

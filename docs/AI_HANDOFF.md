@@ -7,7 +7,7 @@ this file should be corrected.
 
 **Read in this order:** this file → [`ENGINEERING_STATUS.md`](ENGINEERING_STATUS.md) §15 (what was verified, exact counts) →
 [`SPACE_MISSION_DESIGN.md`](SPACE_MISSION_DESIGN.md) (physics, equations, validation) → [`ARCHITECTURE.md`](ARCHITECTURE.md) →
-[`../context/DECISIONS.md`](../context/DECISIONS.md) D-070 and D-071 → [`../context/API_CONTRACT.md`](../context/API_CONTRACT.md).
+[`../context/DECISIONS.md`](../context/DECISIONS.md) D-070, D-071 and D-072 → [`../context/API_CONTRACT.md`](../context/API_CONTRACT.md).
 Files under `context/` other than `DECISIONS.md`, `API_CONTRACT.md` and `PRESETS.md` are historical logs and are partly stale; where
 they disagree with `docs/`, `docs/` is newer.
 
@@ -47,11 +47,12 @@ Standing requirements from the owner that apply to all future work:
 | Mission workflow (draft → proposal → committed → flown → judged) | Implemented and verified |
 | Earth → Moon transfer and lunar orbit insertion | Implemented and verified in the `earth-moon-j2000` preset (backend tests, independent references, real-backend browser journey) |
 | The same mission in the 21-body `solar-system-moons-j2000` preset | Implemented, **partially verified** (worked when driven by a script; no automated test, never driven through the UI) |
-| Collision policy: stop at first contact, in every universe | Implemented and verified (D-071) |
-| Merging, fragments, debris, collision outcomes | **Dormant**: code kept and tested, unreachable from the application (section 14) |
+| Collision outcomes (merge, partial accretion, hit-and-run, disruption, fragments, debris parcels) in every universe | Implemented and tested (D-072); the outcome models are **provisional** and not independently reviewed |
+| A contact that involves a spacecraft stops the simulation | Implemented and verified |
+| Universes saved to disk and loaded after a backend restart | Implemented and tested (D-072, `backend/storage.py`) |
 | IAS15 step-collapse guard | Implemented and verified (section 15) |
 | Interplanetary transfers, plane changes, mid-course corrections, landing, rendezvous, atmosphere, J2 | Not implemented; refused with a reason |
-| Tidal deformation; persistence across backend restarts | Not implemented |
+| Tidal deformation, crater shapes | Not implemented |
 | Scientific Exploration pillar; AI Universe Assistant pillar | Not started |
 
 ## 3. Repository layout
@@ -60,7 +61,7 @@ Standing requirements from the owner that apply to all future work:
 backend/                 Python 3.11, FastAPI, REBOUND 5.2.2. Owns all physics.
   main.py                  app, exception handlers, legacy single-universe routes, /health, /healthz
   simulation.py            SimulationService: one REBOUND simulation per universe (the engine)
-  collisions.py            IAS15 selection, StepCollapseGuard, contact-time estimate, MergeResolver (dormant)
+  collisions.py            IAS15 selection, StepCollapseGuard, contact-time estimate, MergeResolver (code only)
   universes.py             UniverseRegistry, Universe, activation epoch, snapshots store
   api_universes.py         universe-scoped routes (CRUD, step, reset, history, snapshots, provenance)
   api_spaceflight.py       spacecraft, manoeuvre and mission routes
@@ -302,7 +303,7 @@ Authoritative: `context/API_CONTRACT.md`; models in `backend/models.py`, `backen
 | Missions | `POST …/missions`, `POST …/missions/{id}/plan`, `/commit`, `/abort`, `DELETE …/missions/{id}`, `GET …/missions/{id}/trajectory` | same |
 | Presets, catalogue | `GET /api/v1/presets`, `GET /api/v1/presets/{id}`, `GET /api/v1/catalogue` | `api_presets.py`, `api_catalogue.py` |
 | Orbit Lab | `/api/v1/orbit-lab/systems`, `/experiments…` | `api_orbit_lab.py` |
-| Collision records (dormant) | `GET /api/v1/materials`, `…/bodies/{id}/surface`, `…/collisions…` | `api_collisions.py` |
+| Collision records | `GET /api/v1/materials`, `…/bodies/{id}/surface`, `…/collisions…` | `api_collisions.py` |
 | Legacy single-universe | `/api/v1/simulation/state|step|reset`, `/api/v1/bodies…`, `/api/v1/events` (act on `uni-default`) | `backend/main.py` |
 
 Things a client must know:
@@ -310,13 +311,14 @@ Things a client must know:
   missions}` and `halt`. Optional keys are **omitted**, not null.
 - **`StepResponse`** adds `advancedS` (may be less than `dtS`), `events`, optional `warnings` (`collision_stopped` when a contact
   stopped the step).
-- **Events:** the active application produces `contact` (id `halt-<n>`) and `maneuver` (phase `impulse` / `ignition` / `cutoff`).
-  `merger` and `collision` exist in the schema for the dormant modes only.
+- **Events:** `collision` (a resolved impact), `contact` (id `halt-<n>`, the simulation stopped) and `maneuver` (phase `impulse` /
+  `ignition` / `cutoff`). `merger` belongs to the older merge path.
 - **Error codes** (`{detail, code}`): 404 `spacecraft_not_found`, `mission_not_found`, `maneuver_not_found`, `body_not_found`;
   422 `orbit_invalid`, `maneuver_invalid`, `maneuver_in_past`, `maneuver_overlap`; 409 `simulation_halted`, `no_propulsion`,
   `burn_in_progress`, `body_limit`, `spacecraft_limit`, `maneuver_limit`, `mission_limit`, `mission_conflict`, `mission_committed`,
   `mission_over`, `mission_not_planned`, `plan_outdated`, `plan_in_progress`; 503 busy / step timeout.
-- **`collisionMode`** on a universe summary is always `"stop-on-contact"`; a request may send only that value.
+- **`collisionMode`** on a universe summary is `"outcome-v1"` unless the request asked for `"stop-on-contact"`.
+- **`contactFrames`** on a step response are positions at the contacts inside the step, for the display only.
 
 ## 13. Rendering and trajectory visualisation
 
@@ -337,31 +339,21 @@ Rules that make the pictures correct:
 - Spacecraft get **no inertial trail** from the ordinary trajectory layer; `UniverseWorkspace.tsx` filters them out of `pathIds`.
 - The mission preset (`MISSION_PRESET_ID = "earth-moon-j2000"`) opens framed whole and at 1,000 s per step.
 
-## 14. Collision policy and the dormant collision implementation
+## 14. Collision policy
 
-**Policy (owner decision D-071): every collision stops the simulation.** When any two bodies touch, in any universe:
-1. the whole system is put back to the instant of first contact (`refine_contact`), so the pair touches and does not overlap;
-2. a `contact` event is recorded and the state carries `halt`;
-3. further steps are refused (409 `simulation_halted`) until the user removes or edits one of the two, restores a snapshot or
-   resets;
-4. nothing else: no merge, no fragments, no debris, no record, no energy dissipated.
+**Policy (owner decision D-072): collisions have real outcomes in every universe.** `CollisionConfig.mode` defaults to
+`outcome-v1` (`backend/impact/config.py`). When two bodies touch, the state is refined to the instant of contact, classified by the
+outcome models, checked for mass, momentum and energy, applied as a whole and recorded; then the run goes on.
 
-Implementation: `CollisionConfig.mode` (`backend/impact/config.py`) defaults to `DEFAULT_MODE = "stop-on-contact"`;
-`SimulationService.DEFAULT_CONFIG = STOP_ON_CONTACT_CONFIG`; presets (`api_universes.create_preset_universe`), Orbit Lab
-(`orbit_lab.py`) and API-created universes construct it explicitly. The halt logic is in `spaceflight/engine.py`:
-`_flight_halt_contacts`, `_flight_halt_on`, `_flight_touching`, `_flight_stops`. Tests: `tests/test_collision_policy.py`,
-`tests/impact/test_mode_defaults.py`, `tests/spaceflight/test_collision_stop.py`, `frontend/e2e/collision.real-backend.e2e.mjs`.
-
-**Dormant, kept on purpose** (do not delete without the owner's decision, do not reconnect without it either):
-- `backend/impact/` (the collision-outcome engine: merge, hit-and-run, fragments, debris parcels, materials, spin; about 4,300 lines)
-  and `MergeResolver` in `backend/collisions.py` (the older immediate merge).
-- Reachable only by naming `LEGACY_MERGE_CONFIG` or `OUTCOME_V1_CONFIG` (both in `backend/simulation.py`) in code.
-- 858 tests in `tests/impact/` plus 67 cases elsewhere marked `@pytest.mark.dormant_collisions`. For a marked test,
-  `tests/conftest.py` sets `SimulationService.DEFAULT_CONFIG` to `OUTCOME_V1_CONFIG`, the default those tests were written for.
-- Frontend: `components/ui/CollisionInspector.tsx`, `components/canvas/CollisionEffectsLayer.tsx`, `DebrisParticles.tsx`,
-  `SurfaceMarks.tsx`, `sim/collision/`. They render only for `collision` events, which nothing produces now.
+- A contact that involves a **spacecraft** stops the simulation instead (`halt`, `contact` event, 409 `simulation_halted` until it is
+  resolved) and fails its mission. The halt logic is in `spaceflight/engine.py`.
+- A sandbox can be created with `stop-on-contact`. `legacy-merge` can only be named in code.
+- A body without a chosen material gets one assumed from its type (`assumed_material` in `backend/impact/materials.py`).
+- The display gets the positions at each contact (`contactFrames`) and plays a burst labelled as a visual effect
+  (`frontend/src/sim/collision/burst.ts`, `components/canvas/CollisionEffectsLayer.tsx`). It never influences the physics.
+- Tests marked `plain_merges` run without assumed materials: they pin the merge of bodies that have none.
 - `tests/impact/test_contracts.py` enforces that only an allow-list of modules imports `backend.impact`. `backend/spaceflight/`
-  is not on it and must stay off it (the halt code reaches `refine_contact` through `backend.simulation`, lazily).
+  is not on it and must stay off it.
 
 ## 15. The integrator step-collapse guard
 
@@ -391,7 +383,7 @@ Tests: `tests/spaceflight/test_step_collapse.py` (reproduces the collapse on pla
 
 ## 16. Architectural decisions that matter most
 
-Full log: `context/DECISIONS.md` (append-only; D-001 … D-071). The ones to know before changing anything:
+Full log: `context/DECISIONS.md` (append-only; D-001 … D-072). The ones to know before changing anything:
 
 | Decision | Content |
 |---|---|
@@ -404,6 +396,7 @@ Full log: `context/DECISIONS.md` (append-only; D-001 … D-071). The ones to kno
 | D-069 | The collision-engine repair checkpoint; collision physics paused |
 | **D-070** | **Space Mission Design.** Spacecraft are particles of the universe's own simulation; a `SpaceflightBook` of immutable records copied with every checkpoint; impulsive burns at exact integration targets and finite burns as `additional_forces` with analytic mass; PRS23 for universes with a spacecraft; planner = patched-conic first guess + N-body shooting on a private copy, deliberately narrow; missions judged on the actual state; no integrator in the browser |
 | **D-071** | **Owner decision.** Stop-on-contact for every universe; merge and outcome engines dormant, not deleted; the PRS23 step collapse root-caused and fixed with `StepCollapseGuard`; PR #27 retargeted to the checkpoint branch |
+| **D-072** | **Owner decision.** Real collision outcomes in every universe (supersedes the policy of D-071), materials assumed from the body type, universes saved to disk. |
 
 ## 17. Tests: architecture, commands, expected results
 
@@ -436,7 +429,7 @@ Targeted backend runs:
 ```bash
 python -m pytest tests/spaceflight tests/validation/test_spaceflight_validation.py -s   # -s prints measured validation numbers
 python -m pytest tests/test_collision_policy.py tests/spaceflight/test_step_collapse.py
-python -m pytest -m dormant_collisions                                                   # the dormant merge/outcome behaviour
+python -m pytest -m plain_merges                                                         # merges of bodies without a material
 ```
 
 Environment variables: `PG_STEP_TIME_LIMIT_S` (default 10), `PG_PLAN_TIME_LIMIT_S` (default 25), `BACKEND_URL` (Vite proxy
@@ -472,7 +465,7 @@ the commands one by one (they pass on Node 22).
 | Step-collapse guard | `tests/spaceflight/test_step_collapse.py` (8) |
 | Scientific validation V1–V8 against independent references | `tests/validation/test_spaceflight_validation.py` (8) |
 | Shared helpers | `tests/spaceflight/helpers.py` (`earth_service`, `earth_moon_service`, `add_craft`, `node`, `rel`) |
-| Dormant collision engine | `tests/impact/` (858) and marker `dormant_collisions` (67 cases in 15 files) |
+| Collision engine | `tests/impact/`; marker `plain_merges` for bodies without a material |
 | Engine, API, presets, history, snapshots, Orbit Lab | `tests/test_*.py`, `tests/validation/`, `tests/smoke/test_live_server.py` (starts a real uvicorn) |
 | Frontend unit and component tests | `frontend/src/**/*.test.ts(x)`; spaceflight: `sim/spaceflight/*.test.ts`, `api/parse.spaceflight.test.ts`, `components/ui/missionDesign.test.tsx`, `sim/useSimulation.halt.test.tsx` |
 | Browser, stubbed API | `frontend/e2e/*.spec.ts` (mission design: `mission-design.spec.ts`) |
@@ -492,23 +485,21 @@ an id or an ordering that depends on one.
 
 | Item | Detail |
 |---|---|
-| Intermittent test in dormant code | `tests/impact/test_product_materials.py::test_a_parcel_hitting_a_same_material_spinning_body_keeps_the_bodys_material_and_spin_and_links_the_event` fails in roughly one run in ten, also on the untouched checkpoint `75abe67`. Cause: body ids are random and seed the debris realisation; sometimes the targeted parcel meets another fragment first and the test requires exactly one event. Proposed fix (not applied; owner's decision): select the event that involves both the hunter and the parcel instead of requiring a single parcel event. It can turn the backend CI job red by itself. |
-| Experiment 01 browser journey | `npm run e2e` fails at "timed out waiting for the reference path to add pixels" on `main` too (ENGINEERING_STATUS §13). Not part of CI. Cause not established. |
+| Intermittent test (changed on 2026-12-23 to select the event of the hunter and the parcel, as proposed here) | `tests/impact/test_product_materials.py::test_a_parcel_hitting_a_same_material_spinning_body_keeps_the_bodys_material_and_spin_and_links_the_event` fails in roughly one run in ten, also on the untouched checkpoint `75abe67`. Cause: body ids are random and seed the debris realisation; sometimes the targeted parcel meets another fragment first and the test requires exactly one event. Proposed fix (not applied; owner's decision): select the event that involves both the hunter and the parcel instead of requiring a single parcel event. It can turn the backend CI job red by itself. |
 | Gravity-only model | No atmosphere or drag, no J2, no radiation pressure, no relativity, no tides. A low orbit never decays and its plane never precesses. |
 | Inclination reference | The simulation's x-y plane (ecliptic in presets), not a planet's equator. |
 | Earth–Moon preset has no Sun | Measured: the Sun moves a lunar arrival by about 317 km. A plan made there is a plan for that two-body universe. |
 | One transfer geometry | Planet parking orbit → that planet's moon. No plane change, no mid-course correction, no return leg. Transfers faster than the fastest ellipse (about two days to the Moon) are refused. |
 | Manoeuvre preview | Two-body about the reference body (labelled so in the UI); mission plans are N-body. |
 | Mission design in the full Solar System presets | Verified by script only. |
-| Collisions | A collision only stops the simulation; the simulator cannot show what a collision does. |
+| Collision outcomes | Provisional models (D-059), not independently reviewed; at most 8 fragments and 2 debris parcels per event. |
 | Visual verification | Headless software WebGL screenshots only; never checked on a GPU or by eye on a display. |
-| Persistence | None. A backend restart loses every universe. |
+| Persistence | Saved every 3 s, so a killed backend can lose the last seconds. The files belong to one machine and version. |
 | Planner copies | Collisions are off in the planner's copies, so two bodies that would touch in the live universe can pass through each other's centre there; such a design ends at its time budget with that reason. |
 | Step-collapse threshold | Rests on a physical bound and on the suites staying bit-identical, not on a proof. If a healthy system ever stepped below it the cost would be speed, not accuracy. |
 | Dormant code | About 4,300 lines of collision engine and its tests are carried but unused. Owner decision open: delete or keep. |
 | `scripts/run_tests.py` | Requires Node 20 exactly. |
 | Stale documents | `context/HANDOFF.md`, `STATUS.md`, `TASKS.md`, `WORKLOG.md` and the collision plans describe earlier phases. |
-| Collision-effect timing (M2 of D-069) | In dormant code now; documented there. |
 | Bundle size | The production build is one chunk above 500 kB. |
 
 ## 19. Git state and merge sequence
@@ -607,5 +598,5 @@ start the AI assistant pillar.
   finding.
 - **The owner's task briefs** are not in the repository. Their durable content is in section 1 of this file, in D-070 and D-071,
   and in the definition of the four pillars above.
-- **Open owner decisions:** delete or keep the dormant collision code; apply or not the fix for the intermittent test; when to
+- **Open owner decisions:** an independent review of the outcome models; when to
   merge PR #27 and bring the checkpoint to `main`; the scope of pillar 3.

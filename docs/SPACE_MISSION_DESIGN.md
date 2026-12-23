@@ -246,31 +246,19 @@ step is at least 250 times larger. What this does and does not change:
 
 ## 6. Collision policy
 
-When two bodies touch: **stop, report, keep a consistent state.** This is the policy of **every universe** (owner decision D-071):
-the startup sandbox, every new sandbox, every preset, the Orbit Lab baseline and modified runs, and every engine derived from one.
-It applies to every pair of bodies: celestial bodies as well as spacecraft.
+A contact that involves a **spacecraft** stops the simulation, in every universe: **stop, report, keep a consistent state.** All other
+contacts are resolved by the collision-outcome engine and the run goes on (owner decision D-072, which supersedes D-071). A sandbox
+can be created with `stop-on-contact`; then the rules below hold for every pair of bodies.
 
 - The whole system is put back to the instant of first contact (the existing contact refinement), so the stored state is one
   consistent instant of the simulation: the two bodies touch (to 1e-9 of the contact distance) and do not overlap.
 - A `contact` event is recorded (who, when, relative speed) and the state carries `halt`. The UI shows a banner naming the bodies
-  and blocks Play and Step Forward, saying why.
+  and blocks Play and Step Forward, saying why. A mission of that spacecraft fails.
 - Further steps are refused (409 `simulation_halted`) until the user resets, restores a snapshot, or removes or edits one of the two
   bodies. A halt cannot be left by stepping while the bodies are still closing.
-- **Nothing else happens.** No body is merged, removed or created; no fragments, debris, ejecta, craters or collision effects; no
-  collision record. Mass, momentum, angular momentum and energy at the halt are those of the motion up to the contact (nothing is
-  dissipated).
+- No body is merged, removed or created by a halt, and mass, momentum, angular momentum and energy are those of the motion up to it.
 
-**The older behaviour is dormant.** Until D-071 a sandbox resolved collisions with the provisional outcome engine (`outcome-v1`:
-merge, hit-and-run, fragments, debris parcels) and presets and Orbit Lab merged bodies (`legacy-merge`). That code
-(`backend/impact/`, `MergeResolver`) is kept but is no longer on any path the application can reach: no route, preset or Orbit Lab
-run can select those modes, and `collisionMode` accepts only `stop-on-contact`. They can be constructed only by naming them in code
-(`LEGACY_MERGE_CONFIG`, `OUTCOME_V1_CONFIG`), which the tests marked `dormant_collisions` do so that the paused collision engine
-does not rot. The collision-record routes, the collision inspector and the collision effects in the frontend are likewise dormant:
-they stay empty because no `collision` or `merger` event is produced. One consequence: the outstanding defect H4 of D-069 (the
-legacy resolver could merge bodies that do not touch when three or more contacts were reported at once) can no longer occur in the
-application (`tests/test_collision_policy.py` pins a converging ring of 4, 6 and 12 bodies: one stop, every body intact).
-
-**Verified** (`tests/test_collision_policy.py`, on the default engine, against closed forms): the contact time of a bound orbit
+**Verified** (`tests/test_collision_policy.py`, in `stop-on-contact` mode, against closed forms): the contact time of a bound orbit
 with periapsis inside the contact distance equals Kepler's equation to 1e-8; of a radial free fall, the closed form to 1e-9; a
 head-on pass at 2 km/s is caught whatever the step length; a pass at 0.98 c is caught; a grazing pass 0.1 % inside the contact
 distance stops and one 0.1 % outside does not; of several pairs the first to touch stops everything and the others are found after

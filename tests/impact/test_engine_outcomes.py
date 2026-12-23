@@ -125,6 +125,7 @@ def test_the_collision_event_round_trips_through_the_api_models():
     assert step.events[0].type == "collision" and step.events[0].id == "col-1"
 
 
+@pytest.mark.plain_merges
 def test_merger_and_collision_events_share_one_counter_and_never_collide():
     svc = deferred()
     pair_service(3.0, svc=svc)  # material pair -> collision event col-1
@@ -136,6 +137,7 @@ def test_merger_and_collision_events_share_one_counter_and_never_collide():
     assert len(set(i.split("-")[1] for i in ids)) == 2 and {i.split("-")[0] for i in ids} == {"col", "evt"}
 
 
+@pytest.mark.plain_merges
 def test_a_pair_without_materials_in_outcome_v1_keeps_the_legacy_merger_and_the_label_only_in_the_record():
     svc, *_ = pair_service(3.0, material=None)
     out = svc.step(svc.approach_s)
@@ -363,7 +365,7 @@ def test_a_fresh_universe_gives_the_same_outcome_and_totals():
 EXACT = ["kepler_merge", "four_chain", "probe_heavy_created_first", "probe_heavy_created_second", "extreme_ratio", "equal_mass_tie", "fast_impact"]
 
 
-@pytest.mark.dormant_collisions
+@pytest.mark.plain_merges
 @pytest.mark.parametrize("name", EXACT)
 def test_material_less_scenarios_give_byte_identical_events_in_both_modes(name):
     legacy = ls.run_scenario(SimulationService, name)
@@ -377,6 +379,7 @@ def test_material_less_scenarios_give_byte_identical_events_in_both_modes(name):
         assert all(abs(x - y) <= 1e-12 * scale for x, y in zip(a["positionM"] + a["velocityMPerS"], b["positionM"] + b["velocityMPerS"]))
 
 
+@pytest.mark.plain_merges
 def test_material_less_universe_has_no_collision_state_at_all():
     for name in EXACT:
         bodies, steps = ls.SCENARIOS[name]()
@@ -419,3 +422,14 @@ def test_an_engine_failure_falls_back_to_merging_and_says_so(monkeypatch):
     r = svc.step(svc.approach_s)
     assert "collisions_merged_fallback" in r.warnings
     assert len(svc.snapshot().bodies) < n0  # the pair merged
+
+
+@pytest.mark.parametrize("mass, radius", [(1.0e15, 1.0e4), (1.0e17, 3.0e4), (1.0e19, 1.4e5), (1.0e21, 6.0e5)])
+@pytest.mark.parametrize("speed", [2.0e3, 1.2e4])
+def test_natural_impacts_of_light_bodies_on_a_planet_are_resolved_by_the_models(mass, radius, speed):
+    """Until D-072 these results were rejected ("created" energy, tests/impact/test_conservation.py) and the step silently merged the pair."""
+    svc = SimulationService()
+    svc.add_body(make("planet", 5.9722e24, 6.371e6))
+    svc.add_body(make("rock", mass, radius, x=(2.5e7, 0.0, 0.0), v=(-speed, 0.0, 0.0)))
+    out = svc.step(9.0e3)
+    assert [e.type for e in out.events] == ["collision"] and "collisions_merged_fallback" not in out.warnings

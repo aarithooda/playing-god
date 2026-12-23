@@ -36,7 +36,7 @@ def create_preset_universe(reg: UniverseRegistry, preset_id: str, name: str | No
         raise CodedError(f"unknown preset: {preset_id}", code="preset_not_found", status=404) from None
     except PresetDataError as exc:
         raise CodedError(f"preset {preset_id} cannot be loaded: {exc}", code="preset_invalid", status=500) from exc
-    engine = SimulationService(STOP_ON_CONTACT_CONFIG)  # every universe stops on contact (D-071), whatever the preset's data says
+    engine = SimulationService()  # real collision outcomes in every universe (D-072), whatever the preset's data says
     try:
         engine.load_bodies(preset.bodies, history_mode=preset.history_mode, sample_interval_s=preset.sample_interval_s)
     except Exception as exc:  # noqa: BLE001
@@ -61,7 +61,8 @@ def list_universes(reg: UniverseRegistry = Depends(get_registry)) -> UniverseLis
 def create_universe(req: CreateUniverseRequest, reg: UniverseRegistry = Depends(get_registry)) -> UniverseSummary:
     if req.source.kind == "preset":
         return summary(reg, create_preset_universe(reg, req.source.presetId, req.name, req.activate))
-    u = reg.create(req.name, role="sandbox", activate=req.activate)  # the default engine: stop-on-contact (D-071)
+    engine = SimulationService(STOP_ON_CONTACT_CONFIG) if req.collisionMode == "stop-on-contact" else None  # None: the default engine
+    u = reg.create(req.name, role="sandbox", engine=engine, activate=req.activate)
     return summary(reg, u)
 
 

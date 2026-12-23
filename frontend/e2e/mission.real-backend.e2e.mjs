@@ -142,7 +142,7 @@ let failed = false;
 try {
   console.log(`Space Mission Design real-backend journey (backend :${BACKEND_PORT}, app :${VITE_PORT})`);
   mkdirSync(SHOTS, { recursive: true });
-  spawnServer(pythonPath(), ["-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", String(BACKEND_PORT), "--log-level", "warning"], { cwd: root });
+  spawnServer(pythonPath(), ["-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", String(BACKEND_PORT), "--log-level", "warning"], { cwd: root, env: { ...process.env, PG_DATA_DIR: "off" } });
   spawnServer(process.execPath, [join(frontend, "node_modules", "vite", "bin", "vite.js"), "--port", String(VITE_PORT), "--strictPort"], {
     cwd: frontend,
     env: { ...process.env, BACKEND_URL: API },
@@ -194,7 +194,7 @@ try {
     const state = await until(async () => { const s = await stateOf("uni-default"); return s.bodies.length === 1 && s; }, "Earth in the backend state");
     assert.equal(state.bodies[0].name, "Earth");
     assert.equal(state.bodies[0].kind, "planet");
-    assert.equal((await active()).universes[0].collisionMode, "stop-on-contact", "the sandbox stops on contact like every universe (D-071)");
+    assert.equal((await active()).universes[0].collisionMode, "outcome-v1", "collisions have real outcomes like in every universe (D-072)");
   });
 
   // ------------------------------------------------------------------ 3-5: a spacecraft in Earth orbit, inspected
@@ -270,7 +270,7 @@ try {
     await page.getByRole("button", { name: /Load Earth and Moon: mission design/ }).click();
     const list = await until(async () => { const l = await active(); const u = l.universes.find((x) => x.presetId === "earth-moon-j2000" && x.active); return u && l; }, "the preset universe to be active");
     uid = list.activeUniverseId;
-    assert.equal(list.universes.find((u) => u.id === uid).collisionMode, "stop-on-contact");
+    assert.equal(list.universes.find((u) => u.id === uid).collisionMode, "outcome-v1");
     const state = await stateOf(uid);
     assert.deepEqual(state.bodies.map((b) => b.id), ["body-earth", "body-moon"]);
     assert.ok(state.bodies[1].massKg > 7e22, "the Moon has its mass: it is a gravitating body, not a marker");

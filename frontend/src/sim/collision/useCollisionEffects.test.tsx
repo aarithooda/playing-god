@@ -1,10 +1,9 @@
-import { renderHook, waitFor, act } from "@testing-library/react";
+import { renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { parseCollisionDetail, parseVisualEvent } from "../../api/parse";
 import { toEventView } from "../viewModel";
 import { describeRecord } from "./describe";
-import { allocate } from "./effectBudget";
-import { useCollisionEffects, SURFACE_MARK_DISPLAY_RAD } from "./useCollisionEffects";
+import { anchorOf, MAX_EFFECTS, useCollisionEffects, SURFACE_MARK_DISPLAY_RAD } from "./useCollisionEffects";
 import { fakeClient } from "../../test/fixtures";
 import type { CollisionEventDto } from "../../api/types";
 
@@ -33,76 +32,63 @@ const bodies = [
   { id: "p0", positionM: { x: 1e7, y: 0, z: 0 }, radiusM: 1e5 },
 ];
 
-function setup(props: { displayTimeS: number; seekKey: string; advancing: boolean }) {
-  const getCollisionVisual = vi.fn().mockResolvedValue(visual);
+function setup(events = [event], enabled = true, getCollisionVisual = vi.fn().mockResolvedValue(visual)) {
   const client = fakeClient({ getCollisionVisual } as never).scoped({ universeId: "uni-1", activationEpoch: 1 });
-  const hook = renderHook((p: typeof props) => useCollisionEffects({ client, events: [toEventView(event)], bodies, enabled: true, ...p }), { initialProps: props });
+  const hook = renderHook((p: { displayTimeS: number; events: CollisionEventDto[] }) => useCollisionEffects({ client, bodies, enabled, displayTimeS: p.displayTimeS, events: p.events.map((e) => toEventView(e)) }), { initialProps: { displayTimeS: 1500, events } });
   return { hook, getCollisionVisual };
 }
 
-const sleep = (ms: number) => act(async () => new Promise((r) => setTimeout(r, ms)));
-
 describe("useCollisionEffects", () => {
-  it("fetches the description once and produces an effect, a surface mark and samples at the displayed time", async () => {
-    const { hook, getCollisionVisual } = setup({ displayTimeS: 1500, seekKey: "live", advancing: false });
+  it("fetches the description once and gives the burst its contact time, the body it rides on and a surface mark", async () => {
+    const { hook, getCollisionVisual } = setup();
     await waitFor(() => expect(hook.result.current.effects).toHaveLength(1));
     const [e] = hook.result.current.effects;
-    expect(e!.eventId).toBe("col-1");
-    expect(e!.particles.length).toBeGreaterThan(0);
+    expect(e).toMatchObject({ key: "uni-1:col-1", eventId: "col-1", contactTimeS: 1000, anchorBodyId: "t", anchorRadiusM: 1e6, normal: { x: 0, y: 0, z: -1 }, allAround: false, colorHex: "#d9eefc" });
     expect(e!.label).toMatch(/visual/);
+    expect(JSON.stringify(e)).not.toMatch(/mass/i);
     expect(hook.result.current.marks).toEqual([
       { key: "uni-1:col-1:site", bodyId: "t", centerLocal: { x: 0, y: 0, z: -1 }, angularRadiusRad: SURFACE_MARK_DISPLAY_RAD, colorHex: "#d9eefc" },
     ]);
-    hook.rerender({ displayTimeS: 1600, seekKey: "live", advancing: false });
+    hook.rerender({ displayTimeS: 1600, events: [event] });
     expect(getCollisionVisual).toHaveBeenCalledTimes(1);
   });
 
-  it("shows nothing at a displayed time before the event", async () => {
-    const { hook } = setup({ displayTimeS: 500, seekKey: "history:0", advancing: false });
-    await sleep(30);
-    expect(hook.result.current.effects).toEqual([]);
+  it("tells an impact seen live from one that was already past when the view opened", async () => {
+    const { hook } = setup([event]);
+    await waitFor(() => expect(hook.result.current.effects).toHaveLength(1));
+    hook.rerender({ displayTimeS: 1600, events: [event, { ...event, id: "col-2" }] });
+    await waitFor(() => expect(hook.result.current.effects).toHaveLength(2));
+    expect(hook.result.current.effects.map((e) => e.live)).toEqual([false, true]);
+  });
+
+  it("rides on the largest thing left when the struck body is gone, and draws no mark before the contact", async () => {
+    expect(anchorOf({ survivingBodyIds: ["t"], createdBodyIds: ["f0"] }, "t")).toBe("t");
+    expect(anchorOf({ survivingBodyIds: [], createdBodyIds: ["f0", "f1"] }, "t")).toBe("f0");
+    expect(anchorOf({ survivingBodyIds: [], createdBodyIds: [] }, "t")).toBeNull();
+    const { hook } = setup();
+    await waitFor(() => expect(hook.result.current.effects).toHaveLength(1));
+    hook.rerender({ displayTimeS: 500, events: [event] });
     expect(hook.result.current.marks).toEqual([]);
   });
 
-  it("keeps the flash's remaining life while paused, however long the pause", async () => {
-    const { hook } = setup({ displayTimeS: 1500, seekKey: "live", advancing: false });
-    await waitFor(() => expect(hook.result.current.effects).toHaveLength(1));
-    const before = hook.result.current.effects[0]!.flash;
-    expect(before?.remaining01).toBe(1);
-    await sleep(500); // longer than the flash's whole life (0.3 s) of wall-clock time
-    hook.rerender({ displayTimeS: 1500, seekKey: "live", advancing: false });
-    expect(hook.result.current.effects[0]!.flash).toEqual(before);
+  it("draws only the newest impacts of a cascade", async () => {
+    const many = Array.from({ length: MAX_EFFECTS + 5 }, (_, i) => ({ ...event, id: `col-${i}` }));
+    const { hook, getCollisionVisual } = setup(many);
+    await waitFor(() => expect(hook.result.current.effects).toHaveLength(MAX_EFFECTS));
+    expect(hook.result.current.effects[0]!.eventId).toBe("col-5");
+    expect(getCollisionVisual).toHaveBeenCalledTimes(MAX_EFFECTS);
   });
 
-  it("lets the flash run out while the display advances, then a seek past it shows none and a seek back restarts it", async () => {
-    const { hook } = setup({ displayTimeS: 1500, seekKey: "live", advancing: true });
-    await waitFor(() => expect(hook.result.current.effects).toHaveLength(1));
-    await waitFor(() => expect(hook.result.current.effects[0]!.flash).toBeUndefined(), { timeout: 2000 }); // 0.3 s of advancing wall time
-    expect(hook.result.current.effects[0]!.particles.length).toBeGreaterThan(0); // the material effects stay
-    hook.rerender({ displayTimeS: 400, seekKey: "history:1", advancing: false }); // seek back before the event
-    expect(hook.result.current.effects).toEqual([]);
-    hook.rerender({ displayTimeS: 1000, seekKey: "history:2", advancing: false }); // seek to the event time: fresh
-    await waitFor(() => expect(hook.result.current.effects[0]?.flash?.remaining01).toBe(1));
-    hook.rerender({ displayTimeS: 3000, seekKey: "history:3", advancing: false }); // seek forward past it
-    await waitFor(() => expect(hook.result.current.effects[0]!.flash).toBeUndefined());
-  });
-
-  it("does nothing when disabled", async () => {
-    const getCollisionVisual = vi.fn().mockResolvedValue(visual);
-    const client = fakeClient({ getCollisionVisual } as never).scoped({ universeId: "uni-1", activationEpoch: 1 });
-    const { result } = renderHook(() => useCollisionEffects({ client, events: [toEventView(event)], bodies, displayTimeS: 1500, seekKey: "live", advancing: false, enabled: false }));
-    await sleep(20);
-    expect(result.current).toEqual({ effects: [], marks: [] });
+  it("does nothing when disabled", () => {
+    const { hook, getCollisionVisual } = setup([event], false);
+    expect(hook.result.current).toEqual({ effects: [], marks: [] });
     expect(getCollisionVisual).not.toHaveBeenCalled();
   });
 
-  it("treats a missing description (a legacy merge or a dropped record) as nothing to draw", async () => {
-    const getCollisionVisual = vi.fn().mockRejectedValue(new Error("404"));
-    const client = fakeClient({ getCollisionVisual } as never).scoped({ universeId: "uni-1", activationEpoch: 1 });
-    const { result } = renderHook(() => useCollisionEffects({ client, events: [toEventView(event)], bodies, displayTimeS: 1500, seekKey: "live", advancing: false, enabled: true }));
-    await sleep(30);
-    expect(getCollisionVisual).toHaveBeenCalledOnce();
-    expect(result.current.effects).toEqual([]);
+  it("treats a missing description (a plain merge or a dropped record) as nothing to draw", async () => {
+    const { hook, getCollisionVisual } = setup([event], true, vi.fn().mockRejectedValue(new Error("404")));
+    await waitFor(() => expect(getCollisionVisual).toHaveBeenCalledOnce());
+    expect(hook.result.current.effects).toEqual([]);
   });
 });
 
@@ -121,10 +107,7 @@ describe("the inspector's numbers do not depend on the effects", () => {
     },
   });
 
-  it("is identical at every level of detail and with the effects on or off", () => {
-    const before = JSON.stringify(describeRecord(detail, (id) => id));
-    for (const n of [0, 1, 3, 6, 8, 40]) allocate(Array.from({ length: n }, (_, i) => `e${i}`)); // every LOD tier
-    expect(JSON.stringify(describeRecord(detail, (id) => id))).toBe(before);
+  it("are described from the record alone", () => {
     expect(describeRecord.length).toBe(2); // it takes the record and a name function: there is no way to hand it an effect
     expect(detail.record.result?.massLedger.parcelsKg).toBe(1e21);
   });

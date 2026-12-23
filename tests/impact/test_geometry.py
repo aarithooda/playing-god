@@ -193,6 +193,7 @@ def deferred() -> SimulationService:
     return SimulationService(CollisionConfig(mode="outcome-v1"))
 
 
+@pytest.mark.plain_merges
 def test_capture_happens_before_the_merge_mutates_anything(monkeypatch):
     """F1-PRE: the ImpactState is built from the unmerged particles. A spy reads the live particles at capture time."""
     seen = []
@@ -214,6 +215,7 @@ def test_capture_happens_before_the_merge_mutates_anything(monkeypatch):
     assert svc.snapshot().bodies[0].massKg == 1e12 + 1.0
 
 
+@pytest.mark.plain_merges
 def test_record_of_a_merge_links_to_the_legacy_event_and_carries_the_fidelity_and_reasons():
     svc = deferred()
     bodies, steps = ls.probe_into_heavy(False)
@@ -231,6 +233,7 @@ def test_record_of_a_merge_links_to_the_legacy_event_and_carries_the_fidelity_an
     assert not hasattr(event, "warnings")  # the merger event shape is unchanged
 
 
+@pytest.mark.plain_merges
 def test_the_seed_is_content_addressed():
     from backend.impact.records import derive_seed
     svc = deferred()
@@ -388,6 +391,7 @@ def c_layer(material_id, fraction):
     return Layer(material_id, fraction, "solid")
 
 
+@pytest.mark.plain_merges
 def test_service_record_carries_rotation_and_material_and_drops_the_unspecified_label():
     svc = SimulationService(CollisionConfig(mode="outcome-v1"))
     planet = svc.add_body(make("planet", m=6.0e24, r=6.4e6, material=ROCK, spinRadPerS={"x": 0, "y": 0, "z": 7.29e-5}))

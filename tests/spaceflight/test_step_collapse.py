@@ -9,6 +9,8 @@ a third: the step timed out and was rolled back, every time.
 
 The first test reproduces the collapse on plain REBOUND, with no application code, so the cause is pinned independently of the fix.
 """
+import functools
+import itertools
 import math
 import time
 
@@ -16,7 +18,7 @@ import pytest
 import rebound
 
 from backend.collisions import GLOBAL_STEPS_AFTER_COLLAPSE, StepCollapseGuard, collapse_threshold
-from backend.simulation import SimulationService
+from backend.simulation import STOP_ON_CONTACT_CONFIG, SimulationService
 from backend.spaceflight.requests import MissionCreate, MissionObjective, MissionPlanRequest
 from tests.spaceflight.helpers import G, M_EARTH, R_EARTH, add_craft, body, craft_of, earth_moon_service, earth_service
 
@@ -85,7 +87,7 @@ def test_the_guard_takes_prs23_through_the_zero_and_the_result_is_the_reference(
 
 
 def _engine(with_craft: bool):
-    svc, earth = earth_service()
+    svc, earth = earth_service(STOP_ON_CONTACT_CONFIG)  # the instant of the contact is what is measured here
     svc.step_time_limit_s = 10.0
     craft = add_craft(svc, earth, 400.0e3) if with_craft else None
     a = svc.add_body(body("A", M_A, R_SMALL, x=(X0, 0.0, 0.0)))
@@ -161,10 +163,15 @@ def test_the_guard_is_inert_for_a_simulation_that_does_not_use_prs23():
     assert guard.fallbacks == 0 and str(sim.integrator.adaptive_mode).upper() == "GLOBAL"
 
 
-def test_the_planner_cannot_be_held_by_a_copy_that_stops_making_progress():
+def test_the_planner_cannot_be_held_by_a_copy_that_stops_making_progress(monkeypatch):
     """The planner flies copies of the universe with collisions switched off, so A and B, which touch in the live universe, pass
     through each other's centre there: a true singularity that no step criterion survives. Before the watch such a copy held a
-    worker thread forever; now the design ends at its time budget and says so."""
+    worker thread forever; now the design ends at its time budget and says so. The clock is injected (it advances 1 ms per look),
+    so where the design is stopped does not depend on the speed of the machine."""
+    from backend.spaceflight import engine
+
+    looks = itertools.count()
+    monkeypatch.setattr(engine, "design_transfer", functools.partial(engine.design_transfer, clock=lambda: 0.001 * next(looks)))
     svc = earth_moon_service()
     craft = add_craft(svc, "body-earth", 300.0e3, dry=3000.0, propellant=12000.0, thrust=50000.0, isp=450.0)
     earth = craft_of(svc.snapshot(), "body-earth")

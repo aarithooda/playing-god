@@ -384,7 +384,26 @@ export interface StepResponseDto extends SimulationStateDto {
   warnings?: string[];
   /** Present only when collision detection was degraded during the step (a contact may have been missed). */
   detection?: DetectionSummaryDto;
+  /** Contacts resolved inside this step, in time order; absent when there were none (D-072). */
+  contactFrames?: ContactFrameDto[];
   events: SimulationEventDto[];
+}
+
+/** One body of a contact frame: what drawing its motion needs. */
+export interface MotionPointDto {
+  id: string;
+  massKg: number;
+  positionM: Vec3;
+  velocityMPerS: Vec3;
+}
+
+/** The whole system at one resolved contact inside a step: at the first touch, and right after the outcome was applied. */
+export interface ContactFrameDto {
+  eventIds: string[];
+  contactTimeS: number;
+  before: MotionPointDto[];
+  resolvedTimeS: number;
+  after: MotionPointDto[];
 }
 
 export interface DetectionSummaryDto {

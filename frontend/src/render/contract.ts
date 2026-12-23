@@ -53,22 +53,31 @@ export interface EffectPoint {
 }
 
 /**
- * UI-0 (Stage 9, CP-3 / D-053): one collision effect at the displayed time. `cloud` and `particles` represent material and follow the
- * displayed SIMULATION time; `flash` is visual only (wall-clock, frozen while paused). Nothing here has a mass field: the renderer
- * draws it and reports nothing back.
+ * UI-0 (D-053, amended by D-072): one impact burst. Visual only and massless: the renderer draws it and reports nothing back. It carries the
+ * contact time, not an already evaluated picture, because the renderer alone knows the time it is displaying (one step behind the newest state).
  */
 export interface CollisionEffectInput {
   /** `${universeId}:${eventId}`. */
   key: string;
   eventId: string;
-  /** Where the bodies touched (simulation metres). */
-  centerM: EffectPoint;
-  cloud?: { radiusM: number; opacity: number; colorHex: string };
-  flash?: { intensity: number; remaining01: number };
-  /** Deterministic samples of the debris parcels (statistical, massless). */
-  particles: readonly EffectPoint[];
+  /** Simulation time of the contact: the burst starts when the displayed time reaches it. */
+  contactTimeS: number;
+  /** The displayed time when no motion buffer drives the scene (history view). */
+  displayTimeS: number;
+  /** The contact happened while this view was open. Otherwise it is drawn only if the view seeks back over it. */
+  live: boolean;
+  /** The body the burst rides on; null = `anchorM`. */
+  anchorBodyId: string | null;
+  anchorM: EffectPoint;
+  anchorRadiusM: number;
+  /** Unit vector (simulation axes) from the struck body towards where it was hit. */
+  normal: EffectPoint;
+  /** The body was destroyed: the spray goes in every direction from its centre. */
+  allAround: boolean;
+  /** Display size factor. */
+  strength: number;
   colorHex: string;
-  /** Always shown: what the viewer is looking at is a visual, not a computed result. */
+  /** Shown with the burst: what the viewer is looking at is a visual, not a computed result. */
   label: string;
 }
 

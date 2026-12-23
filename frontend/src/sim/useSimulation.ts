@@ -22,8 +22,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { ApiError } from "../api/errors";
 import type { SimulationClient } from "../api/client";
 import { LIMITS } from "../api/types";
-import type { BodyCreateDto, BodyUpdateDto, SimulationEventDto } from "../api/types";
-import { toMotionSample } from "./motion/feed";
+import type { BodyCreateDto, BodyUpdateDto, ContactFrameDto, SimulationEventDto } from "../api/types";
+import { contactSamples, toMotionSample } from "./motion/feed";
 import { MotionBuffer } from "./motion/MotionBuffer";
 import {
   mergeEvents,
@@ -47,6 +47,8 @@ export interface SimulationOptions {
   initialSpeedExp?: number;
   /** The backend refused because this universe is gone, inactive or the activation epoch is stale: resync the scope. */
   onScopeInvalid?: (error: ApiError) => void;
+  /** The backend answers again after it did not: it may have restarted, which moves the activation epoch. */
+  onReconnected?: () => void;
   /** True while a non-step write (edit, create, delete, reset) is in flight: the universe must not be switched. */
   onBusyWriteChange?: (pending: boolean) => void;
   /** The simulation-speed slider moved (so the owner can keep it across a universe switch). */
@@ -107,6 +109,8 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
   const pendingWrites = useRef(0);
   const onScopeInvalidRef = useRef(options.onScopeInvalid);
   onScopeInvalidRef.current = options.onScopeInvalid;
+  const onReconnectedRef = useRef(options.onReconnected);
+  onReconnectedRef.current = options.onReconnected;
   const onBusyRef = useRef(options.onBusyWriteChange);
   onBusyRef.current = options.onBusyWriteChange;
   const onSpeedRef = useRef(options.onSpeedExpChange);
@@ -158,10 +162,12 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
   });
 
   /** Applies an authoritative state. Without `step` it is a discontinuity (the buffer is flushed); with it, the continuation of the previous state. */
-  const applySim = useCallback((view: SimulationView, step?: { events: readonly SimulationEventDto[]; nextStepS: number; intervalS?: number }, commit = true) => {
+  const applySim = useCallback((view: SimulationView, step?: { events: readonly SimulationEventDto[]; contactFrames?: readonly ContactFrameDto[]; nextStepS: number; intervalS?: number }, commit = true) => {
     for (const b of view.bodies) names.current.set(b.id, b.name);
     if (!mounted.current) return;
-    motion.push(toMotionSample(view, step?.events), {
+    const inside = step ? contactSamples(view, step.events, step.contactFrames, motion.latestTimeS ?? view.simulationTimeS) : null;
+    motion.push(toMotionSample(view, step?.events.filter((e) => !inside!.covered.has(e.id))), {
+      ...(inside?.via.length ? { via: inside.via } : {}),
       wallMs: performance.now(),
       flush: step === undefined,
       hold: !commit,
@@ -257,22 +263,23 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
     };
   }, [load]);
 
-  // Health polling (/healthz), infrequent by design.
+  // Health polling (/healthz), infrequent by design; more often while the backend is away.
   useEffect(() => {
     let cancelled = false;
+    let wasDown = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const check = async () => {
-      try {
-        const ok = await client.health();
-        if (!cancelled) setHealth(ok ? "ok" : "down");
-      } catch {
-        if (!cancelled) setHealth("down");
-      }
+      const ok = await client.health().catch(() => false);
+      if (cancelled) return;
+      setHealth(ok ? "ok" : "down");
+      if (ok && wasDown) onReconnectedRef.current?.();
+      wasDown = !ok;
+      timer = setTimeout(check, ok ? healthPollMs : Math.min(healthPollMs, 2_000));
     };
     void check();
-    const id = setInterval(check, healthPollMs);
     return () => {
       cancelled = true;
-      clearInterval(id);
+      clearTimeout(timer);
     };
   }, [client, healthPollMs]);
 
@@ -281,6 +288,7 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
     events: EventView[];
     /** The events as the API sent them (the motion buffer needs the body ids). */
     rawEvents: SimulationEventDto[];
+    contactFrames?: ContactFrameDto[];
     stepS: number;
     /** `generation` when the request was made. */
     gen: number;
@@ -308,7 +316,7 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
     const gen = generation.current;
     const stepS = stepSecondsForExp(speedRef.current);
     const res = await enqueue(() => client.step(stepS));
-    return { view: toSimulationView(res), events: res.events.map(toEventView), rawEvents: res.events, stepS, gen, merged: res.warnings?.includes('collisions_merged_fallback') === true };
+    return { view: toSimulationView(res), events: res.events.map(toEventView), rawEvents: res.events, ...(res.contactFrames ? { contactFrames: res.contactFrames } : {}), stepS, gen, merged: res.warnings?.includes('collisions_merged_fallback') === true };
   }, [client, enqueue]);
 
   /**
@@ -326,7 +334,7 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
       if (s.gen !== generation.current) continue;
       // `hold` (pause, error): the steps are computed and the backend is already there, but the screen is not: they go into the motion
       // buffer (so Resume carries on through them from where the picture stopped) without committing `sim` or playing them.
-      applySim(s.view, { events: s.rawEvents, nextStepS: s.stepS, intervalS: tickMsRef.current / 1000 }, !hold);
+      applySim(s.view, { events: s.rawEvents, ...(s.contactFrames ? { contactFrames: s.contactFrames } : {}), nextStepS: s.stepS, intervalS: tickMsRef.current / 1000 }, !hold);
     }
     const events = steps.flatMap((s) => s.events);
     if (mounted.current && steps.some((s) => s.merged)) setNotice(COLLISION_FALLBACK_NOTICE);

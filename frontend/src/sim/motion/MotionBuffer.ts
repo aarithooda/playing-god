@@ -57,6 +57,11 @@ export interface PushOptions {
    * are already computed when Pause is pressed.
    */
   hold?: boolean;
+  /**
+   * Authoritative states between the previous one and this one (contacts resolved inside the step), oldest first. They shape the path; the
+   * pace is that of the whole step.
+   */
+  via?: readonly MotionSample[];
 }
 
 export class MotionBuffer {
@@ -157,13 +162,19 @@ export class MotionBuffer {
     // The caller's pace is a MINIMUM: when the states really arrive further apart (a backend that cannot keep up with the cadence), plan
     // over the gap just measured, or the display would reach each state at once and then stand still until the next one.
     if (opts.intervalS !== undefined && opts.playing) intervalS = Math.min(MAX_INTERVAL_S, Math.max(MIN_INTERVAL_S, opts.intervalS, this.lastIntervalS));
-    this.queue.push(sample);
-    const plan = planSegment(last, sample);
-    this.plans.push(plan);
+    const added: SegmentPlan[] = [];
+    let from0 = last;
+    for (const next of [...(opts.via ?? []), sample]) {
+      if (next !== sample && !(next.t > from0.t && next.t < sample.t)) continue;
+      this.queue.push(next);
+      added.push(planSegment(from0, next));
+      from0 = next;
+    }
+    this.plans.push(...added);
     const keepS = this.keepFromS(now);
     // A held state must not change the drawn trail: it records its points but trims none (trimming dropped the oldest points, which were
     // the ones drawn up to the displayed segment); otherwise only points before the oldest segment that may still be shown are dropped.
-    this.trail.record(plan, opts.hold ? -Infinity : this.planAt(keepS).a.t);
+    for (const plan of added) this.trail.record(plan, opts.hold ? -Infinity : this.planAt(keepS).a.t);
     // Bound the buffer, but only by dropping segments the displayed time has completely passed. Dropping the oldest one regardless could
     // drop the segment ON SCREEN (a held buffer is not sampled, so nothing else trims it while look-ahead steps keep arriving): the next
     // frame was then evaluated from a later segment, the same displayed time at a later position. A remembered frame whose segment is
@@ -274,14 +285,9 @@ export class MotionBuffer {
     if (plan && frame.timeS > startS) {
       const whole = plan.b.t - plan.a.t;
       count = Math.max(count, Math.ceil(segmentPieces(plan, wanted) * ((frame.timeS - startS) / whole)));
-      const newest = this.queue[this.queue.length - 1]!;
       for (let k = 0; k < count; k++) {
         const at = evaluateSegment(plan, startS + ((frame.timeS - startS) * k) / count, wanted);
-        for (const b of newest.bodies) {
-          if (wanted && !wanted.has(b.id)) continue;
-          const p = at.get(b.id);
-          if (p) (paths.get(b.id) ?? paths.set(b.id, []).get(b.id)!).push(p);
-        }
+        for (const [id, p] of at) if (!wanted || wanted.has(id)) (paths.get(id) ?? paths.set(id, []).get(id)!).push(p);
       }
     }
     for (const [id, p] of frame.positions) if (!wanted || wanted.has(id)) (paths.get(id) ?? paths.set(id, []).get(id)!).push(p);
@@ -312,9 +318,14 @@ export class MotionBuffer {
       return { timeS: only.t, positions: new Map(only.bodies.map((b) => [b.id, b.p])) };
     }
     const positions = evaluateSegment(plan, timeS);
-    // Bodies that exist only in the newest state (just created) have no past: show them where they are.
-    const newest = this.queue[this.queue.length - 1]!;
-    for (const b of newest.bodies) if (!positions.has(b.id)) positions.set(b.id, b.p);
+    // A body created during the segment exists only from its end on: the debris of an impact is not drawn before the impact. (A body the
+    // user adds flushes the buffer, so it is on screen at once.)
+    if (timeS >= plan.b.t) for (const b of plan.b.bodies) if (!positions.has(b.id)) positions.set(b.id, b.p);
     return { timeS, positions };
+  }
+
+  /** Every body id in the buffered states: a body the newest state no longer has may still be on screen, one step behind. */
+  bufferedIds(): Set<string> {
+    return new Set(this.queue.flatMap((s) => s.bodies.map((b) => b.id)));
   }
 }

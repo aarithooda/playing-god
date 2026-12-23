@@ -25,7 +25,7 @@ from typing import Callable, Optional, Sequence
 from backend.collisions import contact_time_estimate, select_ias15
 from backend.impact.applier import ApplyState, ResultInvalid, apply_result, collision_unresolvable, realise, validate_result
 from backend.impact.config import CollisionConfig
-from backend.impact.contact import refine_contact
+from backend.impact.contact import ContactState, refine_contact
 from backend.impact.contracts import CollisionEvent, CollisionRecord, CollisionResult, ContractError, OutcomeSpec
 from backend.impact.detection import ContactCandidate, order_key
 from backend.impact.fragments import FragmentBudget
@@ -46,6 +46,7 @@ class BatchReport:
     stale: int = 0
     fallbacks: int = 0
     records: list[CollisionRecord] = field(default_factory=list)
+    first_contact: "Optional[ContactState]" = None  # the whole system at the earliest refined contact of the batch (None: not refined)
 
 
 def _body(p) -> PairBody:
@@ -97,6 +98,7 @@ class CollisionEngine:
                 t_c = contact_time_estimate(c.time_s, c.dt_last_done, r_rel, v_rel, a.r + b.r)
             ordered.append((order_key(c, t_c), c, contact))
         ordered.sort(key=lambda item: item[0])
+        report.first_contact = min((x for _, _, x in ordered if x is not None), key=lambda x: x.time_s, default=None)
         changed: set[str] = set()  # survivors, absorbed and created bodies of earlier pairs of this batch
         for _, c, contact in ordered:
             live = {p.name: p for p in sim.particles}

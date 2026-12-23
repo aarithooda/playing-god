@@ -684,6 +684,7 @@ def test_platform_sensitive_rings_conserve_mass_on_every_platform(name):
 # ---------------------------------------------------------------------------------------------------------------
 # Deferred resolution equals the legacy merger where the plan says it must
 # ---------------------------------------------------------------------------------------------------------------
+@pytest.mark.plain_merges
 @pytest.mark.parametrize("name", EXACT)
 def test_deferred_events_equal_the_legacy_golden_values(name):
     got = ls.run_scenario(deferred, spec_for(name))
@@ -711,6 +712,7 @@ def test_deferred_events_equal_the_legacy_golden_values(name):
     assert close(got["t"], want["t"], rel=0.0)
 
 
+@pytest.mark.plain_merges
 def test_five_independent_pairs_match_as_a_set():
     """Five pairs touch in the same step; only the order in which they are numbered may differ."""
     got = ls.run_scenario(deferred, "five_pairs")
@@ -724,6 +726,7 @@ def test_five_independent_pairs_match_as_a_set():
     assert {b["id"] for b in got["bodies"]} == {b["id"] for b in want["bodies"]}
 
 
+@pytest.mark.plain_merges
 def test_ring_of_four_matches_up_to_the_order_of_simultaneous_contacts():
     got = sorted(ls.run_scenario(deferred, "ring4")["events"], key=lambda e: (e["simulationTimeS"], e["resultMassKg"]))
     want = sorted(GOLDEN["ring4"]["events"], key=lambda e: (e["simulationTimeS"], e["resultMassKg"]))
@@ -736,6 +739,7 @@ def test_ring_of_four_matches_up_to_the_order_of_simultaneous_contacts():
         assert abs(norm(g) - norm(w)) <= 1.0e-9 * event_scale(w) + 1.0e-6 * max(norm(g), norm(w))
 
 
+@pytest.mark.plain_merges
 def test_collapse_of_ten_matches_up_to_the_order_inside_a_simultaneous_cluster():
     got = sorted(ls.run_scenario(deferred, "homologous10")["events"], key=lambda e: (e["simulationTimeS"], e["resultMassKg"]))
     want = sorted(GOLDEN["homologous10"]["events"], key=lambda e: (e["simulationTimeS"], e["resultMassKg"]))
@@ -821,6 +825,7 @@ def four_pairs():
     return bodies
 
 
+@pytest.mark.plain_merges
 def test_four_simultaneous_pairs_resolve_identically_over_20_insertion_orders():
     base = None
     for seed in range(20):
@@ -845,6 +850,7 @@ def test_four_simultaneous_pairs_resolve_identically_over_20_insertion_orders():
             assert abs(r[3] - b[3]) <= 5.0e-3 and close(r[4], b[4], rel=1e-4), f"order {seed}"
 
 
+@pytest.mark.plain_merges
 def test_a_fast_impact_is_detected_exactly_once():
     """Relative speed 1e5 m/s, radii 1 m: the overlap lasts 2e-5 s, far less than any internal step. One event, one record."""
     got = ls.run_scenario(deferred, "fast_impact")

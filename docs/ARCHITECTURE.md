@@ -57,14 +57,11 @@ A lone body is advanced analytically because IAS15's convergence test divides by
 
 ## Collision pipeline
 
-**Active path: `stop-on-contact`** (D-070, D-071). Every universe the application creates stops the simulation at the instant of
-first contact, records a `contact` event and refuses further steps until the user resolves it; nothing is merged or broken
-(`backend/spaceflight/engine.py`, `docs/SPACE_MISSION_DESIGN.md` §6, `tests/test_collision_policy.py`).
+**Active path: `outcome-v1`** (D-072) in every universe the application creates. A contact that involves a spacecraft, and any contact
+in a universe created with `stop-on-contact`, stops the simulation instead (`backend/spaceflight/engine.py`,
+`docs/SPACE_MISSION_DESIGN.md` §6). `legacy-merge` is reachable from code only. Universes are saved to disk by `backend/storage.py`.
 
-**Dormant** (kept, tested under the marker `dormant_collisions`, unreachable from any route, preset or Orbit Lab run): the two
-older modes described in the rest of this section.
-
-Two per-universe modes (`backend/impact/config.py`): **`legacy-merge`** (REBOUND callback merges immediately, `collisions.py`) and
+Two resolving modes (`backend/impact/config.py`): **`legacy-merge`** (REBOUND callback merges immediately, `collisions.py`) and
 **`outcome-v1`** (the callback only *records* contacts; `CollisionEngine` resolves them between `integrate` calls).
 `outcome-v1` lifecycle (docstring of `backend/impact/engine.py`): detected → captured (frozen `ImpactState`, state refined to the
 contact time in `contact.py`) → classified (`selector.py`: model + reasons) → realised (pure `CollisionResult` + conservation report)

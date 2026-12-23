@@ -111,3 +111,29 @@ def test_extreme_mass_ratio_keeps_the_residuals_at_round_off():
     before = pair(m1=1.0e30, m2=1.0e12, r1=7.0e8, r2=1.0e3, v=2.0e4)
     rep, _ = report(before, merged_from(before))
     assert rep.mass_residual_rel <= 1e-15 and rep.momentum_residual_rel <= 1e-12 and rep.within_tolerance
+
+
+def test_a_light_rock_sinking_onto_a_dense_planet_releases_energy_and_equal_densities_are_one_uniform_sphere():
+    """The merged body's binding energy (D-072). One uniform sphere of the summed volume "creates" energy when the rock is less dense than
+    the planet: about 3.6e22 J for this rock, more than its impact at 1.2e4 m/s brings in after its fall. Core and shell do not."""
+    g, m_p, r_p, m_r = 6.67430e-11, 5.9722e24, 6.371e6, 1.0e15
+    rho = lambda m, r: m / (4.0 / 3.0 * math.pi * r ** 3)  # noqa: E731
+    r_r = 1.0e4  # 239 kg/m^3
+    merged = (r_p ** 3 + r_r ** 3) ** (1.0 / 3.0)
+    alone = cons.self_gravity([cons.State(m_p, (0, 0, 0), (0, 0, 0), r_p)], g)
+    layered = cons.self_gravity([cons.State(m_p + m_r, (0, 0, 0), (0, 0, 0), merged, parts=((m_p, rho(m_p, r_p)), (m_r, rho(m_r, r_r))))], g)
+    # a thin shell on the surface: -G M m / R (to first order in its thickness)
+    assert layered - alone == pytest.approx(-g * m_p * m_r / r_p, rel=1.0e-3)
+    # exact in general: the same sphere numerically, shell by shell
+    m1, rho1, m2, rho2 = 4.0, 3.0, 5.0, 0.7
+    v1, v2 = m1 / rho1, m2 / rho2
+    radius, n, mass, total = ((v1 + v2) / (4.0 / 3.0 * math.pi)) ** (1.0 / 3.0), 40000, 0.0, 0.0
+    for k in range(n):
+        r = (k + 0.5) * radius / n
+        dm = 4.0 * math.pi * r * r * (radius / n) * (rho1 if 4.0 / 3.0 * math.pi * r ** 3 < v1 else rho2)
+        total -= (mass + 0.5 * dm) * dm / r
+        mass += dm
+    for parts in (((m1, rho1), (m2, rho2)), ((m2, rho2), (m1, rho1))):
+        assert cons.self_gravity([cons.State(9.0, (0, 0, 0), (0, 0, 0), radius, parts=parts)], 1.0) == pytest.approx(total, rel=1.0e-3)
+    equal = cons.State(9.0, (0, 0, 0), (0, 0, 0), 2.0, parts=((4.0, 1.5), (5.0, 1.5)))
+    assert cons.self_gravity([equal], 1.0) == pytest.approx(-0.6 * 81.0 / 2.0, rel=1.0e-13)
