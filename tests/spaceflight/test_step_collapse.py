@@ -9,6 +9,8 @@ a third: the step timed out and was rolled back, every time.
 
 The first test reproduces the collapse on plain REBOUND, with no application code, so the cause is pinned independently of the fix.
 """
+import functools
+import itertools
 import math
 import time
 
@@ -161,10 +163,15 @@ def test_the_guard_is_inert_for_a_simulation_that_does_not_use_prs23():
     assert guard.fallbacks == 0 and str(sim.integrator.adaptive_mode).upper() == "GLOBAL"
 
 
-def test_the_planner_cannot_be_held_by_a_copy_that_stops_making_progress():
+def test_the_planner_cannot_be_held_by_a_copy_that_stops_making_progress(monkeypatch):
     """The planner flies copies of the universe with collisions switched off, so A and B, which touch in the live universe, pass
     through each other's centre there: a true singularity that no step criterion survives. Before the watch such a copy held a
-    worker thread forever; now the design ends at its time budget and says so."""
+    worker thread forever; now the design ends at its time budget and says so. The clock is injected (it advances 1 ms per look),
+    so where the design is stopped does not depend on the speed of the machine."""
+    from backend.spaceflight import engine
+
+    looks = itertools.count()
+    monkeypatch.setattr(engine, "design_transfer", functools.partial(engine.design_transfer, clock=lambda: 0.001 * next(looks)))
     svc = earth_moon_service()
     craft = add_craft(svc, "body-earth", 300.0e3, dry=3000.0, propellant=12000.0, thrust=50000.0, isp=450.0)
     earth = craft_of(svc.snapshot(), "body-earth")
