@@ -50,7 +50,7 @@ def test_exhausted_budget_fails_before_any_chunk_and_changes_nothing(svc):
     assert svc.snapshot() == before and svc.events() == []
 
 
-@pytest.mark.dormant_collisions
+@pytest.mark.plain_merges
 def test_timeout_after_a_merger_rolls_back_the_merger_completely(svc, monkeypatch):
     """The merger happens in chunk 2 (chunks forced to 5 s); the clock then runs out before the step ends. Bodies,
     time, events, event ids, ledgers and the pending list must all be those from before the request. The fake
@@ -173,7 +173,7 @@ def test_lone_body_is_advanced_exactly_and_without_engine_warnings(svc, caplog):
     assert [r for r in caplog.records if "REBOUND warning" in r.getMessage()] == []
 
 
-@pytest.mark.dormant_collisions
+@pytest.mark.plain_merges
 def test_merger_remnant_continues_without_engine_warnings(svc, caplog):
     """The scenario that warned before: merge, then keep stepping the lone remnant in many small chunks."""
     caplog.set_level(logging.WARNING, logger="backend.simulation")

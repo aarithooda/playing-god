@@ -104,6 +104,7 @@ def test_mode_is_fixed_by_the_constructor_and_survives_derivation_defaults():
     assert explicit.collision_config.mode == "outcome-v1"
 
 
+@pytest.mark.plain_merges
 def test_the_callback_is_registered_per_mode_and_again_after_a_rolled_back_step():
     legacy = SimulationService(LEGACY_MERGE_CONFIG)
     assert legacy._collision_callback() == legacy._resolver.resolve
@@ -128,6 +129,7 @@ def test_the_callback_is_registered_per_mode_and_again_after_a_rolled_back_step(
 CONTACTS = {"ring4": 3, "ring6": 5, "ring12": 11, "homologous10": 9, "five_pairs": 5, "four_chain": 3}
 
 
+@pytest.mark.plain_merges
 @pytest.mark.parametrize("name", list(CONTACTS))
 def test_each_contact_gives_exactly_one_event_and_one_linked_record(name):
     svc, steps = loaded(name)
@@ -143,6 +145,7 @@ def test_each_contact_gives_exactly_one_event_and_one_linked_record(name):
     assert svc.step(50.0).events == []  # no pending contact is left behind
 
 
+@pytest.mark.plain_merges
 def test_event_ids_continue_after_a_rolled_back_step_and_are_never_reused():
     svc, steps = loaded("ring4")
     boom_after = {"n": 0}
@@ -181,7 +184,7 @@ def assert_same_physical_event(a, b, tolerance_s):
     assert a.relativeSpeedMPerS == pytest.approx(b.relativeSpeedMPerS, rel=1e-3)
 
 
-@pytest.mark.dormant_collisions
+@pytest.mark.plain_merges
 @pytest.mark.parametrize("factory", [deferred, SimulationService], ids=["outcome-v1", "legacy-merge"])
 def test_pause_and_resume_do_not_change_the_event(factory):
     """Detection happens only inside `step`: a pause is no step, a resume is the next step. Two halves = one whole, within
@@ -195,7 +198,7 @@ def test_pause_and_resume_do_not_change_the_event(factory):
     assert halves.snapshot() == state and len(halves.events()) == 1
 
 
-@pytest.mark.dormant_collisions
+@pytest.mark.plain_merges
 @pytest.mark.parametrize("factory", [deferred, SimulationService], ids=["outcome-v1", "legacy-merge"])
 def test_time_scale_does_not_change_the_event(factory):
     """The same total time as 2 requests of 1e5 s or 2000 of 1e2 s (a far, slow approach): same event within tolerance."""
@@ -269,6 +272,7 @@ def test_stale_pairs_are_dropped_and_counted_without_changing_anything():
 # ---------------------------------------------------------------------------------------------------------------
 # Records travel with the state on every path
 # ---------------------------------------------------------------------------------------------------------------
+@pytest.mark.plain_merges
 def test_records_follow_snapshot_restore_reset_and_checkpoint_rollback():
     svc, steps = loaded("probe_heavy_created_first")
     snap = svc.capture_snapshot()  # before the collision
@@ -290,6 +294,7 @@ def test_records_follow_snapshot_restore_reset_and_checkpoint_rollback():
     assert len(svc.collision_records()) == 1
 
 
+@pytest.mark.plain_merges
 def test_records_are_copied_into_a_derived_engine_and_are_independent():
     svc, steps = loaded("probe_heavy_created_first")
     svc.step(steps[0])
@@ -310,6 +315,7 @@ def test_records_are_bounded_like_the_event_list():
 # ---------------------------------------------------------------------------------------------------------------
 # Detection reliability flag
 # ---------------------------------------------------------------------------------------------------------------
+@pytest.mark.plain_merges
 def test_detection_is_not_degraded_when_the_curvature_criterion_holds():
     svc, steps = loaded("probe_heavy_created_first")
     svc.step(steps[0])

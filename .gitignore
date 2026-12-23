@@ -27,3 +27,6 @@ Thumbs.db
 
 # Playwright MCP session logs are local artefacts
 .playwright-mcp/
+
+# Saved universes (backend/storage.py)
+.data/

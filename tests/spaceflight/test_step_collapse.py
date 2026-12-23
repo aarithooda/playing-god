@@ -16,7 +16,7 @@ import pytest
 import rebound
 
 from backend.collisions import GLOBAL_STEPS_AFTER_COLLAPSE, StepCollapseGuard, collapse_threshold
-from backend.simulation import SimulationService
+from backend.simulation import STOP_ON_CONTACT_CONFIG, SimulationService
 from backend.spaceflight.requests import MissionCreate, MissionObjective, MissionPlanRequest
 from tests.spaceflight.helpers import G, M_EARTH, R_EARTH, add_craft, body, craft_of, earth_moon_service, earth_service
 
@@ -85,7 +85,7 @@ def test_the_guard_takes_prs23_through_the_zero_and_the_result_is_the_reference(
 
 
 def _engine(with_craft: bool):
-    svc, earth = earth_service()
+    svc, earth = earth_service(STOP_ON_CONTACT_CONFIG)  # the instant of the contact is what is measured here
     svc.step_time_limit_s = 10.0
     craft = add_craft(svc, earth, 400.0e3) if with_craft else None
     a = svc.add_body(body("A", M_A, R_SMALL, x=(X0, 0.0, 0.0)))

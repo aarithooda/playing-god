@@ -289,6 +289,7 @@ def test_remnant_keeps_a_material_only_when_both_bodies_had_the_same_one_in_lega
     assert svc3._materials == {}
 
 
+@pytest.mark.plain_merges
 def test_remnant_keeps_a_material_only_when_both_bodies_had_the_same_one_in_outcome_v1():
     svc, _, _, out = collide("outcome-v1", None, None)
     assert merged_material(svc, out) == MaterialRef("silicate-rock") and svc._rotations == {}  # no spin anywhere: no state invented

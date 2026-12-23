@@ -252,8 +252,6 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
     events: simulation.events,
     bodies: effectBodies,
     displayTimeS: frame ? frame.simulationTimeS : sim ? sim.simulationTimeS : null,
-    seekKey: viewingHistory ? `history:${nav.position}` : "live",
-    advancing: viewingHistory ? nav.replaying : simulation.playing,
     enabled: loadStatus === "ready",
   });
 

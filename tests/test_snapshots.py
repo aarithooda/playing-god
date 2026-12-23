@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from backend.errors import CodedError
 from backend.main import app
 from backend.models import BodyUpdate
-from backend.simulation import ConflictError, SimulationService
+from backend.simulation import STOP_ON_CONTACT_CONFIG, ConflictError, SimulationService
 from tests.helpers import DAY, dump, loaded_engine, make, sun_earth, two_bodies
 
 
@@ -58,13 +58,13 @@ def test_restore_preserves_engine_configuration():
     sim = s._sim
     assert sim.G == 6.67430e-11 and str(sim.integrator) == "ias15" and sim.integrator.adaptive_mode.lower() == "global"
     assert sim.collision == "line" and sim.rand_seed == 12345
-    c = SimulationService()  # contact detection still works after a restore (the callbacks were re-registered)
+    c = SimulationService(STOP_ON_CONTACT_CONFIG)  # contact detection still works after a restore (the callbacks were re-registered)
     c.add_body(make("P", m=2e12, r=100.0))
     c.add_body(make("Q", m=1e12, r=100.0, x=(1000.0, 0, 0), v=(-5.0, 0, 0)))
     snap2 = c.capture_snapshot()
     c.restore_snapshot(snap2)
     r = c.step(300.0)
-    # stop-on-contact (D-071; this pair merged into one body before): reported, halted at the contact, both bodies kept
+    # stop-on-contact: reported, halted at the contact, both bodies kept
     assert [e.type for e in r.events] == ["contact"] and len(r.bodies) == 2 and r.halt is not None
     assert 150.0 < r.simulationTimeS < 170.0  # 800 m of gap closing at 5 m/s, a little faster under their gravity
     c.restore_snapshot(snap2)  # restoring a state from before the contact clears the halt

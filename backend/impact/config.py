@@ -24,18 +24,15 @@ class CollisionTolerances(Contract):
                   replay_cross_platform_rel=self.replay_cross_platform_rel)
 
 
-# "stop-on-contact" (D-070, made the policy of EVERY universe by owner decision D-071): nothing is resolved; a contact stops the
-# simulation at the instant of first contact and is reported (backend/spaceflight/engine.py). No merge, no fragments, no debris.
-# The two older modes are DORMANT: no universe the application creates (sandbox, preset, Orbit Lab, API) uses them and no API can
-# select them. Their code and its tests are kept, constructed explicitly (backend.simulation.LEGACY_MERGE_CONFIG /
-# OUTCOME_V1_CONFIG), so the paused collision engine does not rot; they are not part of the active collision path.
+# "outcome-v1" is what every universe uses (owner decision D-072, 2026-12-23): contacts go through the collision-outcome engine and the
+# simulation goes on. A contact that involves a SPACECRAFT stops the simulation in every mode (backend/spaceflight/engine.py).
+# "stop-on-contact" (D-070, D-071) stops at every contact; a request may still ask for it. "legacy-merge" (every contact is a plain
+# merger) is kept for the one-step retry after an engine failure and for tests; no request can select it.
 CollisionMode = Literal["legacy-merge", "outcome-v1", "stop-on-contact"]
-# The mode of every universe the application creates, and of `CollisionConfig()` / `SimulationService()` (D-071; it was
-# "outcome-v1" for sandboxes from D-045 and "legacy-merge" for presets and Orbit Lab until then).
-DEFAULT_MODE: CollisionMode = "stop-on-contact"
+DEFAULT_MODE: CollisionMode = "outcome-v1"
 DEFAULT_SANDBOX_MODE: CollisionMode = DEFAULT_MODE  # older name, kept for its importers
-LEGACY_MERGE_MODE: CollisionMode = "legacy-merge"  # dormant; backend.simulation.LEGACY_MERGE_CONFIG is the importable config
-OUTCOME_V1_MODE: CollisionMode = "outcome-v1"  # dormant; backend.simulation.OUTCOME_V1_CONFIG is the importable config
+LEGACY_MERGE_MODE: CollisionMode = "legacy-merge"  # backend.simulation.LEGACY_MERGE_CONFIG is the importable config
+OUTCOME_V1_MODE: CollisionMode = "outcome-v1"  # backend.simulation.OUTCOME_V1_CONFIG is the importable config
 STOP_ON_CONTACT_MODE: CollisionMode = "stop-on-contact"  # backend.simulation.STOP_ON_CONTACT_CONFIG is the importable config
 DEFAULT_SEED = 12345  # == backend.simulation.RAND_SEED (not imported: backend.impact must not depend on the service)
 MAX_SEED = 2**63 - 1
@@ -47,9 +44,11 @@ class CollisionConfig(Contract):
 
     mode: CollisionMode = DEFAULT_MODE
     seed: int = DEFAULT_SEED
-    max_tracked_fragments_per_event: int = 16
+    # 8 + 2 (it was 16 + 4) since D-072: one impact in the 21-body Solar System made a simulated day 2.8 x slower with 16 + 4 and 1.6 x
+    # with 8 + 2; the mass of the fragments not tracked is in the parcels, so nothing is lost.
+    max_tracked_fragments_per_event: int = 8
     max_tracked_fragments_total: int = 64
-    max_debris_parcels_per_event: int = 4
+    max_debris_parcels_per_event: int = 2
     max_debris_parcels_total: int = 32
     # DQ-6 is open: no engineering default may be invented, so the threshold is unset until the owner decides.
     tracked_fragment_min_mass_fraction: Optional[float] = None

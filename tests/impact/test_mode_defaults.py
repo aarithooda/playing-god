@@ -1,12 +1,10 @@
-"""The collision policy of every universe (owner decision D-071): stop on contact.
+"""The collision policy of every universe (owner decision D-072, supersedes D-071): collisions have real outcomes.
 
-When two bodies touch, the simulation stops at the instant of first contact, reports it, and keeps one consistent state. Nothing is
-merged, nothing breaks, no debris or collision aftermath is produced. This holds for every universe the application creates: the
-startup `uni-default`, every new sandbox, every preset, the Orbit Lab baseline and modified runs, and every engine derived from one.
-
-History: until D-071 a sandbox was `outcome-v1` (D-045) and presets and Orbit Lab were `legacy-merge`; this file pinned that. Those two
-modes are now DORMANT: their code is kept and can be constructed explicitly (LEGACY_MERGE_CONFIG / OUTCOME_V1_CONFIG) by the tests that
-keep the paused collision engine from rotting (marker `dormant_collisions`), but no route, preset or Orbit Lab run can select them.
+When two bodies touch, the collision-outcome engine decides what happens (merge, hit-and-run, accretion with debris, disruption) and the
+simulation goes on. This holds for every universe the application creates: the startup `uni-default`, every new sandbox, every preset,
+the Orbit Lab runs, and every engine derived from one. A body without a chosen material gets one assumed from its type at the contact.
+A sandbox can ask for `stop-on-contact`; `legacy-merge` exists only when named in code. A contact with a spacecraft always stops the
+simulation (tests/spaceflight/test_collision_stop.py).
 """
 import pytest
 from fastapi.testclient import TestClient
@@ -22,15 +20,16 @@ from backend.simulation import LEGACY_MERGE_CONFIG, OUTCOME_V1_CONFIG, STOP_ON_C
 EXPERIMENT = "exp01-sun-emb-j2000"
 PRESET = "solar-system-j2000"
 STOP = "stop-on-contact"
+REAL = "outcome-v1"
 
 
 def mode(universe) -> str:
     return universe.engine.collision_config.mode
 
 
-def stops(engine) -> bool:
-    """The engine is on the stop-on-contact path: neither the in-callback merge nor the deferred outcome engine is active."""
-    return engine.collision_config.mode == STOP and engine._stop_mode and not engine._deferred
+def real(engine) -> bool:
+    """The engine resolves contacts with the outcome models."""
+    return engine.collision_config.mode == REAL and engine._deferred and not engine._stop_mode
 
 
 @pytest.fixture
@@ -54,33 +53,37 @@ def body(name, x, vx, material=None):
 # ---------------------------------------------------------------------------------------------------------------
 # The constant and the engine default
 # ---------------------------------------------------------------------------------------------------------------
-def test_the_default_is_stop_on_contact_and_the_dormant_configs_are_explicit():
-    assert DEFAULT_MODE == STOP and DEFAULT_SANDBOX_MODE == STOP
-    assert CollisionConfig().mode == STOP and SimulationService().collision_config.mode == STOP
-    assert SimulationService.DEFAULT_CONFIG is STOP_ON_CONTACT_CONFIG and stops(SimulationService())
-    # the dormant modes exist only when named
-    assert LEGACY_MERGE_CONFIG.mode == "legacy-merge" and SimulationService(LEGACY_MERGE_CONFIG).collision_config.mode == "legacy-merge"
-    assert OUTCOME_V1_CONFIG.mode == "outcome-v1" and SimulationService(OUTCOME_V1_CONFIG)._deferred
+def test_the_default_is_real_outcomes_and_the_other_configs_are_explicit():
+    assert DEFAULT_MODE == REAL and DEFAULT_SANDBOX_MODE == REAL
+    assert CollisionConfig().mode == REAL and real(SimulationService())
+    assert SimulationService.DEFAULT_CONFIG is OUTCOME_V1_CONFIG and SimulationService.ASSUME_MATERIALS
+    assert SimulationService(LEGACY_MERGE_CONFIG).collision_config.mode == "legacy-merge"
+    assert SimulationService(STOP_ON_CONTACT_CONFIG)._stop_mode
 
 
 # ---------------------------------------------------------------------------------------------------------------
 # Sandbox
 # ---------------------------------------------------------------------------------------------------------------
-def test_the_startup_uni_default_stops_on_contact(registry):
+def test_the_startup_uni_default_has_real_outcomes(registry):
     assert registry.active_id == universes.DEFAULT_UNIVERSE_ID
     default = registry.get(universes.DEFAULT_UNIVERSE_ID)
-    assert default.role == "sandbox" and stops(default.engine)
+    assert default.role == "sandbox" and real(default.engine)
 
 
-def test_a_new_sandbox_through_the_registry_and_the_api_stops_on_contact(registry, client):
-    assert stops(registry.create("direct").engine)
+def test_a_new_sandbox_through_the_registry_and_the_api_has_real_outcomes(registry, client):
+    assert real(registry.create("direct").engine)
     r = client.post("/api/v1/universes", json={"name": "via api", "source": {"kind": "empty"}})
-    assert r.status_code == 201 and r.json()["role"] == "sandbox" and r.json()["collisionMode"] == STOP
-    assert stops(registry.get(r.json()["id"]).engine)
+    assert r.status_code == 201 and r.json()["role"] == "sandbox" and r.json()["collisionMode"] == REAL
+    assert real(registry.get(r.json()["id"]).engine)
+
+
+def test_a_sandbox_can_ask_to_stop_on_contact(registry, client):
+    r = client.post("/api/v1/universes", json={"name": "x", "source": {"kind": "empty"}, "collisionMode": STOP})
+    assert r.status_code == 201 and r.json()["collisionMode"] == STOP and registry.get(r.json()["id"]).engine._stop_mode
 
 
 @pytest.mark.parametrize("dormant", ["outcome-v1", "legacy-merge", "merge"])
-def test_no_request_can_select_a_dormant_mode(registry, client, dormant):
+def test_no_request_can_select_another_mode(registry, client, dormant):
     before = len(registry.list())
     r = client.post("/api/v1/universes", json={"name": "x", "source": {"kind": "empty"}, "collisionMode": dormant})
     assert r.status_code == 422 and len(registry.list()) == before
@@ -89,25 +92,21 @@ def test_no_request_can_select_a_dormant_mode(registry, client, dormant):
 
 
 @pytest.mark.parametrize("material", [None, "silicate-rock"])
-def test_a_sandbox_pair_stops_at_the_contact_with_or_without_materials(registry, material):
-    """Before D-071 this pair merged (no material: a legacy `merger` event) or went through the outcome models (with a material: a
-    `collision` event, fragments and debris parcels). Now, either way: one `contact` event, the simulation halted, both bodies
-    still there with their masses and materials, and nothing created."""
+def test_a_sandbox_pair_collides_the_same_with_an_assumed_and_a_chosen_material(registry, material):
+    """The bodies are of type "default", for which silicate rock is assumed: the outcome is that of a pair the user gave that material."""
     engine = registry.get(universes.DEFAULT_UNIVERSE_ID).engine
     a = engine.add_body(body("a", 0.0, 0.0, material))
     b = engine.add_body(body("b", 1.0e6, -1.0e4, material))
     state = engine.step(150.0)
-    assert [e.type for e in engine.events()] == ["contact"] and state.warnings == ["collision_stopped"]
-    assert state.halt is not None and set(state.halt.bodyIds) == {a.id, b.id}
-    assert 0.0 < state.advancedS < 150.0 and state.simulationTimeS == pytest.approx(79.0, abs=0.5)  # 8e5 m of gap at 1e4 m/s, a second sooner under their own gravity
-    assert [x.id for x in state.bodies] == [a.id, b.id]
-    assert [x.massKg for x in state.bodies] == [1.0e22, 1.0e22]
-    assert all(x.representation is None and x.originEventId is None and x.debris is None for x in state.bodies)
-    assert [(x.material.profileId if x.material else None) for x in state.bodies] == [material, material]
-    assert engine.collision_records() == []  # the outcome engine was never asked
-    with pytest.raises(Exception) as refused:  # and nothing advances until the contact is resolved
-        engine.step(10.0)
-    assert getattr(refused.value, "code", None) == "simulation_halted"
+    (event,) = engine.events()
+    assert event.type == "collision" and set(event.bodyIds) == {a.id, b.id} and event.estimatedContactTimeS == pytest.approx(79.0, abs=0.5)
+    assert state.halt is None and state.advancedS == 150.0
+    assert sum(x.massKg for x in state.bodies) + (state.diagnostics.escaped.massKg if state.diagnostics.escaped else 0.0) == pytest.approx(2.0e22, rel=1e-14)
+    reference = SimulationService()
+    for name, x, vx in (("a", 0.0, 0.0), ("b", 1.0e6, -1.0e4)):
+        reference.add_body(body(name, x, vx, "silicate-rock"))
+    reference.step(150.0)
+    assert reference.events()[0].outcome == event.outcome
 
 
 def _post_pair(client, material):
@@ -134,52 +133,45 @@ def _post_pair(client, material):
 
 
 @pytest.mark.parametrize("material", [None, "silicate-rock"])
-def test_the_pair_of_the_original_report_stops_through_the_api_and_produces_no_aftermath(client, material):
+def test_the_pair_of_the_original_report_breaks_up_through_the_api_and_the_simulation_goes_on(client, material):
     uid, epoch, events, state = _post_pair(client, material)
-    assert [e["type"] for e in events] == ["contact"] and events[0]["involvesSpacecraft"] is False
-    assert state["warnings"] == ["collision_stopped"] and state["halt"]["reason"] == "collision"
-    assert [b["name"] for b in state["bodies"]] == ["target", "impactor"]  # no remnant, no fragments, no parcels
-    assert [b["massKg"] for b in state["bodies"]] == [6.0e24, 6.0e23]
-    assert all("representation" not in b and "originEventId" not in b and "debris" not in b for b in state["bodies"])
-    assert client.get(f"/api/v1/universes/{uid}/collisions").json()["total"] == 0
-    refused = client.post(f"/api/v1/universes/{uid}/step?activationEpoch={epoch}", json={"dtS": 1000.0})
-    assert refused.status_code == 409 and refused.json()["code"] == "simulation_halted"
-    # resolving the contact (here: removing one of the two) lets the simulation go on
-    impactor = next(b["id"] for b in state["bodies"] if b["name"] == "impactor")
-    assert client.delete(f"/api/v1/universes/{uid}/bodies/{impactor}?activationEpoch={epoch}").status_code in (200, 204)
+    assert [e["type"] for e in events] == ["collision"] and events[0]["outcome"] not in ("perfect_merge", "merger")
+    assert "halt" not in state and state["advancedS"] == 1000.0
+    assert any(b.get("representation") for b in state["bodies"])  # there is debris
+    assert client.get(f"/api/v1/universes/{uid}/collisions").json()["total"] == 1
     after = client.post(f"/api/v1/universes/{uid}/step?activationEpoch={epoch}", json={"dtS": 1000.0})
-    assert after.status_code == 200 and "halt" not in after.json() and after.json()["advancedS"] == 1000.0
+    assert after.status_code == 200 and after.json()["advancedS"] == 1000.0
 
 
 # ---------------------------------------------------------------------------------------------------------------
 # Presets and Orbit Lab
 # ---------------------------------------------------------------------------------------------------------------
-def test_a_preset_universe_stops_on_contact_through_both_entry_points(registry, client):
+def test_a_preset_universe_has_real_outcomes_through_both_entry_points(registry, client):
     direct = create_preset_universe(registry, PRESET, None, False)
-    assert direct.role == "preset" and stops(direct.engine)
+    assert direct.role == "preset" and real(direct.engine)
     r = client.post("/api/v1/universes", json={"source": {"kind": "preset", "presetId": PRESET}})
-    assert r.status_code == 201 and r.json()["collisionMode"] == STOP
-    assert stops(registry.get(r.json()["id"]).engine)
+    assert r.status_code == 201 and r.json()["collisionMode"] == REAL
+    assert real(registry.get(r.json()["id"]).engine)
 
 
 @pytest.mark.parametrize("preset_id", sorted(PRESET_FILES))
-def test_every_offered_preset_stops_on_contact(registry, preset_id):
-    assert stops(create_preset_universe(registry, preset_id, None, False).engine)
+def test_every_offered_preset_has_real_outcomes(registry, preset_id):
+    assert real(create_preset_universe(registry, preset_id, None, False).engine)
 
 
-def test_orbit_lab_baseline_and_modified_runs_stop_on_contact(registry, lab):
+def test_orbit_lab_baseline_and_modified_runs_have_real_outcomes(registry, lab):
     experiment = lab.create_experiment(EXPERIMENT)
     modified = lab.create_modified_run(experiment["id"], "body-earth", 1.05, False)
     runs = [u for u in registry.list() if u.role in ("baseline", "modified")]
     assert {u.role for u in runs} == {"baseline", "modified"} and modified
-    assert all(stops(u.engine) for u in runs)
+    assert all(real(u.engine) for u in runs)
 
 
 def test_every_universe_of_a_mixed_registry_has_the_same_policy(registry, lab):
     create_preset_universe(registry, PRESET, None, False)
     registry.create("sandbox next to a preset")
     lab.create_experiment(EXPERIMENT)
-    assert len(registry.list()) >= 4 and {mode(u) for u in registry.list()} == {STOP}
+    assert len(registry.list()) >= 4 and {mode(u) for u in registry.list()} == {REAL}
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -191,14 +183,14 @@ def test_step_reset_and_snapshot_restore_keep_the_mode(registry, role):
     snap = u.engine.capture_snapshot()
     u.engine.step(3600.0)
     u.engine.restore_snapshot(snap)
-    assert stops(u.engine)
+    assert real(u.engine)
     u.engine.reset()
-    assert stops(u.engine)
+    assert real(u.engine)
 
 
-def test_a_derived_engine_stops_on_contact_unless_a_dormant_configuration_is_named(registry):
+def test_a_derived_engine_has_real_outcomes_unless_a_dormant_configuration_is_named(registry):
     source = registry.get(universes.DEFAULT_UNIVERSE_ID).engine
     source.add_body(body("a", 0.0, 0.0))
     snap = source.capture_snapshot()
-    assert stops(SimulationService.from_snapshot(snap, history_mode="step"))
+    assert real(SimulationService.from_snapshot(snap, history_mode="step"))
     assert SimulationService.from_snapshot(snap, history_mode="step", collision_config=LEGACY_MERGE_CONFIG).collision_config.mode == "legacy-merge"

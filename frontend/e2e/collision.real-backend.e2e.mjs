@@ -134,7 +134,7 @@ let page;
 let failed = false;
 try {
   console.log(`Collision real-backend journey (backend :${BACKEND_PORT}, app :${VITE_PORT})`);
-  spawnServer(pythonPath(), ["-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", String(BACKEND_PORT), "--log-level", "warning"], { cwd: root });
+  spawnServer(pythonPath(), ["-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", String(BACKEND_PORT), "--log-level", "warning"], { cwd: root, env: { ...process.env, PG_DATA_DIR: "off" } });
   spawnServer(process.execPath, [join(frontend, "node_modules", "vite", "bin", "vite.js"), "--port", String(VITE_PORT), "--strictPort"], {
     cwd: frontend,
     env: { ...process.env, BACKEND_URL: API },

@@ -42,6 +42,7 @@ import json
 import logging
 import math
 import os
+import tempfile
 import threading
 import time
 import uuid
@@ -61,12 +62,12 @@ from backend.impact.applier import ApplyState
 from backend.impact.contracts import CollisionEvent, ContractError, MaterialRef, RotationState
 from backend.impact.contracts import Vec3 as ContractVec3
 from backend.impact.engine import CollisionEngine
-from backend.impact.materials import moment_of_inertia_factor, resolve_material
+from backend.impact.materials import assumed_material, moment_of_inertia_factor, resolve_material
 from backend.impact.records import trim as trim_collision_records
 from backend.diagnostics import compute_diagnostics
 from backend.errors import CodedError, StepCancelled
 from backend.history import HistoryBuffer
-from backend.models import (MAX_BODIES, Body, BodyCreate, BodyUpdate, CollisionEventOut, DebrisSpec, DetectionSummary, Event, MaterialSpec,
+from backend.models import (MAX_BODIES, Body, BodyCreate, BodyUpdate, CollisionEventOut, ContactFrame, DebrisSpec, DetectionSummary, Event, MaterialSpec, MotionPoint,
                             OrientationSpec, Position3, SimulationState, StepResponse, Vec3, check_kind_body_type, default_body_type)
 from backend.spaceflight.craft import SpaceflightBook
 from backend.spaceflight.dynamics import ThrustForce
@@ -79,6 +80,7 @@ RAND_SEED = 12345
 CURVATURE_FRACTION = 0.01  # max chord deviation per chunk as a fraction of the contact distance
 MAX_CHUNKS_PER_STEP = 2000  # bounds wall time; if reached, chunks are longer than the 1% criterion asks
 MAX_EVENTS_KEPT = 1000
+MAX_CONTACT_FRAMES_PER_STEP = 8  # contact frames are for drawing; a longer cascade in one step shows its first ones
 # Detection summary of one step (D-063). degradedChunks / worstCurvatureRatio judge the INTERNAL IAS15 steps (what `line` detection
 # sweeps); chunksAboveLimit counts chunks the MAX_CHUNKS_PER_STEP floor made longer than the limit, whatever IAS15 did inside them.
 EMPTY_DETECTION = {"degradedChunks": 0, "worstCurvatureRatio": 1.0, "chunksAboveLimit": 0}
@@ -166,6 +168,14 @@ class EngineSnapshot:
     sites: dict = field(default_factory=dict)  # body id -> tuple of body-local ImpactSite (Stage 6)
     escaped: dict = field(default_factory=dict)  # escaped-material ledger (Stage 7); empty = nothing has escaped
     flight: SpaceflightBook = field(default_factory=SpaceflightBook)  # spacecraft, manoeuvre nodes, missions, collision halt
+    saved_bytes: bytes | None = field(default=None, repr=False, compare=False)  # its serialised form, once saved (backend/storage.py)
+
+    def __getstate__(self) -> dict:
+        return {**self.__dict__, "sim": _sim_to_bytes(self.sim), "owner": None, "saved_bytes": None}
+
+    def __setstate__(self, state: dict) -> None:
+        self.__dict__.update(state)
+        self.sim = _sim_from_bytes(state["sim"])
 
 
 def _copy_escaped(ledger: dict) -> dict:
@@ -180,6 +190,32 @@ def _copy_sim(sim: rebound.Simulation) -> rebound.Simulation:
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message="You have to reset function pointers", category=RuntimeWarning)
         return sim.copy()
+
+
+def _sim_to_bytes(sim: rebound.Simulation) -> tuple[bytes, list[str]]:
+    """REBOUND's own binary archive (it only writes to a file): positions, velocities and the integrator's internal state, exactly; and the
+    particle names in order. The archive holds the names too, but REBOUND 5.2.2 mixes them up on reading: it finds them by their old
+    memory addresses, which the new names may reuse (10 of 12 reads in one process; tests/test_storage.py)."""
+    with tempfile.TemporaryDirectory(prefix="playing-god-", ignore_cleanup_errors=True) as d:
+        path = os.path.join(d, "sim.bin")
+        sim.save_to_file(path)
+        with open(path, "rb") as f:
+            return f.read(), [p.name for p in sim.particles]
+
+
+def _sim_from_bytes(saved: tuple[bytes, list[str]]) -> rebound.Simulation:
+    raw, names = saved
+    with tempfile.TemporaryDirectory(prefix="playing-god-", ignore_cleanup_errors=True) as d, warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="You have to reset function pointers", category=RuntimeWarning)
+        path = os.path.join(d, "sim.bin")
+        with open(path, "wb") as f:
+            f.write(raw)
+        sim = rebound.Simulation(path)
+    if sim.N != len(names):
+        raise ValueError(f"the archive holds {sim.N} particles, not {len(names)}")
+    for p, name in zip(sim.particles, names):
+        p.name = name
+    return sim
 
 
 def _digest(sim: rebound.Simulation, meta: dict, history_mode: str, sample_interval_s: float | None,
@@ -209,24 +245,24 @@ def _digest(sim: rebound.Simulation, meta: dict, history_mode: str, sample_inter
     return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-# Every universe: a contact stops the simulation and is reported; nothing is merged or broken (D-070, D-071). This is what
-# `SimulationService()` uses, and the only mode the application creates.
-STOP_ON_CONTACT_CONFIG = CollisionConfig(mode="stop-on-contact")
-# DORMANT modes (D-071): the legacy merge resolver and the collision-outcome engine. Not reachable from any route, preset or
-# Orbit Lab run; constructed explicitly only by the tests that keep the paused collision engine from rotting.
-LEGACY_MERGE_CONFIG = CollisionConfig(mode="legacy-merge")
+# Every universe the application creates (D-072): a contact is resolved by the collision-outcome engine and the simulation goes on.
 OUTCOME_V1_CONFIG = CollisionConfig(mode="outcome-v1")
+# On request (`collisionMode`): every contact stops the simulation and is reported (D-070).
+STOP_ON_CONTACT_CONFIG = CollisionConfig(mode="stop-on-contact")
+# Every contact is a plain merger. No request can select it; the retry after a collision-engine failure behaves like this for one step.
+LEGACY_MERGE_CONFIG = CollisionConfig(mode="legacy-merge")
 
 
 class SimulationService(SpaceflightMixin):
     # A collision-engine failure inside a step is retried once with merge-only collisions instead of failing the step.
     FALLBACK_TO_MERGE = True
-    # The collision configuration of an engine created without one: every universe the application creates (D-071).
-    DEFAULT_CONFIG = STOP_ON_CONTACT_CONFIG
+    # The collision configuration of an engine created without one: every universe the application creates (D-072).
+    DEFAULT_CONFIG = OUTCOME_V1_CONFIG
+    # A body without a material collides as the material its body type suggests (D-072). False: it resolves as a plain merger.
+    ASSUME_MATERIALS = True
 
     def __init__(self, collision_config: CollisionConfig | None = None) -> None:
-        # The mode is fixed when the engine is created (D-033). The default, and the mode of every universe the application
-        # creates, is stop-on-contact (D-071).
+        # The mode is fixed when the engine is created (D-033). The default is outcome-v1 (D-072).
         self.collision_config = collision_config or self.DEFAULT_CONFIG
         self._deferred = self.collision_config.mode == "outcome-v1"
         self._stop_mode = self.collision_config.mode == "stop-on-contact"
@@ -264,6 +300,7 @@ class SimulationService(SpaceflightMixin):
         self._sites: dict[str, tuple] = {}  # body id -> body-local ImpactSites (Stage 6); absent = no recorded impact
         self._escaped: dict = {}  # escaped-material ledger (Stage 7): massKg, momentum, angularMomentum, bodies [(id, massKg)]
         self._step_resolutions = 0  # collision resolutions of the current step (DQ-10)
+        self._contact_frames: list[ContactFrame] = []  # of the current step attempt (D-072)
         self._collision_engine_failed = False  # set when contact detection/resolution raised during the current step attempt (H1)
         self._step_material_dropped = False  # a legacy merger of two different materials happened in the current step attempt (H2)
         self._budget_hit = False
@@ -469,6 +506,33 @@ class SimulationService(SpaceflightMixin):
         self._adopt_sim(_copy_sim(snap.sim))  # never reselect IAS15 here: that would discard its predictor state
         self._adopt_history(snap.history)
         self.controlled, self.first_uncontrolled_at_s = snap.controlled, snap.first_uncontrolled_at_s
+
+    # ---------- saving (backend/storage.py) ----------
+    def export_state(self, wait_s: float) -> dict | None:
+        """The committed state and everything a snapshot leaves out, or None if the engine stays busy for `wait_s`."""
+        if not self._lock.acquire(timeout=wait_s):
+            return None
+        try:
+            return {"config": self.collision_config, "current": self._take_snapshot(), "initial": self._initial, "revision": self.revision,
+                    "eventSeq": self._event_seq, "auditEdits": self.audit_edits, "audit": [dict(a) for a in self.audit],
+                    "detection": dict(self.last_detection)}
+        finally:
+            self._lock.release()
+
+    @classmethod
+    def from_state(cls, state: dict, snapshots: list[EngineSnapshot]) -> "SimulationService":
+        """The engine `export_state` described, at the same revision. `snapshots` are the user's: they become restorable here."""
+        engine = cls(state["config"])
+        with engine._guard():
+            engine._apply_snapshot(state["current"])
+            engine._initial = state["initial"]
+            for snap in (engine._initial, *snapshots):
+                snap.owner = engine._owner
+            engine._event_seq, engine.audit_edits, engine.audit = state["eventSeq"], state["auditEdits"], state["audit"]
+            engine.last_detection = state["detection"]
+            engine.revision = state["revision"] - 1
+            engine._publish()
+        return engine
 
     def restore_snapshot(self, snap: EngineSnapshot, guard: "CommitGuard | None" = None) -> SimulationState:
         if snap.owner is not self._owner:
@@ -895,6 +959,7 @@ class SimulationService(SpaceflightMixin):
                 try:
                     self._timed_out = False
                     self._step_resolutions = 0
+                    self._contact_frames = []
                     self._budget_hit = False
                     self._halted_now = False
                     self._deadline = self._clock() + self.step_time_limit_s
@@ -956,7 +1021,8 @@ class SimulationService(SpaceflightMixin):
             if self.last_detection["degradedChunks"] > 0:  # M3: a possible missed contact is reported, never silent
                 warnings.append("collision_detection_degraded")
                 detection = DetectionSummary(**self.last_detection)
-            return StepResponse(**state.model_dump(), advancedS=self._sim.t - t0, events=events, warnings=warnings, detection=detection)
+            return StepResponse(**state.model_dump(), advancedS=self._sim.t - t0, events=events, warnings=warnings, detection=detection,
+                                contactFrames=self._contact_frames)
 
     def _heartbeat(self, sim_ptr) -> None:
         """REBOUND calls this after every internal step. Past the deadline it stops `integrate`, which is the only
@@ -1062,10 +1128,12 @@ class SimulationService(SpaceflightMixin):
                 passes += 1
                 if passes > MAX_BODIES + 8:
                     raise RuntimeError("collision resolution did not converge")
+                masses = {p.name: p.m for p in sim.particles}
+                queued = len(self._pending)
                 report = self._collision_engine.resolve_batch(
                     sim, pending, ledger=self._resolver, on_merge=self._record_merge, event_seq=lambda: self._event_seq,
                     chunk_criterion_satisfied=self._chunk_satisfied,
-                    extras=lambda body_id: (self._materials.get(body_id), self._rotations.get(body_id)),
+                    extras=lambda body_id: (self._contact_material(body_id), self._rotations.get(body_id)),
                     emit_collision=self._emit_collision, apply_state=self._apply_state,
                     parcel_count=lambda: sum(1 for v in self._products.values() if v[0] == "debris-parcel"),
                     lineage=self._event_lineage, representation=lambda body_id: self._products.get(body_id, ("body",))[0])
@@ -1073,6 +1141,7 @@ class SimulationService(SpaceflightMixin):
                 # H1: only a failure of contact detection/resolution may be retried with merge-only collisions (step())
                 self._collision_engine_failed = True
                 raise
+            self._note_contact_frame(report, masses, [e.id for e in self._pending[queued:]])
             self._collision_records.extend(report.records)
             trim_collision_records(self._collision_records)
             self._step_resolutions += report.resolved
@@ -1091,6 +1160,25 @@ class SimulationService(SpaceflightMixin):
             if self._flight_halt_contacts():
                 return
 
+    def _note_contact_frame(self, report, masses: dict[str, float], event_ids: list[str]) -> None:
+        """Keep the system just before and just after the contacts resolved in one detection pass, for drawing (D-072). Read-only."""
+        contact = report.first_contact
+        if contact is None or not event_ids or len(self._contact_frames) >= MAX_CONTACT_FRAMES_PER_STEP:
+            return
+        def point(body_id, mass, r, v):
+            return MotionPoint(id=body_id, massKg=mass, positionM=Vec3(x=r[0], y=r[1], z=r[2]), velocityMPerS=Vec3(x=v[0], y=v[1], z=v[2]))
+        self._contact_frames.append(ContactFrame(
+            eventIds=event_ids, contactTimeS=contact.time_s, before=[point(i, masses[i], r, v) for i, (r, v) in contact.states.items() if i in masses],
+            resolvedTimeS=self._sim.t, after=[point(p.name, p.m, (p.x, p.y, p.z), (p.vx, p.vy, p.vz)) for p in self._sim.particles]))
+
+    def _contact_material(self, body_id: str) -> MaterialRef | None:
+        """The material a contact uses: the body's own, else the one assumed from its body type (never stored on the body, D-072)."""
+        own = self._materials.get(body_id)
+        if own is not None or not self.ASSUME_MATERIALS:
+            return own
+        meta = self._meta.get(body_id)
+        return None if meta is None else assumed_material(meta.body_type)
+
     def _emit_collision(self, event: CollisionEvent) -> None:
         """Called by the engine while the step lock is held: number and queue a `collision` event (ids share the counter with `evt-`)."""
         self._event_seq += 1
@@ -1104,7 +1192,7 @@ class SimulationService(SpaceflightMixin):
                 return BodyMeta(f"Debris of {parent.name}", parent.color, "planet", None, "asteroid", None, None)
             if role == "fragment":
                 return BodyMeta(f"{parent.name} fragment", parent.color, "planet", None, "asteroid", None, None)
-            return BodyMeta(f"{parent.name} remnant", parent.color, parent.kind, None, default_body_type(parent.kind), None, None)
+            return BodyMeta(f"{parent.name} remnant", parent.color, parent.kind, None, parent.body_type, None, None)
 
         return ApplyState(sim=self._sim, meta=self._meta, materials=self._materials, rotations=self._rotations, products=self._products, sites=self._sites,
                           ledger=self._resolver, make_meta=make_meta, bump_segment=self._history.bump_segment)

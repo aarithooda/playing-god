@@ -309,12 +309,15 @@ describe("MotionBuffer display clock", () => {
     expect(mid.positions.size).toBe(SPECS.length);
   });
 
-  it("shows a body created between two states where it is", () => {
+  it("shows a body created between two states from the end of the segment on, not before it exists (D-072)", () => {
     const buf = new MotionBuffer();
     buf.push(at(0), { wallMs: 0, flush: true });
     const newcomer: MotionBody = { id: "probe", massKg: 1e3, p: [1, 2, 3], v: [0, 0, 0] };
     buf.push({ t: 1e5, bodies: [...at(1e5).bodies, newcomer] }, { wallMs: 200, playing: true });
-    expect(buf.sample(250)!.positions.get("probe")).toEqual([1, 2, 3]);
+    const mid = buf.sample(250)!;
+    expect(mid.timeS).toBeLessThan(1e5);
+    expect(mid.positions.has("probe")).toBe(false);
+    expect(buf.sample(60_000)!.positions.get("probe")).toEqual([1, 2, 3]);
   });
 });
 
