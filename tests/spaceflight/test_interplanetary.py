@@ -142,8 +142,9 @@ def test_without_a_window_the_cheapest_one_is_chosen():
     assert plan["window"]["departureS"] == pytest.approx(best["departureS"], abs=DAY)
 
 
-def test_a_window_at_180_degrees_is_not_recommended_and_asking_for_it_explains_why():
-    """At 179.5 degrees the two-body table shows the cheapest transfer of all; the arrival point cannot be held there."""
+def test_a_window_at_180_degrees_is_not_recommended_and_asking_for_it_says_what_it_really_costs():
+    """At 179.5 degrees the two-body table shows the cheapest transfer of all, but the plane of the transfer turns with every perturbation: the flown
+    departure leaves far out of the parking plane. The survey does not recommend it, and a plan for it says so."""
     from backend.spaceflight.windows import MAX_FRAGILITY, Survey, WindowRequest
 
     svc, _, mission_id = ready()
@@ -152,7 +153,8 @@ def test_a_window_at_180_degrees_is_not_recommended_and_asking_for_it_explains_w
     best = survey.opportunities(*survey.grid())
     assert ridge.fragility > MAX_FRAGILITY and ridge.total < best[0].total and all(p.fragility < MAX_FRAGILITY for p in best)
     mission = svc.plan_mission(mission_id, MissionPlanRequest(departureS=0.24 * DAY, arrivalS=259.0 * DAY))
-    assert mission.status == "draft" and "180 degrees" in mission.reasons[0]
+    assert mission.status == "planned" and any("180 degrees" in r for r in mission.reasons)
+    assert mission.plan["totals"]["deltaVMPerS"] > ridge.total + 1000.0
 
 
 def test_a_tilted_parking_orbit_pays_for_the_plane_change():
@@ -305,3 +307,40 @@ def test_the_survey_through_the_engine_changes_nothing_and_names_what_it_refuses
     with pytest.raises(SpaceflightError) as refused:
         svc.transfer_windows(TransferWindowRequest(**{**SURVEY, "destinationBodyId": "body-sun"}))
     assert refused.value.code == "window_unavailable" and refused.value.status == 422 and "Sun" in refused.value.detail
+
+
+def test_another_spacecraft_in_the_same_orbit_does_not_slow_the_design():
+    """A neighbour a few metres to kilometres away passes twice per revolution; flying it along would take a step of milliseconds each time."""
+    svc, craft_id, mission_id = ready()
+    alone = svc.plan_mission(mission_id, MissionPlanRequest(**WINDOW)).plan
+    first = svc._particle(craft_id)
+    x, v = (first.x, first.y, first.z), (first.vx, first.vy, first.vz)
+    svc.add_spacecraft(SpacecraftCreate(name="Neighbour", dryMassKg=4000.0, state={
+        "positionM": dict(zip("xyz", (x[0] + 12.0, x[1], x[2]))), "velocityMPerS": dict(zip("xyz", (v[0], v[1], v[2] + 40.0)))}))
+    before = [(p.x, p.vx) for p in svc._sim.particles]
+    again = svc.plan_mission(mission_id, MissionPlanRequest(**WINDOW))
+    assert again.status == "planned" and again.plan["totals"]["deltaVMPerS"] == pytest.approx(alone["totals"]["deltaVMPerS"], abs=0.5)
+    assert [(p.x, p.vx) for p in svc._sim.particles] == before and svc._sim.N == 5  # the universe itself keeps both
+
+
+@pytest.mark.parametrize("origin, destination", [("ganymede", "callisto"), ("callisto", "ganymede"), ("europa", "ganymede"), ("titan", "rhea")])
+def test_every_recommended_window_between_moons_can_be_flown(origin, destination):
+    """What the survey recommends the planner must be able to design. Among moons the spheres of influence are a sizeable part of the way: this
+    failed for seven of twenty-four windows while a stage of the shooting measured its flights at different times."""
+    from backend.presets.loader import load_preset
+
+    preset = load_preset("solar-system-moons-j2000")
+    svc = SimulationService()
+    svc.load_bodies(preset.bodies, history_mode=preset.history_mode, sample_interval_s=preset.sample_interval_s)
+    o, d = f"body-{origin}", f"body-{destination}"
+    windows = svc.transfer_windows(TransferWindowRequest(originBodyId=o, destinationBodyId=d, parkingAltitudeM=200e3, periapsisAltitudeM=300e3)).opportunities
+    assert len(windows) >= 2
+    for w in windows[:3]:
+        craft, _ = svc.add_spacecraft(SpacecraftCreate(name="Probe", dryMassKg=2000.0, propellantKg=20000.0, ispS=450.0, orbit={
+            "centralBodyId": o, "periapsisAltitudeM": 200e3, **w["parkingPlane"]}))
+        mission = svc.create_mission(MissionCreate(name="m", spacecraftId=craft.id, destinationBodyId=d, objective={"periapsisAltitudeM": 300e3}))
+        out = svc.plan_mission(mission.id, MissionPlanRequest(departureS=w["departureS"], arrivalS=w["arrivalS"]))
+        assert out.status == "planned", (w["departureS"], out.reasons)
+        assert out.plan["totals"]["deltaVMPerS"] == pytest.approx(w["totalDeltaVMPerS"], rel=0.12)
+        svc.delete_mission(mission.id)
+        svc.delete_body(craft.id)

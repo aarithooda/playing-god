@@ -185,6 +185,37 @@ class ManeuverPreviewOut(BaseModel):
     after: OrbitOut
 
 
+class OrbitChangeBurnOut(BaseModel):
+    epochS: float
+    startS: float
+    endS: float
+    progradeMPerS: float
+    normalMPerS: float
+    radialMPerS: float
+    deltaVMPerS: float
+    propellantKg: float
+    feasible: bool
+    label: str
+    after: OrbitOut  # the orbit this burn leaves, flown on a copy of the universe
+
+
+class OrbitChangeOut(BaseModel):
+    """The burns that reach a requested orbit, and the orbit they give (a prediction flown on a copy of the universe)."""
+
+    referenceBodyId: str
+    mode: Literal["impulsive", "finite"]
+    before: OrbitOut
+    after: OrbitOut
+    burns: list[OrbitChangeBurnOut]
+    totalDeltaVMPerS: float
+    propellantKg: float
+    availableDeltaVMPerS: float
+    durationS: float  # from now to the last cutoff
+    feasible: bool
+    scheduled: bool
+    maneuverIds: list[str]
+
+
 class TransferWindowsOut(BaseModel):
     """A launch-window survey. Tables are rows by flight time, columns by departure; null where no transfer is defined."""
 

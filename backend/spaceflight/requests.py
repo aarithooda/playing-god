@@ -183,6 +183,40 @@ class MissionPlanRequest(BaseModel):
         return self
 
 
+class OrbitChangeRequest(BaseModel):
+    """An orbit change by goal, about the body the spacecraft orbits now. `execute` false: only design it; true: schedule its burns.
+
+    circularize: at the next periapsis / apoapsis, now, or where it is cheapest ("best"). apoapsis, periapsis: move that apsis to
+    `altitudeM`. orbit: to `altitudeM` x `apoapsisAltitudeM` (circular when omitted). plane: into the orbit plane of `planeOfBodyId` (a body
+    or spacecraft). inclination: to `inclinationDeg` from the simulation's x-y plane. escape: with `excessSpeedMPerS` left far away."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    goal: Literal["circularize", "apoapsis", "periapsis", "orbit", "plane", "inclination", "escape"]
+    at: Literal["best", "periapsis", "apoapsis", "now"] = "best"
+    altitudeM: Optional[float] = Field(default=None, gt=0, le=MAX_POSITION_M, allow_inf_nan=False)
+    apoapsisAltitudeM: Optional[float] = Field(default=None, gt=0, le=MAX_POSITION_M, allow_inf_nan=False)
+    planeOfBodyId: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    inclinationDeg: Optional[float] = Field(default=None, ge=0, le=180, allow_inf_nan=False)
+    excessSpeedMPerS: float = Field(default=0.0, ge=0, le=MAX_DELTA_V_M_PER_S, allow_inf_nan=False)
+    mode: Literal["impulsive", "finite"] = "impulsive"
+    execute: bool = False
+
+    @model_validator(mode="after")
+    def _fields_of_the_goal(self) -> "OrbitChangeRequest":
+        needs = {"apoapsis": "altitudeM", "periapsis": "altitudeM", "orbit": "altitudeM", "plane": "planeOfBodyId",
+                 "inclination": "inclinationDeg"}.get(self.goal)
+        for field in ("altitudeM", "planeOfBodyId", "inclinationDeg"):
+            if (getattr(self, field) is not None) != (field == needs):
+                raise ValueError(f"{field} is {'required' if field == needs else 'not allowed'} with goal = {self.goal}")
+        for field, goal in (("apoapsisAltitudeM", "orbit"), ("excessSpeedMPerS", "escape"), ("at", "circularize")):
+            if field in self.model_fields_set and getattr(self, field) is not None and self.goal != goal:
+                raise ValueError(f"{field} is not allowed with goal = {self.goal}")
+        if self.apoapsisAltitudeM is not None and self.apoapsisAltitudeM < self.altitudeM:
+            raise ValueError("apoapsisAltitudeM must not be below altitudeM (the periapsis)")
+        return self
+
+
 class MissionCorrectionRequest(BaseModel):
     """A mid-course correction. `execute` false: only say what it would take; true: schedule it (and the re-timed arrival)."""
 
@@ -219,5 +253,5 @@ class TransferWindowRequest(BaseModel):
         return self
 
 
-__all__ = ["OrbitSpec", "StateSpec", "SpacecraftCreate", "SpacecraftUpdate", "OrbitPreviewRequest", "ManeuverCreate", "MissionObjective",
+__all__ = ["OrbitSpec", "StateSpec", "SpacecraftCreate", "SpacecraftUpdate", "OrbitPreviewRequest", "ManeuverCreate", "OrbitChangeRequest", "MissionObjective",
            "MissionCreate", "MissionPlanRequest", "MissionCorrectionRequest", "TransferWindowRequest", "MAX_SPEED_M_PER_S"]

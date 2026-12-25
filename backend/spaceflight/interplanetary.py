@@ -22,6 +22,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from backend.collisions import select_ias15
 from backend.spaceflight import orbits, planner, windows
 from backend.spaceflight.craft import Spacecraft
 from backend.spaceflight.dynamics import build_hierarchy, burn_window, gravitators, particle_index, relative_state
@@ -35,7 +36,7 @@ MISS_TOL_M = 5.0  # B-plane distance and (arrival-time error x approach speed) o
 MAX_NEWTON = 14
 MAX_FULL_ITERATIONS = 10
 SLOW_SATELLITE_FRACTION = 1.0 / 40.0  # satellites of the origin with a longer period than this part of the flight stay in the reduced model
-APPROACH_SOI = 1.5  # distance (in spheres of influence) at which the straight-line miss is measured
+APPROACH_SOI = 1.5  # distance (in spheres of influence) from which the first stage flies on past a destination without gravity
 INSIDE_SOI = 0.25
 CRUISE_POINTS = 220
 END_POINTS = 60  # samples of the climb out of the origin's well and of the approach, denser towards the planet
@@ -121,6 +122,7 @@ class Shooter:
         self.target, self.g, self.watch, self.check = target, g, watch, check
         self.flights = 0
         self.v_inf = None  # approach speed, from the last flight
+        self.speed = None  # the approach speed that fixes when a stage measures: constant during a stage, or its flights would not be comparable
         self.encode = lambda x: x  # unknowns -> VNB components of the burn
 
     def fly(self, model, x: tuple, until: float):
@@ -139,27 +141,32 @@ class Shooter:
     def miss(self, model, x: tuple, stage: str) -> tuple:
         """The vector the iterations drive to zero [m]: offset in the B-plane plus (arrival-time error) x (approach velocity)."""
         t = self.target
-        speed = self.v_inf
+        speed = self.speed
         if stage == "far":
-            before = APPROACH_SOI * t.soi_m / speed
-        elif stage == "inside":
+            return self._far_miss(model, x)
+        if stage == "inside":
             before = INSIDE_SOI * t.soi_m / speed
         else:
             before = 0.0
         s = self.fly(model, x, max(t.time_s - before, self._after_burn(self.encode(x))))
         r, v, mu = self.relative(s)
-        if stage == "far":
-            speed_now = orbits.norm(v)
-            direction = orbits.unit(v)
-            left = t.time_s - s.t
-            v_inf = math.sqrt(max(speed_now * speed_now - 2.0 * mu / orbits.norm(r), 0.01 * speed_now * speed_now))
-            self.v_inf = v_inf
-            at_arrival = orbits.add(r, orbits.scale(v, left))
-            return orbits.sub(at_arrival, aim_point(direction, v_inf, mu, t.periapsis_m, t.pole))
         direction, b, v_inf, to_periapsis = approach(r, v, mu)
         self.v_inf = v_inf
         late = s.t + to_periapsis - t.time_s
         return orbits.add(orbits.sub(b, aim_point(direction, v_inf, mu, t.periapsis_m, t.pole)), orbits.scale(direction, late * v_inf))
+
+    def _far_miss(self, model, x: tuple) -> tuple:
+        """The miss at the arrival time past a destination that does not attract: the smooth problem two-body theory solves (Lambert's).
+        With its pull the miss would jump about while the craft still passes at a few spheres of influence, worst among moons."""
+        t = self.target
+        s = self.fly(model, x, max(t.time_s - APPROACH_SOI * t.soi_m / self.speed, self._after_burn(self.encode(x))))
+        mu = self.relative(s)[2]
+        s.particles[particle_index(s, t.body_id)].m = 0.0  # it keeps its own path: that does not depend on its mass
+        select_ias15(s)
+        _integrate(s, t.time_s)
+        r, v, _ = self.relative(s)
+        self.v_inf = orbits.norm(v)
+        return orbits.sub(r, aim_point(orbits.unit(v), self.v_inf, mu, t.periapsis_m, t.pole))
 
     def _after_burn(self, x: tuple) -> float:
         if self.mode != "finite":
@@ -176,6 +183,7 @@ class Shooter:
 
     def solve(self, model, x: tuple, stage: str, tolerance: float, step: float, max_change: float) -> tuple:
         """(burn, Jacobian). Damped Newton: a step that makes the miss larger is halved."""
+        self.speed = self.v_inf
         miss = self.miss(model, x, stage)
         size = orbits.norm(miss)
         jac = None
@@ -212,6 +220,7 @@ class Shooter:
     def polish(self, model, x: tuple, jac: list, stage: str, tolerance: float) -> tuple[tuple, float]:
         """Iterations on `model` with a Jacobian from a simpler one: (burn, remaining miss)."""
         best = (math.inf, x)
+        self.speed = self.v_inf
         for _ in range(MAX_FULL_ITERATIONS):
             miss = self.miss(model, x, stage)
             size = orbits.norm(miss)
@@ -377,24 +386,27 @@ def _design(sim, craft_id: str, craft: Spacecraft, craft_ids: set, request: Tran
     # ---- 1. the window ----
     earliest = max(t0 + LEAD_S, request.earliest_departure_s if request.earliest_departure_s is not None else -math.inf)
     pinned = request.departure_s is not None
-    if pinned and request.departure_s < t0 + LEAD_S:
-        return _unsupported("the requested departure has passed; choose a later one")
+    leave_s = request.departure_s
+    if pinned and leave_s < t0 + LEAD_S:  # a window that opens now is flown on the first parking revolution
+        if leave_s < t0 - period:
+            return _unsupported("the requested departure has passed; choose a later one")
+        leave_s = t0 + LEAD_S
     if request.arrival_s is not None and not pinned:
         return _unsupported("an arrival time needs a departure time")
     flight = None
     if pinned and request.arrival_s is not None:
-        flight = request.arrival_s - request.departure_s
+        flight = request.arrival_s - leave_s
         if not flight > 0.0:
             return _unsupported("the arrival must be after the departure")
     elif request.transfer_time_s is not None:
         flight = request.transfer_time_s
     survey = windows.Survey(sim, craft_ids, windows.WindowRequest(
         origin.id, dest.id, parking.a - origin.radius_m, request.periapsis_altitude_m, request.capture, request.apoapsis_altitude_m,
-        earliest_departure_s=request.departure_s if pinned else earliest, departure_span_s=2.0 * period if pinned else None,
+        earliest_departure_s=leave_s if pinned else earliest, departure_span_s=2.0 * period if pinned else None,
         min_flight_s=None if flight is None else 0.999 * flight, max_flight_s=None if flight is None else 1.001 * flight),
         names=names, clock=clock, time_budget_s=time_budget_s)
     if pinned and flight is not None:
-        point = survey.point(request.departure_s, flight)
+        point = survey.point(leave_s, flight)
         if point is None:
             raise NoSolution("the transfer angle is 180 degrees, where the plane of the transfer is undefined: move the departure or arrival by a day")
     else:
@@ -450,7 +462,7 @@ def _design(sim, craft_id: str, craft: Spacecraft, craft_ids: set, request: Tran
         if reduced.N == parked.N:
             reduced = parked
     shooter = Shooter(flyer, craft.propellant_kg, start, request.burn_mode, origin.id, target, g, watch, check)
-    shooter.v_inf = v_inf_arrival
+    shooter.v_inf = shooter.speed = v_inf_arrival
     try:
         v_inf = _leave(shooter, reduced, r_c, v_c, start, mu, point.v_inf_departure, origin.radius_m, period)
         v_inf, miss = _shoot(shooter, reduced, parked, v_inf, close=True)
@@ -473,6 +485,10 @@ def _design(sim, craft_id: str, craft: Spacecraft, craft_ids: set, request: Tran
     dv_insertion = abs(insertion["progradeMPerS"]) if insertion else 0.0
     feasible = all(final["feasible"])
     reasons = _warnings(final, feasible)
+    if point.fragility > windows.MAX_FRAGILITY:
+        reasons = (*reasons, f"the transfer angle of this window ({math.degrees(point.angle_rad):.1f} deg) is close to 180 degrees, where its plane turns with every "
+                             f"small change: the two burns cost {dv_departure + dv_insertion:.0f} m/s, not the {point.total:.0f} m/s of the survey. Move the "
+                             "departure or the arrival by a week or two")
     r_p, v_p = final["periapsisState"]
     mu_dest = g * (dest.mass_kg + final["massAtArrivalKg"])
     speed = orbits.norm(v_p)
@@ -743,7 +759,7 @@ def design_correction(sim, craft_id: str, craft: Spacecraft, craft_ids: set, pla
                 reduced = full
         flyer = _Flyer(craft_id, craft)
         shooter = Shooter(flyer, craft.propellant_kg, node, "impulsive", reference.id, target, sim.G, watch, check)
-        shooter.v_inf = plan["arrival"]["hyperbolicExcessSpeedMPerS"]
+        shooter.v_inf = shooter.speed = plan["arrival"]["hyperbolicExcessSpeedMPerS"]
         zero = (0.0, 0.0, 0.0)
         # The miss of the present course, measured as closely to the arrival as it can be: at the planned arrival itself when the craft is
         # then near the destination, else on the straight-line approach outside the sphere of influence.
@@ -753,7 +769,7 @@ def design_correction(sim, craft_id: str, craft: Spacecraft, craft_ids: set, pla
         except orbits.OrbitError:
             miss = math.inf
         if not miss < 0.5 * target.soi_m:
-            shooter.v_inf = plan["arrival"]["hyperbolicExcessSpeedMPerS"]
+            shooter.v_inf = shooter.speed = plan["arrival"]["hyperbolicExcessSpeedMPerS"]
             if (arrival - node) * shooter.v_inf > APPROACH_SOI * target.soi_m:
                 miss, close = orbits.norm(shooter.miss(full, zero, "far")), False
             elif not math.isfinite(miss):

@@ -8,9 +8,10 @@ from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel
 
 from backend.models import Body
-from backend.spaceflight.requests import (ManeuverCreate, MissionCorrectionRequest, MissionCreate, MissionPlanRequest, OrbitPreviewRequest, SpacecraftCreate,
-                                          SpacecraftUpdate, TransferWindowRequest)
-from backend.spaceflight.schemas import (ManeuverOut, ManeuverPreviewOut, MissionCorrectionOut, MissionOut, OrbitPreviewOut, TrajectoryOut, TransferWindowsOut)
+from backend.spaceflight.requests import (ManeuverCreate, MissionCorrectionRequest, MissionCreate, MissionPlanRequest, OrbitChangeRequest, OrbitPreviewRequest,
+                                          SpacecraftCreate, SpacecraftUpdate, TransferWindowRequest)
+from backend.spaceflight.schemas import (ManeuverOut, ManeuverPreviewOut, MissionCorrectionOut, MissionOut, OrbitChangeOut, OrbitPreviewOut, TrajectoryOut,
+                                         TransferWindowsOut)
 from backend.universes import UniverseRegistry, get_registry
 
 router = APIRouter(prefix="/api/v1/universes", tags=["spaceflight"])
@@ -56,6 +57,14 @@ def create_maneuver(universe_id: str, craft_id: str, data: ManeuverCreate, epoch
 def preview_maneuver(universe_id: str, craft_id: str, data: ManeuverCreate,
                      reg: UniverseRegistry = Depends(get_registry)) -> ManeuverPreviewOut:
     return reg.get(universe_id).engine.preview_maneuver(craft_id, data)
+
+
+@router.post("/{universe_id}/spacecraft/{craft_id}/orbit-change", response_model=OrbitChangeOut)
+def change_orbit(universe_id: str, craft_id: str, data: OrbitChangeRequest, epoch: int = Epoch,
+                 reg: UniverseRegistry = Depends(get_registry)) -> OrbitChangeOut:
+    """The burns that reach a requested orbit (circularise, move an apsis, change plane, escape). Scheduled only with `execute`."""
+    u, guard = reg.prepare(universe_id, epoch, "body")
+    return u.engine.change_orbit(craft_id, data, guard=guard)
 
 
 @router.delete("/{universe_id}/maneuvers/{maneuver_id}", status_code=204)
