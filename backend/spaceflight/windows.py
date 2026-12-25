@@ -304,9 +304,8 @@ class Survey:
     def describe(self, p: Point) -> dict:
         """One transfer in full (SI, degrees)."""
         out, into = orbits.norm(p.v_inf_departure), orbits.norm(p.v_inf_arrival)
-        r1, u1 = self.ephemeris.state(self.origin.id, p.departure_s)
         s = orbits.unit(p.v_inf_departure)
-        i, raan = parking_plane(p.v_inf_departure, orbits.cross(r1, u1))
+        i, raan = self.parking_plane(p)
         return {"departureS": p.departure_s, "arrivalS": p.departure_s + p.flight_s, "flightTimeS": p.flight_s,
                 "c3M2PerS2": out * out, "departureExcessSpeedMPerS": out, "arrivalExcessSpeedMPerS": into,
                 "departureDeltaVMPerS": p.departure_dv, "insertionDeltaVMPerS": p.insertion_dv, "totalDeltaVMPerS": p.total,
@@ -314,6 +313,10 @@ class Survey:
                 "departureAsymptote": {"longitudeDeg": math.degrees(math.atan2(s[1], s[0])) % 360.0,
                                        "latitudeDeg": math.degrees(math.asin(max(-1.0, min(1.0, s[2]))))},
                 "parkingPlane": {"inclinationDeg": math.degrees(i), "raanDeg": math.degrees(raan) % 360.0}}
+
+    def parking_plane(self, p: Point) -> tuple[float, float]:
+        r1, u1 = self.ephemeris.state(self.origin.id, p.departure_s)
+        return parking_plane(p.v_inf_departure, orbits.cross(r1, u1))
 
     def grid(self) -> tuple[list, list, list]:
         """(departure times, flight times, rows[flight][departure] of Point or None)."""
@@ -360,6 +363,11 @@ def analyse(sim, craft_ids, request: WindowRequest, *, names: Optional[dict] = N
     def table(value) -> list:
         return [[None if p is None else value(p) for p in row] for row in rows]
 
+    planes = table(survey.parking_plane)
+
+    def angles(k: int) -> list:  # 1e-4 degree is far below what a parking orbit holds
+        return [[None if x is None else round(math.degrees(x[k]) % 360.0, 4) for x in row] for row in planes]
+
     return {
         "originBodyId": request.origin_id, "destinationBodyId": request.destination_id, "primaryBodyId": survey.primary_id,
         "analysedAtS": survey.now,
@@ -370,6 +378,7 @@ def analyse(sim, craft_ids, request: WindowRequest, *, names: Optional[dict] = N
         "arrivalExcessSpeedMPerS": table(lambda p: orbits.norm(p.v_inf_arrival)),
         "departureDeltaVMPerS": table(lambda p: p.departure_dv), "insertionDeltaVMPerS": table(lambda p: p.insertion_dv),
         "totalDeltaVMPerS": table(lambda p: p.total),
+        "parkingInclinationDeg": angles(0), "parkingRaanDeg": angles(1),
         "opportunities": [survey.describe(p) for p in survey.opportunities(departures, flights, rows)],
         "model": {"method": "Lambert arcs about the primary between N-body positions of the bodies; patched conics at both ends",
                   "bodiesInModel": survey.bodies_in_model, "computeWallTimeS": clock() - started},

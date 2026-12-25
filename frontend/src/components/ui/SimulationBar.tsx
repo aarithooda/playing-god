@@ -1,9 +1,11 @@
 import React, { useRef } from 'react';
 import { formatDuration } from '../../sim/format';
-import { MAX_SPEED_EXP, MIN_SPEED_EXP } from '../../sim/useSimulation';
+import type { Calendar } from '../../sim/calendar';
+import { MAX_SPEED_EXP, MIN_SPEED_EXP, type Warp } from '../../sim/useSimulation';
 import { useObservedRate } from '../../sim/useObservedRate';
 import type { SizeMode } from '../../sim/renderTransform';
 import type { ViewControlContract } from '../../sim/viewControlContract';
+import { AdvanceControl, type TimeTarget } from './AdvanceControl';
 import { ConfirmButton } from './ConfirmButton';
 import { Icon } from './Icon';
 import { theme } from './theme';
@@ -31,6 +33,14 @@ export interface SimulationBarProps {
   /** A recorded state is on screen: stepping and resetting are off; Play returns to live first. */
   historyView?: boolean;
   onReturnToLive?: () => void;
+  /** Dates of simulated time, when this universe's t = 0 is a calendar epoch. */
+  calendar?: Calendar | null;
+  /** An advance to a chosen time that is under way. */
+  warp?: Warp | null;
+  /** Runs the simulation to a time and stops there; without it the control is not offered. */
+  onRunTo?: (targetS: number, label: string) => void;
+  /** Upcoming events offered as places to advance to. */
+  timeTargets?: readonly TimeTarget[];
   viewControls: ViewControlContract;
   paths?: boolean;
   onPathsChange?: (on: boolean) => void;
@@ -58,12 +68,14 @@ const STATE_LABEL: Record<ClockState, string> = {
  */
 export const SimulationBar: React.FC<SimulationBarProps> = ({
   playing, stepping, canRun, runBlockedReason, disabled, simulationTimeS, speedExp, stepSeconds, onSpeedChange, onPlay, onPause, onStep,
-  onReset, historyView = false, onReturnToLive, viewControls, paths, onPathsChange, pathsNote, sizeMode, onSizeModeChange, guides, sound,
+  onReset, historyView = false, onReturnToLive, calendar, warp = null, onRunTo, timeTargets, viewControls, paths, onPathsChange, pathsNote, sizeMode, onSizeModeChange, guides, sound,
 }) => {
   const rate = useObservedRate(simulationTimeS, playing && !historyView);
   const clockState: ClockState = disabled ? 'waiting' : historyView ? 'history' : playing ? 'running' : 'paused';
   const step = formatDuration(stepSeconds);
   const time = simulationTimeS === null ? '—' : formatDuration(simulationTimeS);
+  const progress = warp && simulationTimeS !== null ? Math.min(99, Math.max(0, Math.floor((100 * (simulationTimeS - warp.startS)) / (warp.targetS - warp.startS)))) : 0;
+  const date = simulationTimeS === null ? null : calendar?.date(simulationTimeS) ?? null;
   const exact = simulationTimeS === null ? '' : `${simulationTimeS.toExponential(3)} s`;
 
   // Pause acts on the PRESS. A `click` fires on release, and while the mouse button was held down (tens of milliseconds for a human
@@ -96,6 +108,7 @@ export const SimulationBar: React.FC<SimulationBarProps> = ({
 
   return (
     <footer className="pg-bar" aria-label="Simulation">
+      {warp && <div className="pg-bar__progress" role="progressbar" aria-label={`Advancing to ${warp.label}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress} style={{ width: `${progress}%` }} />}
       <h2 className="sr-only">Simulation</h2>
       <div className="pg-bar__group">
         {playing ? (
@@ -125,6 +138,9 @@ export const SimulationBar: React.FC<SimulationBarProps> = ({
         >
           <Icon name="step" />
         </button>
+        {onRunTo && (
+          <AdvanceControl nowS={simulationTimeS} disabled={disabled || !canRun || historyView || playing} calendar={calendar} targets={timeTargets} onRunTo={onRunTo} />
+        )}
       </div>
 
       <div className="pg-clock" data-testid="sim-clock">
@@ -134,7 +150,11 @@ export const SimulationBar: React.FC<SimulationBarProps> = ({
         </span>
         <span className="pg-clock__meta" role="status" aria-live="polite">
           <span className="pg-status-dot" data-state={clockState} aria-hidden="true" />
-          <span data-testid="sim-state">{stepping && !playing ? 'Stepping…' : STATE_LABEL[clockState]}</span>
+          <span data-testid="sim-state" className="pg-clock__state" title={warp ? `Advancing to ${warp.label}` : undefined}>
+            {warp ? `Advancing to ${warp.label}` : stepping && !playing ? 'Stepping…' : STATE_LABEL[clockState]}
+          </span>
+          {warp && <span aria-hidden="true" data-testid="warp-progress" style={{ color: theme.text }}>{progress}%</span>}
+          {!warp && date && !disabled && <span data-testid="sim-date" title="Barycentric Dynamical Time; t = 0 is J2000.0 (1 January 2000, 12:00)">{date}</span>}
           {historyView && onReturnToLive && (
             <button
               type="button"

@@ -19,6 +19,8 @@ interface MissionPanelProps {
   /** Start the simulation (offered once a plan is committed). */
   onPlay: () => void;
   playing: boolean;
+  /** Opens the launch-window explorer. */
+  onOpenWindows: () => void;
 }
 
 const OPEN: MissionDto['status'][] = ['draft', 'planned', 'in_progress'];
@@ -183,7 +185,7 @@ const MissionCard: React.FC<{
 };
 
 /** Missions: a spacecraft, a destination and an objective; a designed transfer; and what actually happened. */
-export const MissionPanel: React.FC<MissionPanelProps> = ({ api, bodies, nowS, selectedBodyId, bodyName, disabled, halted, onPlay, playing }) => {
+export const MissionPanel: React.FC<MissionPanelProps> = ({ api, bodies, nowS, selectedBodyId, bodyName, disabled, halted, onPlay, playing, onOpenWindows }) => {
   const busyCraft = useMemo(() => new Set(api.missions.filter((m) => OPEN.includes(m.status)).map((m) => m.spacecraftId)), [api.missions]);
   const freeCraft = api.spacecraft.filter((c) => !busyCraft.has(c.id));
   const [open, setOpen] = useState(false);
@@ -244,6 +246,11 @@ export const MissionPanel: React.FC<MissionPanelProps> = ({ api, bodies, nowS, s
         </p>
       )}
 
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, borderRadius: 8, border: `1px solid ${theme.border}` }}>
+        <span style={{ fontSize: 12, lineHeight: 1.45 }}>Between planets, or between the moons of one planet, the time of departure decides what a flight costs.</span>
+        <div><button type="button" style={btnStyle} onClick={() => onOpenWindows()}>Find launch windows…</button></div>
+      </div>
+
       {!open ? (
         <button key={api.missions.length === 0 && api.spacecraft.length > 0 ? 'first' : 'more'} type="button" style={api.missions.length === 0 && api.spacecraft.length > 0 ? primaryBtnStyle : btnStyle} disabled={disabled || freeCraft.length === 0 || destinations.length === 0}
           title={api.spacecraft.length === 0 ? 'Create a spacecraft first' : freeCraft.length === 0 ? 'Every spacecraft already has an open mission' : undefined}
@@ -265,7 +272,8 @@ export const MissionPanel: React.FC<MissionPanelProps> = ({ api, bodies, nowS, s
             <NumberField id="msn-tolerance" label="Tolerance" unit="km" value={toleranceKm} onChange={setToleranceKm} invalid={tol === null || tol <= 0} hint="how close counts as success" />
           </div>
           <p style={{ ...noteTextStyle, fontSize: 10.5 }}>
-            Supported: from a near-circular orbit about a body to one of that body&apos;s satellites (Earth to the Moon). Anything else is reported as unsupported, not approximated.
+            From a near-circular orbit about a body, a mission can go to one of its satellites (Earth to the Moon) or to a body that circles the same primary (Earth to Mars, Io
+            to Europa). Anything else is reported as unsupported, not approximated.
           </p>
           <ErrorText>{error}</ErrorText>
           <div style={{ display: 'flex', gap: 6 }}>

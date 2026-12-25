@@ -121,7 +121,7 @@ def test_http_timeout_is_503_and_state_is_untouched():
         client = TestClient(app)
         before = client.get("/api/v1/simulation/state").json()
         r = client.post("/api/v1/simulation/step", json={"dtS": 150.0})
-        assert r.status_code == 503 and "wall-clock budget" in r.json()["detail"]
+        assert r.status_code == 503 and "wall-clock budget" in r.json()["detail"] and r.json()["code"] == "step_timeout"
         assert client.get("/api/v1/simulation/state").json() == before
         assert client.get("/api/v1/events").json() == {"events": []}
     finally:

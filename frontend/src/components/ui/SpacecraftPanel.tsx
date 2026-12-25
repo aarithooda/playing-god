@@ -3,6 +3,7 @@ import type { OrbitDto, OrbitSpecDto } from '../../api/types';
 import { formatAngle, formatLength, formatSpan, formatSpeed, parseNumber } from '../../sim/spaceflight/format';
 import type { SpaceflightApi } from '../../sim/spaceflight/useSpaceflight';
 import type { BodyView } from '../../sim/viewModel';
+import type { CraftPrefill } from './WindowExplorer';
 import { CraftGlyph, ErrorText, Fact, Facts, NumberField, SelectField, grid2 } from './flightUi';
 import { btnStyle, drawerSectionStyle, noteTextStyle, primaryBtnStyle, sectionTitleStyle } from './styles';
 import { theme } from './theme';
@@ -17,6 +18,8 @@ interface SpacecraftPanelProps {
   disabled: boolean;
   /** Why spacecraft cannot be added now (history view, an immutable run); shown instead of the form. */
   blockedReason?: string;
+  /** Opens the form with an orbit chosen elsewhere (a launch window); a new `nonce` is a new request. */
+  prefill?: CraftPrefill;
 }
 
 const WARNINGS: Record<string, string> = {
@@ -39,7 +42,7 @@ export function orbitSummary(orbit: OrbitDto | null | undefined): string {
 }
 
 /** The spacecraft of the universe and the form that places a new one into an orbit about a body. */
-export const SpacecraftPanel: React.FC<SpacecraftPanelProps> = ({ api, bodies, selectedBodyId, onSelect, onCreated, disabled, blockedReason }) => {
+export const SpacecraftPanel: React.FC<SpacecraftPanelProps> = ({ api, bodies, selectedBodyId, onSelect, onCreated, disabled, blockedReason, prefill }) => {
   const centralOptions = useMemo(() => bodies.filter((b) => b.kind !== 'spacecraft'), [bodies]);
   const [open, setOpen] = useState(false);
   const [v, setV] = useState(DEFAULTS);
@@ -50,14 +53,30 @@ export const SpacecraftPanel: React.FC<SpacecraftPanelProps> = ({ api, bodies, s
   const [preview, setPreview] = useState<{ orbit: OrbitDto; warnings: string[] } | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
-  // A sensible default body to orbit: the heaviest planet (a star makes a poor parking orbit), else the heaviest body.
+  // A sensible default body to orbit: the selected one, else Earth, else the heaviest planet (a star makes a poor parking orbit).
   const defaultCentral = useMemo(() => {
     const planets = centralOptions.filter((b) => b.kind === 'planet');
-    return [...(planets.length ? planets : centralOptions)].sort((a, b) => b.massKg - a.massKg)[0]?.id ?? '';
-  }, [centralOptions]);
+    const pick = planets.find((b) => b.id === selectedBodyId) ?? planets.find((b) => /^Earth\b/.test(b.name))
+      ?? [...(planets.length ? planets : centralOptions)].sort((a, b) => b.massKg - a.massKg)[0];
+    return pick?.id ?? '';
+  }, [centralOptions, selectedBodyId]);
   const central = centralOptions.some((b) => b.id === centralId) ? centralId : defaultCentral;
   const planeOptions = centralOptions.filter((b) => b.id !== central);
   const plane = planeOptions.some((b) => b.id === planeOf) ? planeOf : '';
+
+  const form = useRef<HTMLFormElement>(null);
+  const [need, setNeed] = useState<number | null>(null);
+  useEffect(() => {
+    if (!prefill) return;
+    setCentralId(prefill.centralBodyId);
+    setPlaneOf('');
+    setV((old) => ({ ...old, altitudeKm: prefill.altitudeKm, eccentricity: '0', inclinationDeg: prefill.inclinationDeg, raanDeg: prefill.raanDeg, argPeriapsisDeg: '0', trueAnomalyDeg: '0' }));
+    setNeed(prefill.requiredDeltaVMPerS);
+    setError(null);
+    setOpen(true);
+    requestAnimationFrame(() => form.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefill?.nonce]);
 
   const set = (key: keyof typeof DEFAULTS) => (value: string) => setV((old) => ({ ...old, [key]: value }));
   const numbers = {
@@ -108,6 +127,7 @@ export const SpacecraftPanel: React.FC<SpacecraftPanelProps> = ({ api, bodies, s
     setBusy(false);
     if (result.ok) {
       setOpen(false);
+      setNeed(null);
       setV((old) => ({ ...DEFAULTS, name: nextName(old.name) }));
       onCreated(result.value.body.id);
     } else setError(result.error);
@@ -145,11 +165,11 @@ export const SpacecraftPanel: React.FC<SpacecraftPanelProps> = ({ api, bodies, s
         <p role="status" style={noteTextStyle}>{blockedReason}</p>
       ) : !open ? (
         <button key={api.spacecraft.length === 0 ? 'first' : 'more'} type="button" style={api.spacecraft.length === 0 ? primaryBtnStyle : btnStyle} disabled={disabled || centralOptions.length === 0}
-          onClick={() => { setOpen(true); setError(null); }}>
+          onClick={() => { setOpen(true); setError(null); setNeed(null); }}>
           New spacecraft…
         </button>
       ) : (
-        <form aria-label="New spacecraft" noValidate onSubmit={(e) => { e.preventDefault(); void create(); }}
+        <form ref={form} aria-label="New spacecraft" noValidate onSubmit={(e) => { e.preventDefault(); void create(); }}
           style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 10, borderRadius: 8, background: theme.tint, border: `1px solid ${theme.border}` }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
             <label htmlFor="craft-name" style={{ fontSize: 12, color: theme.textMuted }}>Name</label>

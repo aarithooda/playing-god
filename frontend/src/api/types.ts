@@ -990,6 +990,9 @@ export interface TransferWindowsDto {
   departureDeltaVMPerS: SurveyTable;
   insertionDeltaVMPerS: SurveyTable;
   totalDeltaVMPerS: SurveyTable;
+  /** The least inclined parking orbit from which each transfer can leave. */
+  parkingInclinationDeg: SurveyTable;
+  parkingRaanDeg: SurveyTable;
   /** Local minima of the total delta-v that a real flight can hold, cheapest first. */
   opportunities: TransferOpportunityDto[];
   model: { method: string; bodiesInModel: number; computeWallTimeS: number };

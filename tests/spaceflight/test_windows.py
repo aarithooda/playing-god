@@ -116,6 +116,23 @@ def test_interpolated_positions_match_the_integration():
     assert orbits.norm(orbits.sub(v, (a.vx - s.vx, a.vy - s.vy, a.vz - s.vz))) < 1e-6 * orbits.norm(v)
 
 
+def test_every_transfer_of_the_grid_says_which_parking_orbit_leaves_for_it():
+    """The plane tables agree with the one the same transfer gets when it is described in full."""
+    sim = two_planets(inclination=0.1)._sim
+    survey = Survey(sim, set(), request(departures=8, flights=8))
+    departures, flights, rows = survey.grid()
+    result = analyse(sim, set(), request(departures=8, flights=8))
+    for j in range(8):
+        for k in range(8):
+            assert result["departuresS"][k] == departures[k] and result["flightTimesS"][j] == flights[j]
+            if rows[j][k] is None:
+                assert result["parkingInclinationDeg"][j][k] is None
+                continue
+            plane = survey.describe(rows[j][k])["parkingPlane"]
+            assert result["parkingInclinationDeg"][j][k] == pytest.approx(plane["inclinationDeg"], abs=1e-4)
+            assert (result["parkingRaanDeg"][j][k] - plane["raanDeg"] + 180.0) % 360.0 == pytest.approx(180.0, abs=1e-4)
+
+
 def test_the_grid_is_rectangular_and_every_opportunity_is_a_local_optimum():
     survey = Survey(two_planets(inclination=0.05)._sim, set(), request(departures=40, flights=30))
     departures, flights, rows = survey.grid()

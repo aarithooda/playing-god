@@ -154,7 +154,7 @@ describe("ManeuverPanel", () => {
 describe("MissionPanel", () => {
   const bodies = [toBodyView(earth), toBodyView(moon), toBodyView(craft())];
   const panel = (missions: MissionDto[], api = fakeApi({ spacecraft: [toBodyView(craft())], missions })) => {
-    render(<MissionPanel api={api} bodies={bodies} nowS={1000} bodyName={name} disabled={false} halted={false} onPlay={() => {}} playing={false} />);
+    render(<MissionPanel api={api} bodies={bodies} nowS={1000} bodyName={name} disabled={false} halted={false} onPlay={() => {}} playing={false} onOpenWindows={() => {}} />);
     return api;
   };
 

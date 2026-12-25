@@ -236,6 +236,8 @@ class TransferWindowsOut(BaseModel):
     departureDeltaVMPerS: list[list[Optional[float]]]
     insertionDeltaVMPerS: list[list[Optional[float]]]
     totalDeltaVMPerS: list[list[Optional[float]]]
+    parkingInclinationDeg: list[list[Optional[float]]]  # the least inclined parking orbit that contains the departure direction
+    parkingRaanDeg: list[list[Optional[float]]]
     opportunities: list[dict]
     model: dict
 

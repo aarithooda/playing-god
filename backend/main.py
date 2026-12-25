@@ -74,7 +74,7 @@ async def conflict_handler(request: Request, exc: ConflictError):
 
 @app.exception_handler(StepTimeoutError)
 async def step_timeout_handler(request: Request, exc: StepTimeoutError):
-    return JSONResponse(status_code=503, content={"detail": str(exc)})
+    return JSONResponse(status_code=503, content={"detail": str(exc), "code": "step_timeout"})
 
 
 @app.exception_handler(SimulationBusyError)

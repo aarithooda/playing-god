@@ -600,6 +600,8 @@ export function parseTransferWindows(v: unknown): TransferWindowsDto {
     departureDeltaVMPerS: table("departureDeltaVMPerS"),
     insertionDeltaVMPerS: table("insertionDeltaVMPerS"),
     totalDeltaVMPerS: table("totalDeltaVMPerS"),
+    parkingInclinationDeg: table("parkingInclinationDeg"),
+    parkingRaanDeg: table("parkingRaanDeg"),
     opportunities: (o.opportunities as unknown[]).map((p, i) => parseOpportunity(p, `windows.opportunities[${i}]`)),
     model: { method: str(model.method, "windows.model.method"), ...nums(model, "windows.model", ["bodiesInModel", "computeWallTimeS"] as const) },
   };

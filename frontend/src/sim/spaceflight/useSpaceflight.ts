@@ -4,8 +4,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ScopedClient } from "../../api/client";
 import type {
-  ManeuverCreateDto, ManeuverPreviewDto, MissionCreateDto, MissionDto, MissionPlanRequestDto, MissionTrajectoryDto, OrbitPreviewDto,
-  OrbitSpecDto, SpacecraftCreateDto, SpacecraftUpdateDto,
+  ManeuverCreateDto, ManeuverPreviewDto, MissionCorrectionDto, MissionCreateDto, MissionDto, MissionPlanRequestDto, MissionTrajectoryDto, OrbitChangeDto,
+  OrbitChangeRequestDto, OrbitPreviewDto, OrbitSpecDto, SpacecraftCreateDto, SpacecraftUpdateDto, TransferWindowRequestDto, TransferWindowsDto,
 } from "../../api/types";
 import type { PlannedTrajectoryInput, RelativePoint, SpaceflightSceneInput, SpacecraftPathInput } from "../../render/contract";
 import type { HistoryCache } from "../history/historyModel";
@@ -15,6 +15,17 @@ import { conicPoints, plannedPaths, relativeRecordedPath } from "./orbitGeometry
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
+
+/** A read-only request (it changes nothing, so it does not wait in the queue): its answer or its error message. */
+async function ask<T>(task: () => Promise<T>): Promise<Result<T>> {
+  try {
+    return { ok: true, value: await task() };
+  } catch (e) {
+    return { ok: false, error: message(e) };
+  }
 }
 
 export function useSpaceflight(client: ScopedClient, simulation: SimulationApi) {
@@ -47,7 +58,7 @@ export function useSpaceflight(client: ScopedClient, simulation: SimulationApi) 
     }
   }, [client, planKeys]);
 
-  const run = useCallback(async <T,>(task: () => Promise<T>, layout = false): Promise<{ ok: true; value: T } | { ok: false; error: string }> => {
+  const run = useCallback(async <T,>(task: () => Promise<T>, layout = false): Promise<Result<T>> => {
     let value: T | undefined;
     const result: ActionResult = await mutate(async () => { value = await task(); }, { layout });
     if (!result.ok) simulation.dismissError(); // the panel that asked shows the message next to its form
@@ -72,26 +83,25 @@ export function useSpaceflight(client: ScopedClient, simulation: SimulationApi) 
     }
   }, [client, run, simulation.pause]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** Read-only previews (no queue: they change nothing). */
-  const previewOrbit = useCallback(async (orbit: OrbitSpecDto, massKg: number): Promise<{ ok: true; value: OrbitPreviewDto } | { ok: false; error: string }> => {
-    try {
-      return { ok: true, value: await client.previewOrbit(orbit, massKg) };
-    } catch (e) {
-      return { ok: false, error: message(e) };
-    }
-  }, [client]);
-  const previewManeuver = useCallback(async (craftId: string, request: ManeuverCreateDto): Promise<{ ok: true; value: ManeuverPreviewDto } | { ok: false; error: string }> => {
-    try {
-      return { ok: true, value: await client.previewManeuver(craftId, request) };
-    } catch (e) {
-      return { ok: false, error: message(e) };
-    }
-  }, [client]);
+  // Read-only questions.
+  const previewOrbit = useCallback((orbit: OrbitSpecDto, massKg: number): Promise<Result<OrbitPreviewDto>> => ask(() => client.previewOrbit(orbit, massKg)), [client]);
+  const previewManeuver = useCallback((craftId: string, request: ManeuverCreateDto): Promise<Result<ManeuverPreviewDto>> => ask(() => client.previewManeuver(craftId, request)), [client]);
+  const surveyWindows = useCallback((request: TransferWindowRequestDto): Promise<Result<TransferWindowsDto>> => ask(() => client.surveyTransferWindows(request)), [client]);
+
+  // Designs made for the present state (like a transfer): the simulation is paused first. With `execute` they schedule burns, so they wait their turn.
+  const changeOrbit = useCallback((craftId: string, request: OrbitChangeRequestDto): Promise<Result<OrbitChangeDto>> => {
+    simulation.pause();
+    return request.execute ? run(() => client.changeOrbit(craftId, request)) : ask(() => client.changeOrbit(craftId, request));
+  }, [client, run, simulation.pause]); // eslint-disable-line react-hooks/exhaustive-deps
+  const correctMission = useCallback((id: string, execute: boolean): Promise<Result<MissionCorrectionDto>> => {
+    simulation.pause();
+    return execute ? run(() => client.correctMission(id, true)) : ask(() => client.correctMission(id, false));
+  }, [client, run, simulation.pause]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return {
     spacecraft, maneuvers, missions, trajectories, planning,
     createSpacecraft, updateSpacecraft, addManeuver, deleteManeuver, createMission, planMission, commitMission, abortMission, deleteMission,
-    previewOrbit, previewManeuver,
+    previewOrbit, previewManeuver, surveyWindows, changeOrbit, correctMission,
   };
 }
 

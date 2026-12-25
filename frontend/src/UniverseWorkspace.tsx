@@ -13,7 +13,11 @@ import { SpacecraftInspector } from "./components/ui/SpacecraftInspector";
 import { SpacecraftPanel } from "./components/ui/SpacecraftPanel";
 import { ManeuverPanel } from "./components/ui/ManeuverPanel";
 import { MissionPanel } from "./components/ui/MissionPanel";
+import { WindowExplorer, type CraftPrefill } from "./components/ui/WindowExplorer";
+import { useWindowExplorer } from "./sim/spaceflight/useWindowExplorer";
 import { buildSpaceflightScene, useSpaceflight } from "./sim/spaceflight/useSpaceflight";
+import { milestones } from "./sim/spaceflight/timeline";
+import { calendarFor } from "./sim/calendar";
 import { CataloguePanel } from "./components/ui/CataloguePanel";
 import { ComparisonPanel } from "./components/ui/ComparisonPanel";
 import { OrbitLabPanel } from "./components/ui/OrbitLabPanel";
@@ -429,6 +433,11 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
     () => buildSpaceflightScene(viewingHistory ? [] : bodies, viewingHistory ? [] : flight.missions, flight.trajectories, history.cache, showPaths, sim?.simulationTimeS ?? 0),
     [viewingHistory, bodies, flight.missions, flight.trajectories, history.cache, showPaths, sim?.simulationTimeS],
   );
+  const calendar = calendarFor(universe?.epochLabel);
+  const nowS = sim?.simulationTimeS ?? 0;
+  const upcoming = useMemo(() => milestones(flight.missions, flight.maneuvers, simulation.bodyName, nowS), [flight.missions, flight.maneuvers, simulation.bodyName, nowS]);
+  const windows = useWindowExplorer(flight);
+  const [craftPrefill, setCraftPrefill] = useState<CraftPrefill | undefined>();
   const [pendingFocusId, setPendingFocusId] = useState<string | null>(null);
   const spacecraftCreated = useCallback((id: string) => {
     setSelectedBodyId(id);
@@ -712,6 +721,7 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
                 onCreated={spacecraftCreated}
                 disabled={!ready || viewingHistory}
                 blockedReason={universe?.role === "baseline" ? BASELINE_LOCK : viewingHistory ? "Return to the live state to add a spacecraft." : undefined}
+                prefill={craftPrefill}
               />
               <ManeuverPanel
                 api={flight}
@@ -731,6 +741,7 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
                 halted={halt !== null}
                 onPlay={simulation.play}
                 playing={simulation.playing}
+                onOpenWindows={windows.open}
               />
             </>
           ),
@@ -830,6 +841,16 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
         />
       </aside>
 
+      {windows.isOpen && ready && !viewingHistory && (
+        <WindowExplorer
+          state={windows} api={flight} bodies={bodies} nowS={nowS} calendar={calendar} bodyName={simulation.bodyName} selectedBodyId={selectedBodyId}
+          disabled={!ready || universe?.role === "baseline"} halted={halt !== null} moving={simulation.playing}
+          onRunTo={(targetS, label) => void simulation.runTo(targetS, label)}
+          onNewCraft={(prefill) => { setCraftPrefill((old) => ({ ...prefill, nonce: (old?.nonce ?? 0) + 1 })); openTool("missions"); }}
+          onPlanned={() => { windows.close(); openTool("missions"); }}
+        />
+      )}
+
       <SimulationBar
         playing={simulation.playing}
         stepping={simulation.stepping}
@@ -849,6 +870,10 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
         onReset={() => void simulation.reset()}
         historyView={viewingHistory}
         onReturnToLive={nav.returnToLive}
+        calendar={calendar}
+        warp={simulation.warp}
+        onRunTo={(targetS, label) => void simulation.runTo(targetS, label)}
+        timeTargets={upcoming}
         viewControls={viewControls}
         paths={showPaths}
         onPathsChange={setShowPaths}
