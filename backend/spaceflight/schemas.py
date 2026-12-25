@@ -167,11 +167,25 @@ class TrajectoryOut(BaseModel):
     destinationM: list[list[float]]
 
 
+class PerformanceOut(BaseModel):
+    """What a propulsion system can do at the start, by the rocket equation. Null where there is no such number (no engine)."""
+
+    deltaVMPerS: float
+    massFlowKgPerS: float
+    burnTimeS: Optional[float] = None  # full thrust until the tanks are empty
+    accelerationMPerS2: float  # at full mass
+    thrustToWeight: float  # against the local gravity of the reference body at the start
+    propellantForRequiredKg: Optional[float] = None  # what the same dry mass needs for `requiredDeltaVMPerS`
+
+
 class OrbitPreviewOut(BaseModel):
     positionM: V3
     velocityMPerS: V3
     orbit: OrbitOut
     warnings: list[str]
+    relativePositionM: V3  # about `orbit.referenceBodyId`: the same placement as a state vector
+    relativeVelocityMPerS: V3
+    performance: Optional[PerformanceOut] = None
 
 
 class ManeuverPreviewOut(BaseModel):

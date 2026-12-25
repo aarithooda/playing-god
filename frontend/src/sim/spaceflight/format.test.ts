@@ -29,7 +29,10 @@ describe("mission-design formatting", () => {
   it("spans use two parts at most and countdowns say which side of the epoch", () => {
     expect(formatSpan(42)).toBe("42 s");
     expect(formatSpan(5544.9)).toBe("1 h 32 min");
-    expect(formatSpan(344_235)).toBe("3 d 24 h");
+    expect(formatSpan(344_235)).toBe("4 d 0 h"); // 3 d 23.6 h: never "3 d 24 h"
+    expect(formatSpan(3599.7)).toBe("1 h 0 min");
+    expect(formatSpan(86_390)).toBe("1 d 0 h");
+    expect(formatSpan(59.97)).toBe("1 min 0 s");
     expect(formatSpan(250)).toBe("4 min 10 s");
     expect(formatSpan(null)).toBe("—");
     expect(formatCountdown(5000, 0)).toBe("T − 1 h 23 min");

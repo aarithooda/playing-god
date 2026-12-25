@@ -65,12 +65,34 @@ class SpacecraftCreate(BaseModel):
         return self
 
 
-class OrbitPreviewRequest(BaseModel):
+class PropulsionSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    orbit: OrbitSpec
-    massKg: float = Field(default=1000.0, gt=0, le=MAX_MASS_KG, allow_inf_nan=False)
+    dryMassKg: float = Field(gt=0, le=MAX_MASS_KG, allow_inf_nan=False)
+    propellantKg: float = Field(ge=0, le=MAX_MASS_KG, allow_inf_nan=False)
+    thrustN: float = Field(ge=0, le=MAX_THRUST_N, allow_inf_nan=False)
+    ispS: float = Field(ge=0, le=MAX_ISP_S, allow_inf_nan=False)
+
+
+class OrbitPreviewRequest(BaseModel):
+    """Where a spacecraft would be (exactly one of `orbit` and `state`) and, with `propulsion`, what it could do."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    orbit: Optional[OrbitSpec] = None
+    state: Optional[StateSpec] = None
+    massKg: float = Field(default=1000.0, gt=0, le=MAX_MASS_KG, allow_inf_nan=False)  # ignored when `propulsion` gives the masses
     radiusM: float = Field(default=5.0, gt=0, le=MAX_CRAFT_RADIUS_M, allow_inf_nan=False)
+    propulsion: Optional[PropulsionSpec] = None
+    requiredDeltaVMPerS: Optional[float] = Field(default=None, gt=0, le=MAX_DELTA_V_M_PER_S, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _one_placement(self) -> "OrbitPreviewRequest":
+        if (self.orbit is None) == (self.state is None):
+            raise ValueError("give exactly one of orbit and state")
+        if self.requiredDeltaVMPerS is not None and self.propulsion is None:
+            raise ValueError("requiredDeltaVMPerS needs propulsion")
+        return self
 
 
 class SpacecraftUpdate(BaseModel):
@@ -253,5 +275,5 @@ class TransferWindowRequest(BaseModel):
         return self
 
 
-__all__ = ["OrbitSpec", "StateSpec", "SpacecraftCreate", "SpacecraftUpdate", "OrbitPreviewRequest", "ManeuverCreate", "OrbitChangeRequest", "MissionObjective",
+__all__ = ["OrbitSpec", "StateSpec", "PropulsionSpec", "SpacecraftCreate", "SpacecraftUpdate", "OrbitPreviewRequest", "ManeuverCreate", "OrbitChangeRequest", "MissionObjective",
            "MissionCreate", "MissionPlanRequest", "MissionCorrectionRequest", "TransferWindowRequest", "MAX_SPEED_M_PER_S"]

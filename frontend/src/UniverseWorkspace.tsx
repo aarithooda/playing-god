@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import type { ApiError } from "./api/errors";
 import type { ApiClient, ScopedClient } from "./api/client";
-import type { CatalogueDto, CatalogueEntryDto, UniverseSummaryDto } from "./api/types";
+import type { CatalogueDto, CatalogueEntryDto, OrbitChangeDto, UniverseSummaryDto, VehiclesDto } from "./api/types";
 import { UniverseCanvas, type FocusRequest } from "./components/canvas/UniverseCanvas";
 import { BodyInspector } from "./components/ui/BodyInspector";
 import { SpacecraftInspector } from "./components/ui/SpacecraftInspector";
@@ -71,6 +71,8 @@ export interface UniverseWorkspaceProps {
   notices: ReactNode;
   /** The sourced body catalogue (empty until loaded; the app works without it). */
   catalogue: CatalogueDto;
+  /** Real vehicles to start a spacecraft from (empty until loaded). */
+  vehicles?: VehiclesDto;
   /** Orbit Lab: the experiments and their actions (they span two universes, so App owns them). */
   orbitLab: OrbitLabApi;
   /** For the read-only Orbit Lab queries and for reading the other run's history. */
@@ -429,9 +431,10 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
 
   // Space Mission Design: spacecraft, manoeuvre nodes, missions (all backend state) and what the scene draws for them.
   const flight = useSpaceflight(client, simulation);
+  const [orbitProposal, setOrbitProposal] = useState<OrbitChangeDto | null>(null);
   const spaceflightScene = useMemo(
-    () => buildSpaceflightScene(viewingHistory ? [] : bodies, viewingHistory ? [] : flight.missions, flight.trajectories, history.cache, showPaths, sim?.simulationTimeS ?? 0),
-    [viewingHistory, bodies, flight.missions, flight.trajectories, history.cache, showPaths, sim?.simulationTimeS],
+    () => buildSpaceflightScene(viewingHistory ? [] : bodies, viewingHistory ? [] : flight.missions, flight.trajectories, history.cache, showPaths, sim?.simulationTimeS ?? 0, orbitProposal),
+    [viewingHistory, bodies, flight.missions, flight.trajectories, history.cache, showPaths, sim?.simulationTimeS, orbitProposal],
   );
   const calendar = calendarFor(universe?.epochLabel);
   const nowS = sim?.simulationTimeS ?? 0;
@@ -723,6 +726,7 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
                 disabled={!ready || viewingHistory}
                 blockedReason={universe?.role === "baseline" ? BASELINE_LOCK : viewingHistory ? "Return to the live state to add a spacecraft." : undefined}
                 prefill={craftPrefill}
+                vehicles={props.vehicles}
               />
               <ManeuverPanel
                 api={flight}
@@ -731,6 +735,8 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
                 bodyName={simulation.bodyName}
                 disabled={!ready || viewingHistory || universe?.role === "baseline"}
                 halted={halt !== null}
+                bodies={bodies}
+                onProposal={setOrbitProposal}
               />
               <MissionPanel
                 api={flight}

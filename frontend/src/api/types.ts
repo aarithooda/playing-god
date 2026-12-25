@@ -907,9 +907,56 @@ export interface StateSpecDto {
 
 export type SpacecraftUpdateDto = Partial<Pick<SpacecraftDto, "dryMassKg" | "propellantKg" | "thrustN" | "ispS">>;
 
+/** Where a spacecraft would be (exactly one of `orbit` and `state`) and what its propulsion could do; creates nothing. */
+export interface OrbitPreviewRequestDto {
+  orbit?: OrbitSpecDto;
+  state?: StateSpecDto;
+  propulsion?: { dryMassKg: number; propellantKg: number; thrustN: number; ispS: number };
+  /** Asks for the propellant the same dry mass needs for this delta-v. */
+  requiredDeltaVMPerS?: number;
+}
+
+/** By the rocket equation, at the start; null where there is no such number (no engine). */
+export interface PerformanceDto {
+  deltaVMPerS: number;
+  massFlowKgPerS: number;
+  burnTimeS: number | null;
+  accelerationMPerS2: number;
+  thrustToWeight: number;
+  propellantForRequiredKg: number | null;
+}
+
 export interface OrbitPreviewDto {
   orbit: OrbitDto;
   warnings: string[];
+  /** The same placement as a state vector about the orbit's reference body. */
+  relativePositionM: Vec3;
+  relativeVelocityMPerS: Vec3;
+  performance: PerformanceDto | null;
+}
+
+/** One published figure of a vehicle, with the number and unit it was printed with. */
+export interface VehicleFigureDto {
+  value: number;
+  sourceNumber: number;
+  sourceUnit: string;
+  basis: string;
+  sources: { citation: string; url: string; retrieved: string }[];
+  note?: string;
+}
+
+/** A real vehicle to start a spacecraft from. */
+export interface VehicleDto {
+  id: string;
+  name: string;
+  kind: "spacecraft" | "upper-stage";
+  summary: string;
+  properties: { dryMassKg: VehicleFigureDto; propellantKg: VehicleFigureDto; thrustN: VehicleFigureDto; ispS: VehicleFigureDto };
+}
+
+export interface VehiclesDto {
+  notes: string;
+  entries: VehicleDto[];
 }
 
 export interface ManeuverCreateDto {

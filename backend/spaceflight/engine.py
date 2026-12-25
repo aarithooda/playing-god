@@ -32,10 +32,12 @@ from backend.spaceflight.dynamics import (ActiveBurn, Hierarchy, build_hierarchy
 from backend.spaceflight.interplanetary import design as design_transfer
 from backend.spaceflight.planner import TransferRequest
 from backend.spaceflight.propulsion import delta_v_capacity, exhaust_velocity, mass_flow
+from backend.spaceflight.propulsion import performance as propulsion_performance
 from backend.spaceflight.requests import (ManeuverCreate, MissionCorrectionRequest, MissionCreate, MissionPlanRequest, OrbitChangeRequest, OrbitSpec,
-                                          SpacecraftCreate, SpacecraftUpdate, TransferWindowRequest)
+                                          PropulsionSpec, SpacecraftCreate, SpacecraftUpdate, StateSpec, TransferWindowRequest)
 from backend.spaceflight.schemas import (V3, ContactEvent, HaltOut, ManeuverEvent, ManeuverOut, ManeuverPreviewOut, MissionCorrectionOut, MissionOut,
-                                         OrbitChangeBurnOut, OrbitChangeOut, OrbitOut, OrbitPreviewOut, SpaceflightOut, SpacecraftOut, TrajectoryOut, TransferWindowsOut)
+                                         OrbitChangeBurnOut, OrbitChangeOut, OrbitOut, OrbitPreviewOut, PerformanceOut, SpaceflightOut, SpacecraftOut, TrajectoryOut,
+                                         TransferWindowsOut)
 
 MAX_SPACECRAFT = 32
 MAX_PENDING_MANEUVERS = 64
@@ -278,15 +280,41 @@ class SpaceflightMixin:
         finally:
             self._lock.release()
 
-    def preview_orbit(self, spec: OrbitSpec, mass_kg: float, radius_m: float) -> OrbitPreviewOut:
-        """What an orbit request would give, without creating anything."""
+    def _flight_placement(self, orbit: Optional[OrbitSpec], state: Optional[StateSpec], mass_kg: float, radius_m: float) -> tuple[tuple, tuple, list[str]]:
+        """(absolute position, absolute velocity, warnings) of a requested orbit or state vector."""
+        if orbit is not None:
+            return self._flight_orbit_state(orbit, mass_kg, radius_m)
+        position = (state.positionM.x, state.positionM.y, state.positionM.z)
+        velocity = (state.velocityMPerS.x, state.velocityMPerS.y, state.velocityMPerS.z)
+        if state.relativeToBodyId is not None:
+            ref = self._flight_body_particle(state.relativeToBodyId, "the reference body")
+            position = (ref.x + position[0], ref.y + position[1], ref.z + position[2])
+            velocity = (ref.vx + velocity[0], ref.vy + velocity[1], ref.vz + velocity[2])
+        self._require_free(Position3(x=position[0], y=position[1], z=position[2]), radius_m, ignore_id=None)
+        return position, velocity, []
+
+    def preview_orbit(self, spec: Optional[OrbitSpec], mass_kg: float, radius_m: float, *, state: Optional[StateSpec] = None,
+                      propulsion: Optional[PropulsionSpec] = None, required_delta_v: Optional[float] = None) -> OrbitPreviewOut:
+        """What a placement (an orbit or a state vector) would give and what the propulsion could do, without creating anything."""
+        mass = mass_kg if propulsion is None else propulsion.dryMassKg + propulsion.propellantKg
         with self._flight_reading():
-            position, velocity, warnings = self._flight_orbit_state(spec, mass_kg, radius_m)
+            position, velocity, warnings = self._flight_placement(spec, state, mass, radius_m)
             hierarchy = self._flight_hierarchy()
-            ref = hierarchy.by_id(spec.centralBodyId)
-            orbit = orbit_about(position, velocity, mass_kg, ref, hierarchy, self._sim.G, self._flight_names())
-            return OrbitPreviewOut(positionM=V3(x=position[0], y=position[1], z=position[2]),
-                                   velocityMPerS=V3(x=velocity[0], y=velocity[1], z=velocity[2]), orbit=orbit, warnings=warnings)
+            ref = hierarchy.by_id(spec.centralBodyId) if spec is not None else hierarchy.reference_for(position)
+            if ref is None:
+                raise self._flight_refuse("there is no body to describe an orbit about", "orbit_invalid", 422)
+            orbit = orbit_about(position, velocity, mass, ref, hierarchy, self._sim.G, self._flight_names())
+        if state is not None and orbit.regime in ("suborbital", "escape"):
+            warnings = ["periapsis_below_surface" if orbit.regime == "suborbital" else "escape_trajectory"]
+        performance = None
+        if propulsion is not None:
+            p = propulsion
+            performance = PerformanceOut(**propulsion_performance(p.dryMassKg, p.propellantKg, p.thrustN, p.ispS,
+                                                                  orbit.gravitationalParameterM3PerS2 / orbit.radiusM ** 2, required_delta_v))
+        r, v = orbits.sub(position, ref.position), orbits.sub(velocity, ref.velocity)
+        return OrbitPreviewOut(positionM=V3(x=position[0], y=position[1], z=position[2]), velocityMPerS=V3(x=velocity[0], y=velocity[1], z=velocity[2]),
+                               orbit=orbit, warnings=warnings, relativePositionM=V3(x=r[0], y=r[1], z=r[2]),
+                               relativeVelocityMPerS=V3(x=v[0], y=v[1], z=v[2]), performance=performance)
 
     # ------------------------------------------------------------------------------------------------------------------
     # spacecraft CRUD
@@ -298,19 +326,8 @@ class SpaceflightMixin:
             if len(self._flight.craft) >= MAX_SPACECRAFT:
                 raise self._flight_refuse(f"spacecraft limit reached ({MAX_SPACECRAFT})", "spacecraft_limit")
             mass = data.dryMassKg + data.propellantKg
-            warnings: list[str] = []
-            home = None
-            if data.orbit is not None:
-                position, velocity, warnings = self._flight_orbit_state(data.orbit, mass, data.radiusM)
-                home = data.orbit.centralBodyId
-            else:
-                position = (data.state.positionM.x, data.state.positionM.y, data.state.positionM.z)
-                velocity = (data.state.velocityMPerS.x, data.state.velocityMPerS.y, data.state.velocityMPerS.z)
-                if data.state.relativeToBodyId is not None:
-                    ref = self._flight_body_particle(data.state.relativeToBodyId, "the reference body")
-                    position = (ref.x + position[0], ref.y + position[1], ref.z + position[2])
-                    velocity = (ref.vx + velocity[0], ref.vy + velocity[1], ref.vz + velocity[2])
-                    home = data.state.relativeToBodyId
+            position, velocity, warnings = self._flight_placement(data.orbit, data.state, mass, data.radiusM)
+            home = data.orbit.centralBodyId if data.orbit is not None else data.state.relativeToBodyId
             self._require_free(Position3(x=position[0], y=position[1], z=position[2]), data.radiusM, ignore_id=None)
             body_id = f"{SPACECRAFT_NAME_PREFIX}{uuid.uuid4().hex[:12]}"
             while body_id in self._meta:

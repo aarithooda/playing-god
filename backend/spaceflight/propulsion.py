@@ -55,3 +55,17 @@ def burn_duration(delta_v: float, mass_kg: float, thrust_n: float, isp_s: float)
     if flow <= 0.0:
         return math.inf if delta_v > 0.0 else 0.0
     return propellant_for(delta_v, mass_kg, isp_s) / flow
+
+
+def performance(dry_mass_kg: float, propellant_kg: float, thrust_n: float, isp_s: float, gravity: float, required_delta_v: float | None = None) -> dict:
+    """What a propulsion system can do at full mass in the local `gravity` (m/s^2). None where there is no finite answer."""
+    flow = mass_flow(thrust_n, isp_s)
+    mass = dry_mass_kg + propellant_kg
+    needed = None
+    if required_delta_v is not None and isp_s > 0.0:
+        exponent = required_delta_v / exhaust_velocity(isp_s)
+        needed = dry_mass_kg * math.expm1(exponent) if exponent < 100.0 else None  # beyond e^100 no tank exists
+    acceleration = thrust_n / mass if flow > 0.0 else 0.0
+    return {"deltaVMPerS": delta_v_capacity(dry_mass_kg, propellant_kg, isp_s), "massFlowKgPerS": flow,
+            "burnTimeS": propellant_kg / flow if flow > 0.0 else None, "accelerationMPerS2": acceleration,
+            "thrustToWeight": acceleration / gravity if gravity > 0.0 else 0.0, "propellantForRequiredKg": needed}

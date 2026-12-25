@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ScopedClient } from "../../api/client";
 import type {
   ManeuverCreateDto, ManeuverPreviewDto, MissionCorrectionDto, MissionCreateDto, MissionDto, MissionPlanRequestDto, MissionTrajectoryDto, OrbitChangeDto,
-  OrbitChangeRequestDto, OrbitPreviewDto, OrbitSpecDto, SpacecraftCreateDto, SpacecraftUpdateDto, TransferWindowRequestDto, TransferWindowsDto,
+  OrbitChangeRequestDto, OrbitPreviewDto, OrbitPreviewRequestDto, SpacecraftCreateDto, SpacecraftUpdateDto, TransferWindowRequestDto, TransferWindowsDto,
 } from "../../api/types";
 import type { PlannedTrajectoryInput, RelativePoint, SpaceflightSceneInput, SpacecraftPathInput } from "../../render/contract";
 import type { HistoryCache } from "../history/historyModel";
@@ -84,7 +84,7 @@ export function useSpaceflight(client: ScopedClient, simulation: SimulationApi) 
   }, [client, run, simulation.pause]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Read-only questions.
-  const previewOrbit = useCallback((orbit: OrbitSpecDto, massKg: number): Promise<Result<OrbitPreviewDto>> => ask(() => client.previewOrbit(orbit, massKg)), [client]);
+  const previewOrbit = useCallback((request: OrbitPreviewRequestDto): Promise<Result<OrbitPreviewDto>> => ask(() => client.previewOrbit(request)), [client]);
   const previewManeuver = useCallback((craftId: string, request: ManeuverCreateDto): Promise<Result<ManeuverPreviewDto>> => ask(() => client.previewManeuver(craftId, request)), [client]);
   const surveyWindows = useCallback((request: TransferWindowRequestDto): Promise<Result<TransferWindowsDto>> => ask(() => client.surveyTransferWindows(request)), [client]);
 
@@ -115,11 +115,11 @@ function showsPlan(m: MissionDto): boolean {
 /**
  * What the canvas draws for spacecraft (render contract `SpaceflightSceneInput`): the osculating conic from the backend's
  * elements, the recorded path from the backend's history, the planned path from the planner's samples. `showRecorded`: the
- * user's "Show paths" choice. Returns undefined when there is nothing to draw.
+ * user's "Show paths" choice. `proposal`: the orbits a proposed orbit change leads to, planned lines like a mission's. Returns undefined when there is nothing to draw.
  */
 export function buildSpaceflightScene(
   bodies: readonly BodyView[], missions: readonly MissionDto[], trajectories: Record<string, MissionTrajectoryDto>,
-  history: HistoryCache | null, showRecorded: boolean, nowS: number,
+  history: HistoryCache | null, showRecorded: boolean, nowS: number, proposal: OrbitChangeDto | null = null,
 ): SpaceflightSceneInput | undefined {
   const names = new Map(bodies.map((b) => [b.id, b.name]));
   const craft: SpacecraftPathInput[] = [];
@@ -161,6 +161,15 @@ export function buildSpaceflightScene(
       key: `${m.id}:${m.planRevision}`, originBodyId: plan.originBodyId, destinationBodyId: plan.destinationBodyId,
       aboutOrigin: paths.aboutOrigin, aboutDestination: paths.aboutDestination,
       destinationAtArrival: plan.arrival.epochS >= nowS ? paths.destinationAtArrival : null, destinationName, nodes, committed: m.committed,
+    });
+  }
+  if (proposal && names.has(proposal.referenceBodyId)) {
+    proposal.burns.forEach((burn, i) => {
+      const { orbit, last } = { orbit: burn.after, last: i === proposal.burns.length - 1 };
+      const about = orbit.referenceBodyId;
+      const points = conicPoints(orbit, 180, orbit.sphereOfInfluenceM ?? (orbit.periapsisRadiusM !== null ? orbit.periapsisRadiusM * 40 : undefined));
+      // the final orbit is drawn clearly, the ones on the way to it faintly
+      if (names.has(about)) plans.push({ key: `orbit-change:${i}`, originBodyId: about, destinationBodyId: about, aboutOrigin: points, aboutDestination: [], destinationAtArrival: null, destinationName: names.get(about)!, nodes: [], committed: last });
     });
   }
   return craft.length || plans.length ? { craft, plans } : undefined;

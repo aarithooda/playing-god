@@ -45,6 +45,8 @@ import type {
   OrbitDto,
   OrbitChangeDto,
   OrbitPreviewDto,
+  VehicleFigureDto,
+  VehiclesDto,
   SurveyTable,
   TransferOpportunityDto,
   TransferWindowsDto,
@@ -547,7 +549,48 @@ export function parseMissionTrajectory(v: unknown): MissionTrajectoryDto {
 
 export function parseOrbitPreview(v: unknown): OrbitPreviewDto {
   const o = obj(v, "orbit preview");
-  return { orbit: parseOrbit(o.orbit, "preview.orbit"), warnings: strArray(o.warnings, "preview.warnings") };
+  const p = o.performance === null || o.performance === undefined ? null : obj(o.performance, "preview.performance");
+  return {
+    orbit: parseOrbit(o.orbit, "preview.orbit"), warnings: strArray(o.warnings, "preview.warnings"),
+    relativePositionM: vec3(o.relativePositionM, "preview.relativePositionM"), relativeVelocityMPerS: vec3(o.relativeVelocityMPerS, "preview.relativeVelocityMPerS"),
+    performance: p && {
+      ...nums(p, "performance", ["deltaVMPerS", "massFlowKgPerS", "accelerationMPerS2", "thrustToWeight"] as const),
+      burnTimeS: numOrNull(p.burnTimeS, "performance.burnTimeS"), propellantForRequiredKg: numOrNull(p.propellantForRequiredKg, "performance.propellantForRequiredKg"),
+    },
+  };
+}
+
+function parseVehicleFigure(v: unknown, what: string): VehicleFigureDto {
+  const o = obj(v, what);
+  if (!Array.isArray(o.sources)) bad(`${what}.sources`);
+  return {
+    ...nums(o, what, ["value", "sourceNumber"] as const), sourceUnit: str(o.sourceUnit, `${what}.sourceUnit`), basis: str(o.basis, `${what}.basis`),
+    sources: (o.sources as unknown[]).map((s) => {
+      const q = obj(s, `${what}.source`);
+      return { citation: str(q.citation, "source.citation"), url: str(q.url, "source.url"), retrieved: str(q.retrieved, "source.retrieved") };
+    }),
+    ...(typeof o.note === "string" ? { note: o.note } : {}),
+  };
+}
+
+export function parseVehicles(v: unknown): VehiclesDto {
+  const o = obj(v, "vehicles");
+  if (!Array.isArray(o.entries)) bad("vehicles.entries");
+  return {
+    notes: str(o.notes, "vehicles.notes"),
+    entries: (o.entries as unknown[]).map((e) => {
+      const q = obj(e, "vehicle");
+      const p = obj(q.properties, "vehicle.properties");
+      if (q.kind !== "spacecraft" && q.kind !== "upper-stage") bad("vehicle.kind");
+      return {
+        id: str(q.id, "vehicle.id"), name: str(q.name, "vehicle.name"), kind: q.kind, summary: str(q.summary, "vehicle.summary"),
+        properties: {
+          dryMassKg: parseVehicleFigure(p.dryMassKg, "vehicle.dryMassKg"), propellantKg: parseVehicleFigure(p.propellantKg, "vehicle.propellantKg"),
+          thrustN: parseVehicleFigure(p.thrustN, "vehicle.thrustN"), ispS: parseVehicleFigure(p.ispS, "vehicle.ispS"),
+        },
+      };
+    }),
+  };
 }
 
 export function parseManeuverPreview(v: unknown): ManeuverPreviewDto {

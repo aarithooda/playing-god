@@ -3,6 +3,7 @@ import {
   parseActivation,
   parseBodyDto,
   parseCatalogue,
+  parseVehicles,
   parseCollisionDetail,
   parseCollisionList,
   parseComparison,
@@ -38,6 +39,7 @@ import type {
   BodyDto,
   BodyUpdateDto,
   CatalogueDto,
+  VehiclesDto,
   CollisionDetailDto,
   CollisionListDto,
   ReplayReportDto,
@@ -60,7 +62,7 @@ import type {
   OrbitChangeDto,
   OrbitChangeRequestDto,
   OrbitPreviewDto,
-  OrbitSpecDto,
+  OrbitPreviewRequestDto,
   SpacecraftCreateDto,
   SpacecraftUpdateDto,
   TransferWindowRequestDto,
@@ -116,7 +118,7 @@ export interface ScopedClient extends SimulationClient {
   createSpacecraft(request: SpacecraftCreateDto): Promise<{ body: BodyDto; warnings: string[] }>;
   updateSpacecraft(id: string, patch: SpacecraftUpdateDto): Promise<BodyDto>;
   /** What an orbit request would give; creates nothing. */
-  previewOrbit(orbit: OrbitSpecDto, massKg: number): Promise<OrbitPreviewDto>;
+  previewOrbit(request: OrbitPreviewRequestDto): Promise<OrbitPreviewDto>;
   createManeuver(spacecraftId: string, request: ManeuverCreateDto): Promise<ManeuverDto>;
   /** The orbit a node would give (two-body estimate for a future node); changes nothing. */
   previewManeuver(spacecraftId: string, request: ManeuverCreateDto): Promise<ManeuverPreviewDto>;
@@ -151,6 +153,7 @@ export interface ApiClient extends SimulationClient {
   listPresets(): Promise<PresetSummaryDto[]>;
   /** The sourced body catalogue (read-only, independent of any universe). */
   getCatalogue(): Promise<CatalogueDto>;
+  getVehicles(): Promise<VehiclesDto>;
   listOrbitLabSystems(): Promise<OrbitLabSystemDto[]>;
   listExperiments(): Promise<ExperimentDto[]>;
   createExperiment(systemId: string): Promise<ExperimentDto>;
@@ -325,8 +328,8 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       async updateSpacecraft(id, patch) {
         return parseBodyDto(await call("PATCH", `${root}/spacecraft/${encodeURIComponent(id)}?${epoch}`, writeTimeoutMs, patch));
       },
-      async previewOrbit(orbit, massKg) {
-        return parseOrbitPreview(await call("POST", `${root}/spacecraft/orbit-preview`, writeTimeoutMs, { orbit, massKg }));
+      async previewOrbit(request) {
+        return parseOrbitPreview(await call("POST", `${root}/spacecraft/orbit-preview`, writeTimeoutMs, request));
       },
       async createManeuver(spacecraftId, request) {
         return parseManeuver(await call("POST", `${root}/spacecraft/${encodeURIComponent(spacecraftId)}/maneuvers?${epoch}`, writeTimeoutMs, request));
@@ -407,6 +410,9 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     },
     async getCatalogue() {
       return parseCatalogue(await call("GET", `${V1}/catalogue`, readTimeoutMs));
+    },
+    async getVehicles() {
+      return parseVehicles(await call("GET", `${V1}/catalogue/vehicles`, readTimeoutMs));
     },
     async listOrbitLabSystems() {
       return parseOrbitLabSystems(await call("GET", `${V1}/orbit-lab/systems`, readTimeoutMs));

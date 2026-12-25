@@ -5,7 +5,7 @@ import { diagnostics, earth, universe } from "../test/fixtures";
 import real from "../test/flightWire.json";
 import { ApiError } from "./errors";
 import { parseBodyDto, parseEventDto, parseManeuver, parseManeuverPreview, parseMission, parseMissionCorrection, parseMissionTrajectory, parseOrbitChange,
-  parseOrbitPreview, parseSpacecraftCreated, parseStateDto, parseStepResponse, parseTransferWindows, parseUniverseSummary } from "./parse";
+  parseOrbitPreview, parseSpacecraftCreated, parseVehicles, parseStateDto, parseStepResponse, parseTransferWindows, parseUniverseSummary } from "./parse";
 
 const wire = (bodies: unknown[], extra: object = {}) => ({ status: "paused", simulationTimeS: 10, bodies, diagnostics, ...extra });
 
@@ -104,7 +104,7 @@ describe("events", () => {
 
 describe("previews, trajectories and universe summaries", () => {
   it("orbit and manoeuvre previews", () => {
-    expect(parseOrbitPreview({ orbit: leoOrbit, warnings: [], positionM: {}, velocityMPerS: {} }).orbit.periodS).toBe(5544.9);
+    expect(parseOrbitPreview({ relativePositionM: { x: 1, y: 2, z: 3 }, relativeVelocityMPerS: { x: 4, y: 5, z: 6 }, orbit: leoOrbit, warnings: [], positionM: {}, velocityMPerS: {} }).orbit.periodS).toBe(5544.9);
     const preview = parseManeuverPreview({ epochS: 0, basis: "present state", deltaVMagnitudeMPerS: 100, propellantKg: 336, burnDurationS: 0, feasible: true, before: leoOrbit, after: { ...leoOrbit, apoapsisAltitudeM: 656728 } });
     expect(preview.after.apoapsisAltitudeM).toBe(656728);
     expect(() => parseManeuverPreview({ epochS: 0, basis: "x", before: leoOrbit, after: leoOrbit })).toThrow(ApiError);
@@ -126,6 +126,26 @@ describe("previews, trajectories and universe summaries", () => {
 });
 
 // Real responses of the backend for an Earth-to-Mars transfer (src/test/flightWire.json).
+describe("placing a spacecraft", () => {
+  it("reads a real preview: the orbit, the same place as a state vector, and what the engine can do", () => {
+    const p = parseOrbitPreview(real.orbitPreview);
+    expect(Math.hypot(p.relativePositionM.x, p.relativePositionM.y, p.relativePositionM.z)).toBeCloseTo(p.orbit.radiusM, 3);
+    expect(p.performance!.deltaVMPerS).toBeCloseTo(450 * 9.80665 * Math.log(5), 6);
+    expect(p.performance!.propellantForRequiredKg).toBeCloseTo(3000 * (Math.exp(8000 / (450 * 9.80665)) - 1), 3);
+    expect(parseOrbitPreview({ ...real.orbitPreview, performance: null }).performance).toBeNull();
+    expect(() => parseOrbitPreview({ ...real.orbitPreview, relativePositionM: null })).toThrow();
+  });
+
+  it("reads the real list of vehicles and rejects a figure without a number", () => {
+    const list = parseVehicles(real.vehicles);
+    expect(list.entries.length).toBeGreaterThanOrEqual(4);
+    expect(list.entries.every((v) => v.properties.ispS.sources[0]!.url.startsWith("https://"))).toBe(true);
+    const broken = structuredClone(real.vehicles) as { entries: { properties: { thrustN: { value: unknown } } }[] };
+    broken.entries[0]!.properties.thrustN.value = "91 kN";
+    expect(() => parseVehicles(broken)).toThrow();
+  });
+});
+
 describe("transfers between planets", () => {
   it("reads a mission with an interplanetary plan (no Hohmann burn; a launch window instead)", () => {
     const m = parseMission(real.mission);

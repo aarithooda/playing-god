@@ -34,8 +34,9 @@ def create_spacecraft(universe_id: str, data: SpacecraftCreate, epoch: int = Epo
 
 @router.post("/{universe_id}/spacecraft/orbit-preview", response_model=OrbitPreviewOut)
 def preview_orbit(universe_id: str, req: OrbitPreviewRequest, reg: UniverseRegistry = Depends(get_registry)) -> OrbitPreviewOut:
-    """What an orbit request would give (state vector, period, speeds), without creating anything."""
-    return reg.get(universe_id).engine.preview_orbit(req.orbit, req.massKg, req.radiusM)
+    """What a placement would give (state vector, period, speeds) and what the propulsion could do, without creating anything."""
+    return reg.get(universe_id).engine.preview_orbit(req.orbit, req.massKg, req.radiusM, state=req.state, propulsion=req.propulsion,
+                                                     required_delta_v=req.requiredDeltaVMPerS)
 
 
 @router.patch("/{universe_id}/spacecraft/{craft_id}", response_model=Body)
