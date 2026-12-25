@@ -2,9 +2,10 @@
 import { describe, expect, it } from "vitest";
 import { craft, halt, leoOrbit, maneuver, mission, plan } from "../test/flightFixtures";
 import { diagnostics, earth, universe } from "../test/fixtures";
+import real from "../test/flightWire.json";
 import { ApiError } from "./errors";
-import { parseBodyDto, parseEventDto, parseManeuver, parseManeuverPreview, parseMission, parseMissionTrajectory, parseOrbitPreview, parseSpacecraftCreated,
-  parseStateDto, parseStepResponse, parseUniverseSummary } from "./parse";
+import { parseBodyDto, parseEventDto, parseManeuver, parseManeuverPreview, parseMission, parseMissionCorrection, parseMissionTrajectory, parseOrbitChange,
+  parseOrbitPreview, parseSpacecraftCreated, parseStateDto, parseStepResponse, parseTransferWindows, parseUniverseSummary } from "./parse";
 
 const wire = (bodies: unknown[], extra: object = {}) => ({ status: "paused", simulationTimeS: 10, bodies, diagnostics, ...extra });
 
@@ -121,5 +122,56 @@ describe("previews, trajectories and universe summaries", () => {
     expect(parseUniverseSummary({ ...universe(), collisionMode: "stop-on-contact" }).collisionMode).toBe("stop-on-contact");
     expect("collisionMode" in parseUniverseSummary(universe())).toBe(false);
     expect("collisionMode" in parseUniverseSummary({ ...universe(), collisionMode: "explode" })).toBe(false);
+  });
+});
+
+// Real responses of the backend for an Earth-to-Mars transfer (src/test/flightWire.json).
+describe("transfers between planets", () => {
+  it("reads a mission with an interplanetary plan (no Hohmann burn; a launch window instead)", () => {
+    const m = parseMission(real.mission);
+    expect(m.status).toBe("planned");
+    expect(m.plan!.kind).toBe("interplanetary");
+    expect(m.plan!.primaryBodyId).toBe("body-sun");
+    expect(m.plan!.patchedConic.hohmannDepartureDeltaVMPerS).toBeNull();
+    expect(m.plan!.patchedConic.insertionDeltaVMPerS).toBeCloseTo(2761.92, 1);
+    expect(m.plan!.window!.arcType).toBe("II");
+    expect(m.plan!.departure.c3M2PerS2! / 1e6).toBeCloseTo(13.34, 2);
+    expect(m.plan!.corrections).toEqual([]);
+  });
+
+  it("still reads a plan made before those fields existed as one to a satellite", () => {
+    const { kind: _k, primaryBodyId: _p, window: _w, corrections: _c, ...old } = plan;
+    const read = parseMission({ ...mission(), plan: old }).plan!;
+    expect(read.kind).toBe("satellite");
+    expect(read.window).toBeNull();
+    expect(read.corrections).toEqual([]);
+  });
+
+  it("reads a launch-window survey: rows by flight time, columns by departure, null where there is no transfer", () => {
+    const w = parseTransferWindows({ ...real.windows, c3M2PerS2: real.windows.c3M2PerS2.map((r, j) => (j ? r : r.map(() => null))) });
+    expect(w.departuresS).toHaveLength(12);
+    expect(w.flightTimesS).toHaveLength(8);
+    expect(w.totalDeltaVMPerS).toHaveLength(8);
+    expect(w.totalDeltaVMPerS[0]).toHaveLength(12);
+    expect(w.c3M2PerS2[0]!.every((x) => x === null)).toBe(true);
+    expect(w.opportunities[0]!.parkingPlane.inclinationDeg).toBeGreaterThan(0);
+  });
+
+  it("refuses a survey whose tables do not fit its axes, or whose axis does not increase", () => {
+    expect(() => parseTransferWindows({ ...real.windows, totalDeltaVMPerS: real.windows.totalDeltaVMPerS.slice(1) })).toThrow(/totalDeltaVMPerS/);
+    expect(() => parseTransferWindows({ ...real.windows, departuresS: [...real.windows.departuresS].reverse() })).toThrow(/not increasing/);
+    expect(() => parseTransferWindows({ ...real.windows, capture: "aerobrake" })).toThrow(/capture/);
+  });
+
+  it("reads an orbit change with the orbit after every burn, and a course check", () => {
+    const change = parseOrbitChange(real.orbitChange);
+    expect(change.burns).toHaveLength(2);
+    expect(change.burns[0]!.after.apoapsisAltitudeM! / 1000).toBeCloseTo(500, 0);
+    expect(change.after.periapsisAltitudeM! / 1000).toBeCloseTo(500, 0);
+    expect(change.scheduled).toBe(false);
+    expect(() => parseOrbitChange({ ...real.orbitChange, burns: [{ ...real.orbitChange.burns[0], after: null }] })).toThrow(/after/);
+    const check = parseMissionCorrection(real.correction);
+    expect(check.needed).toBe(false);
+    expect(check.mission.id).toBe(real.mission.id);
   });
 });

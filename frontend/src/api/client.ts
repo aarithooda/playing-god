@@ -18,9 +18,12 @@ import {
   parseManeuver,
   parseManeuverPreview,
   parseMission,
+  parseMissionCorrection,
   parseMissionTrajectory,
+  parseOrbitChange,
   parseOrbitPreview,
   parseSpacecraftCreated,
+  parseTransferWindows,
   parsePresetList,
   parseSnapshotList,
   parseSnapshotSummary,
@@ -49,14 +52,19 @@ import type {
   ManeuverCreateDto,
   ManeuverDto,
   ManeuverPreviewDto,
+  MissionCorrectionDto,
   MissionCreateDto,
   MissionDto,
   MissionPlanRequestDto,
   MissionTrajectoryDto,
+  OrbitChangeDto,
+  OrbitChangeRequestDto,
   OrbitPreviewDto,
   OrbitSpecDto,
   SpacecraftCreateDto,
   SpacecraftUpdateDto,
+  TransferWindowRequestDto,
+  TransferWindowsDto,
   PresetSummaryDto,
   SimulationEventDto,
   SimulationStateDto,
@@ -119,6 +127,12 @@ export interface ScopedClient extends SimulationClient {
   commitMission(missionId: string): Promise<MissionDto>;
   abortMission(missionId: string): Promise<MissionDto>;
   deleteMission(missionId: string): Promise<void>;
+  /** Where a coasting interplanetary mission is really heading; with `execute`, schedules the burn that brings it back. */
+  correctMission(missionId: string, execute: boolean): Promise<MissionCorrectionDto>;
+  /** Launch windows between two bodies that orbit the same body; changes nothing. */
+  surveyTransferWindows(request: TransferWindowRequestDto): Promise<TransferWindowsDto>;
+  /** Designs (or, with `execute`, schedules) the burns that reach a requested orbit. */
+  changeOrbit(spacecraftId: string, request: OrbitChangeRequestDto): Promise<OrbitChangeDto>;
   /** The planned trajectory of a mission (a prediction). */
   getMissionTrajectory(missionId: string): Promise<MissionTrajectoryDto>;
 }
@@ -156,16 +170,20 @@ export interface ApiClientOptions {
   readTimeoutMs?: number;
   /** Longest wait for a mutation or step: above the backend's step budget (10 s) and lock wait (15 s). */
   writeTimeoutMs?: number;
+  /** Longest wait for a design (transfer, correction, orbit change, launch-window survey): above the backend's 60 s planning budget. */
+  designTimeoutMs?: number;
 }
 
 export const DEFAULT_READ_TIMEOUT_MS = 8_000;
 export const DEFAULT_WRITE_TIMEOUT_MS = 35_000;
+export const DEFAULT_DESIGN_TIMEOUT_MS = 75_000;
 
 export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   const base = options.baseUrl ?? "";
   const doFetch = options.fetchImpl ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
   const readTimeoutMs = options.readTimeoutMs ?? DEFAULT_READ_TIMEOUT_MS;
   const writeTimeoutMs = options.writeTimeoutMs ?? DEFAULT_WRITE_TIMEOUT_MS;
+  const designTimeoutMs = options.designTimeoutMs ?? Math.max(DEFAULT_DESIGN_TIMEOUT_MS, writeTimeoutMs);
 
   /**
    * One bounded request. Every call settles: a backend that accepts the connection but never answers (a long or
@@ -323,13 +341,22 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
         return parseMission(await call("POST", `${root}/missions?${epoch}`, writeTimeoutMs, request));
       },
       async planMission(missionId, request = {}) {
-        return parseMission(await call("POST", `${root}/missions/${encodeURIComponent(missionId)}/plan?${epoch}`, writeTimeoutMs, request));
+        return parseMission(await call("POST", `${root}/missions/${encodeURIComponent(missionId)}/plan?${epoch}`, designTimeoutMs, request));
       },
       async commitMission(missionId) {
         return parseMission(await call("POST", `${root}/missions/${encodeURIComponent(missionId)}/commit?${epoch}`, writeTimeoutMs));
       },
       async abortMission(missionId) {
         return parseMission(await call("POST", `${root}/missions/${encodeURIComponent(missionId)}/abort?${epoch}`, writeTimeoutMs));
+      },
+      async correctMission(missionId, execute) {
+        return parseMissionCorrection(await call("POST", `${root}/missions/${encodeURIComponent(missionId)}/correction?${epoch}`, designTimeoutMs, { execute }));
+      },
+      async surveyTransferWindows(request) {
+        return parseTransferWindows(await call("POST", `${root}/transfer-windows`, designTimeoutMs, request));
+      },
+      async changeOrbit(spacecraftId, request) {
+        return parseOrbitChange(await call("POST", `${root}/spacecraft/${encodeURIComponent(spacecraftId)}/orbit-change?${epoch}`, designTimeoutMs, request));
       },
       async deleteMission(missionId) {
         await call("DELETE", `${root}/missions/${encodeURIComponent(missionId)}?${epoch}`, writeTimeoutMs, undefined, false);

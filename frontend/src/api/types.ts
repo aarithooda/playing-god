@@ -770,15 +770,54 @@ export interface MissionAgreementDto {
   ok: boolean;
 }
 
+/** One transfer of a launch-window survey (two-body; the plan is flown with N-body gravity). */
+export interface TransferOpportunityDto {
+  departureS: number;
+  arrivalS: number;
+  flightTimeS: number;
+  /** Launch energy: the square of the departure excess speed. */
+  c3M2PerS2: number;
+  departureExcessSpeedMPerS: number;
+  arrivalExcessSpeedMPerS: number;
+  departureDeltaVMPerS: number;
+  insertionDeltaVMPerS: number;
+  totalDeltaVMPerS: number;
+  transferAngleDeg: number;
+  /** Type I: less than half a revolution about the primary; type II: more. */
+  arcType: "I" | "II";
+  departureAsymptote: { longitudeDeg: number; latitudeDeg: number };
+  /** The parking orbit that contains the departure direction with the least inclination. */
+  parkingPlane: { inclinationDeg: number; raanDeg: number };
+}
+
+export interface MissionCorrectionRecordDto {
+  epochS: number;
+  deltaVMPerS: number;
+  missDistanceM: number;
+  propellantKg: number;
+}
+
 /** The planner's result as the UI shows it. Every number is the backend's; a missing block is null. */
 export interface MissionPlanDto {
+  /** "satellite": to a satellite of the body the spacecraft orbits. "interplanetary": between two bodies with the same primary. */
+  kind: "satellite" | "interplanetary";
   originBodyId: string;
   destinationBodyId: string;
+  /** Interplanetary only: the body both ends orbit. */
+  primaryBodyId: string | null;
+  /** Interplanetary only: the launch window the plan was refined from. */
+  window: TransferOpportunityDto | null;
+  /** Mid-course corrections that were scheduled, oldest first. */
+  corrections: MissionCorrectionRecordDto[];
   designedAtS: number;
   model: { method: string; bodiesInFinalFlight: number; reducedModelForBracketing: boolean; burnModel: string; trialFlights: number; periapsisResidualM: number; planningWallTimeS: number };
   parkingOrbit: { radiusM: number; eccentricity: number; periodS: number; speedMPerS: number; planeMismatchDeg: number };
-  patchedConic: { note: string; departureDeltaVMPerS: number; transferTimeS: number; hohmannDepartureDeltaVMPerS: number; hohmannTransferTimeS: number };
-  departure: { epochS: number; ignitionS: number; cutoffS: number; deltaVMPerS: number; mode: string; propellantKg: number };
+  /** Two-body estimates. A satellite transfer has the Hohmann burn; an interplanetary one has the insertion of its Lambert arc. */
+  patchedConic: {
+    note: string; departureDeltaVMPerS: number; transferTimeS: number; hohmannTransferTimeS: number; hohmannDepartureDeltaVMPerS: number | null;
+    insertionDeltaVMPerS: number | null;
+  };
+  departure: { epochS: number; ignitionS: number; cutoffS: number; deltaVMPerS: number; mode: string; propellantKg: number; c3M2PerS2: number | null };
   arrival: { epochS: number; transferTimeS: number; periapsisRadiusM: number; periapsisAltitudeM: number; periapsisSpeedMPerS: number; direction: string; inclinationToDestinationOrbitDeg: number; hyperbolicExcessSpeedMPerS: number; sphereOfInfluenceM: number };
   insertion: { epochS: number; deltaVMPerS: number; mode: string; ignitionS: number; cutoffS: number; propellantKg: number } | null;
   predictedOrbit: { bound: boolean; semiMajorAxisM: number | null; eccentricity: number | null; periodS: number | null; minAltitudeM: number; maxAltitudeM: number } | null;
@@ -854,7 +893,16 @@ export interface SpacecraftCreateDto {
   propellantKg?: number;
   thrustN?: number;
   ispS?: number;
-  orbit: OrbitSpecDto;
+  /** Exactly one of `orbit` and `state`. */
+  orbit?: OrbitSpecDto;
+  state?: StateSpecDto;
+}
+
+/** A state vector, absolute or relative to a body. */
+export interface StateSpecDto {
+  positionM: Vec3;
+  velocityMPerS: Vec3;
+  relativeToBodyId?: string;
 }
 
 export type SpacecraftUpdateDto = Partial<Pick<SpacecraftDto, "dryMassKg" | "propellantKg" | "thrustN" | "ispS">>;
@@ -897,4 +945,111 @@ export interface MissionCreateDto {
 export interface MissionPlanRequestDto {
   transferTimeS?: number;
   burnMode?: "impulsive" | "finite";
+  /** Not before this time (the cheapest window after it is used). */
+  earliestDepartureS?: number;
+  /** A window chosen from a survey. */
+  departureS?: number;
+  arrivalS?: number;
+}
+
+export interface TransferWindowRequestDto {
+  originBodyId: string;
+  destinationBodyId: string;
+  parkingAltitudeM: number;
+  periapsisAltitudeM: number;
+  capture?: "circular" | "elliptical" | "none";
+  /** With capture = "elliptical" only. */
+  apoapsisAltitudeM?: number;
+  earliestDepartureS?: number;
+  departureSpanS?: number;
+  minFlightS?: number;
+  maxFlightS?: number;
+  departures?: number;
+  flights?: number;
+}
+
+/** Rows by flight time, columns by departure; null where no transfer is defined. */
+export type SurveyTable = (number | null)[][];
+
+/** A launch-window survey ("porkchop" data). */
+export interface TransferWindowsDto {
+  originBodyId: string;
+  destinationBodyId: string;
+  primaryBodyId: string;
+  analysedAtS: number;
+  capture: "circular" | "elliptical" | "none";
+  parkingRadiusM: number;
+  periapsisRadiusM: number;
+  apoapsisRadiusM: number | null;
+  synodicPeriodS: number | null;
+  hohmannFlightTimeS: number;
+  departuresS: number[];
+  flightTimesS: number[];
+  c3M2PerS2: SurveyTable;
+  arrivalExcessSpeedMPerS: SurveyTable;
+  departureDeltaVMPerS: SurveyTable;
+  insertionDeltaVMPerS: SurveyTable;
+  totalDeltaVMPerS: SurveyTable;
+  /** Local minima of the total delta-v that a real flight can hold, cheapest first. */
+  opportunities: TransferOpportunityDto[];
+  model: { method: string; bodiesInModel: number; computeWallTimeS: number };
+}
+
+export type OrbitChangeGoal = "circularize" | "apoapsis" | "periapsis" | "orbit" | "plane" | "inclination" | "escape";
+
+/** An orbit change by goal. `execute` false only designs it; true schedules its burns. */
+export interface OrbitChangeRequestDto {
+  goal: OrbitChangeGoal;
+  at?: "best" | "periapsis" | "apoapsis" | "now";
+  altitudeM?: number;
+  apoapsisAltitudeM?: number;
+  planeOfBodyId?: string;
+  inclinationDeg?: number;
+  excessSpeedMPerS?: number;
+  mode?: "impulsive" | "finite";
+  execute?: boolean;
+}
+
+export interface OrbitChangeBurnDto {
+  epochS: number;
+  startS: number;
+  endS: number;
+  progradeMPerS: number;
+  normalMPerS: number;
+  radialMPerS: number;
+  deltaVMPerS: number;
+  propellantKg: number;
+  feasible: boolean;
+  label: string;
+  /** The orbit this burn leaves (flown on a copy of the universe). */
+  after: OrbitDto;
+}
+
+export interface OrbitChangeDto {
+  referenceBodyId: string;
+  mode: "impulsive" | "finite";
+  before: OrbitDto;
+  after: OrbitDto;
+  burns: OrbitChangeBurnDto[];
+  totalDeltaVMPerS: number;
+  propellantKg: number;
+  availableDeltaVMPerS: number;
+  /** From now to the last cutoff. */
+  durationS: number;
+  feasible: boolean;
+  scheduled: boolean;
+  maneuverIds: string[];
+}
+
+export interface MissionCorrectionDto {
+  needed: boolean;
+  deltaVMPerS: number;
+  propellantKg: number;
+  epochS: number;
+  /** How far from the aim point the present course passes. */
+  missDistanceM: number;
+  toArrivalS: number;
+  scheduled: boolean;
+  message: string;
+  mission: MissionDto;
 }

@@ -35,11 +35,11 @@ export function maneuver(o: Partial<ManeuverDto> = {}): ManeuverDto {
 }
 
 export const plan: MissionPlanDto = {
-  originBodyId: earth.id, destinationBodyId: "body-moon", designedAtS: 0,
+  kind: "satellite", originBodyId: earth.id, destinationBodyId: "body-moon", primaryBodyId: null, window: null, corrections: [], designedAtS: 0,
   model: { method: "n-body shooting", bodiesInFinalFlight: 2, reducedModelForBracketing: false, burnModel: "impulsive", trialFlights: 6, periapsisResidualM: 0.4, planningWallTimeS: 0.6 },
   parkingOrbit: { radiusM: 6.671e6, eccentricity: 0, periodS: 5422, speedMPerS: 7730, planeMismatchDeg: 0 },
-  patchedConic: { note: "two-body", departureDeltaVMPerS: 3112, transferTimeS: 430000, hohmannDepartureDeltaVMPerS: 3112, hohmannTransferTimeS: 460000 },
-  departure: { epochS: 4745, ignitionS: 4745, cutoffS: 4745, deltaVMPerS: 3115, mode: "impulsive", propellantKg: 7595 },
+  patchedConic: { note: "two-body", departureDeltaVMPerS: 3112, transferTimeS: 430000, hohmannDepartureDeltaVMPerS: 3112, hohmannTransferTimeS: 460000, insertionDeltaVMPerS: null },
+  departure: { epochS: 4745, ignitionS: 4745, cutoffS: 4745, deltaVMPerS: 3115, mode: "impulsive", propellantKg: 7595, c3M2PerS2: null },
   arrival: { epochS: 348980, transferTimeS: 344235, periapsisRadiusM: 1837400, periapsisAltitudeM: 100000, periapsisSpeedMPerS: 2449, direction: "prograde", inclinationToDestinationOrbitDeg: 0, hyperbolicExcessSpeedMPerS: 813, sphereOfInfluenceM: 6.9e7 },
   insertion: { epochS: 348980, deltaVMPerS: 815.6, mode: "impulsive", ignitionS: 348980, cutoffS: 348980, propellantKg: 1250 },
   predictedOrbit: { bound: true, semiMajorAxisM: 1837400, eccentricity: 0, periodS: 7067, minAltitudeM: 99990, maxAltitudeM: 100080 },

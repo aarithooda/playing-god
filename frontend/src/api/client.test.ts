@@ -148,6 +148,25 @@ describe("api client: every request settles", () => {
     expect(((await step) as ApiError).kind).toBe("timeout");
   });
 
+  it("gives a design (transfer, correction, orbit change, launch windows) longer than the backend's 60 s planning budget", async () => {
+    const calls: string[] = [];
+    const c = createApiClient({ fetchImpl: ((url: string) => { calls.push(url); return never(); }) as unknown as typeof fetch }).scoped({ universeId: "u", activationEpoch: 3 });
+    const designs = [
+      c.planMission("m"), c.correctMission("m", false), c.changeOrbit("c", { goal: "circularize" }),
+      c.surveyTransferWindows({ originBodyId: "a", destinationBodyId: "b", parkingAltitudeM: 3e5, periapsisAltitudeM: 3e5 }),
+    ].map((d) => d.then(() => "resolved", (e: unknown) => e));
+    let settled = 0;
+    for (const d of designs) void d.then(() => { settled += 1; });
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(settled).toBe(0);
+    await vi.advanceTimersByTimeAsync(20_000);
+    for (const d of designs) expect(((await d) as ApiError).kind).toBe("timeout");
+    expect(calls).toEqual([
+      "/api/v1/universes/u/missions/m/plan?activationEpoch=3", "/api/v1/universes/u/missions/m/correction?activationEpoch=3",
+      "/api/v1/universes/u/spacecraft/c/orbit-change?activationEpoch=3", "/api/v1/universes/u/transfer-windows", // a survey changes nothing: no epoch
+    ]);
+  });
+
   it("a request that finishes in time leaves no timer behind and is not turned into an error later", async () => {
     const c = createApiClient({ fetchImpl: mockFetch(async () => jsonResponse(state([sun]))) as unknown as typeof fetch, readTimeoutMs: 1_000 });
     await expect(c.getState()).resolves.toBeTruthy();
