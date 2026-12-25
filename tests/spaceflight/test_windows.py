@@ -156,6 +156,19 @@ def test_refusals_say_why(change, text):
         Survey(two_planets()._sim, set(), request(**change))
 
 
+def test_a_far_planet_is_surveyed_by_default_with_flight_times_that_fit():
+    """Neptune's distance: twice the Hohmann time (61 years) needs more samples than one survey takes, so the default range ends earlier, but still
+    beyond the Hohmann time; the cheapest transfer is found. What is asked for explicitly is never shortened, and the refusal says what would help."""
+    svc = system(planet("Inner", 1.0e20, 1.0e6, AU, 0.0), planet("Outer", 1.0e20, 1.0e6, 30.07 * AU, 1.0))
+    h = orbits.hohmann(MU, AU, 30.07 * AU)
+    survey = Survey(svc._sim, set(), request())
+    assert 1.1 * h.transfer_time < survey.max_flight < 2.0 * h.transfer_time
+    best = analyse(svc._sim, set(), request(capture="circular"))["opportunities"][0]
+    assert best["departureExcessSpeedMPerS"] == pytest.approx(h.dv1, rel=2e-3) and best["flightTimeS"] == pytest.approx(h.transfer_time, rel=0.05)
+    with pytest.raises(WindowError, match="shorter flight times"):
+        Survey(svc._sim, set(), request(max_flight_s=2.0 * h.transfer_time))
+
+
 def test_a_planet_and_its_moon_are_not_siblings():
     svc = system(planet("Inner", 6.0e24, R_EARTH, AU, 0.0), planet("Outer", 6.0e23, 3.4e6, 1.5 * AU, 1.0))
     with pytest.raises(WindowError, match="Sun"):

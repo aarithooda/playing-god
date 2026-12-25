@@ -248,15 +248,23 @@ class Survey:
         self.now = sim.t
         self.first = max(request.earliest_departure_s if request.earliest_departure_s is not None else sim.t, sim.t)
         span = request.departure_span_s or min(SYNODIC_SPAN * (self.synodic_s or math.inf), longest)
-        self.min_flight = request.min_flight_s or FLIGHT_RANGE[0] * self.hohmann.transfer_time
-        self.max_flight = request.max_flight_s or max(FLIGHT_RANGE[1] * self.hohmann.transfer_time, 1.01 * self.min_flight)
-        if not self.min_flight < self.max_flight:
-            raise WindowError("the shortest flight time must be below the longest")
         self.last = self.first + span
         fastest = min(p1, p2)
+        self.min_flight = request.min_flight_s or FLIGHT_RANGE[0] * self.hohmann.transfer_time
+        if request.max_flight_s:
+            self.max_flight = request.max_flight_s
+        else:  # to a far planet twice the Hohmann time does not fit into one survey: end the default range where the samples end
+            fits = (MAX_SAMPLES - 2) * fastest / SAMPLES_PER_REVOLUTION - (self.last - sim.t)
+            longest_flight = FLIGHT_RANGE[1] * self.hohmann.transfer_time
+            if fits > 1.1 * self.hohmann.transfer_time:
+                longest_flight = min(longest_flight, fits)
+            self.max_flight = max(longest_flight, 1.01 * self.min_flight)
+        if not self.min_flight < self.max_flight:
+            raise WindowError("the shortest flight time must be below the longest")
         samples = int(math.ceil((self.last + self.max_flight - sim.t) / fastest * SAMPLES_PER_REVOLUTION)) + 1
         if samples > MAX_SAMPLES:
-            raise WindowError("the period is too long to analyse in one go: ask for a later analysis closer to the departure, or a shorter span")
+            raise WindowError("the period is too long to analyse in one go: ask for shorter flight times or a shorter span of departures, or analyse "
+                              "later, closer to the departure")
         try:
             self.ephemeris = Ephemeris(model, self.primary_id, (origin.id, destination.id), self.last + self.max_flight, max(samples, 32), self.check)
         except KeyError as exc:  # pragma: no cover - the bodies are never merged
