@@ -82,7 +82,7 @@ def test_the_limit_never_hides_a_contact():
         allowed = min(limit(*bodies), 2.0e5)
         n = len(bodies)
         strict = math.inf
-        acc = chunking.accelerations(bodies, G)
+        acc = chunking.Accelerations(bodies, G)
         for i in range(n):
             for j in range(i + 1, n):
                 a_rel = math.dist(acc[i], acc[j])
@@ -111,7 +111,7 @@ def test_the_limit_never_hides_a_contact():
 def test_the_confined_orbit_stays_between_its_apsides_for_the_allowed_time():
     """The bound itself: the drift of both apsides stays below a tenth of the margin under the Moon's tide."""
     bodies = [EARTH, about_earth(800e3, e=0.1, nu=1.0, i=0.5), MOON]
-    home = chunking.confinement(bodies, chunking.accelerations(bodies, G), G, 1, 0)
+    home = chunking.confinement(bodies, chunking.Accelerations(bodies, G), G, 1, 0)
     room = home.periapsis - R_EARTH - 5.0
     held = home.holds(room)
     sim = rebound.Simulation()
@@ -135,3 +135,35 @@ def test_a_parked_craft_costs_few_chunks(monkeypatch):
     svc.step(2.0e6)
     assert len(calls) < 400
     assert svc.last_detection["degradedChunks"] == 0
+
+
+def test_the_pair_scan_skips_nothing_that_matters():
+    """The scan leaves out pairs that cannot set the limit: the result must equal, to the last bit, the plain minimum over all pairs."""
+    rng = random.Random(7)
+    for _ in range(400):
+        scale = 10.0 ** rng.uniform(6, 12)
+        bodies = [(10.0 ** rng.uniform(3, 30), 10.0 ** rng.uniform(0, 7), tuple(rng.gauss(0, scale) for _ in range(3)),
+                   tuple(rng.gauss(0, 10.0 ** rng.uniform(1, 5)) for _ in range(3))) for _ in range(rng.randint(2, 12))]
+        acc = chunking.Accelerations(bodies, G)
+        plain = math.inf
+        for i, (_, ri, xi, vi) in enumerate(bodies):
+            for j in range(i + 1, len(bodies)):
+                _, rj, xj, vj = bodies[j]
+                a, gap = math.dist(acc[i], acc[j]), math.dist(xi, xj) - (ri + rj)
+                pair = math.sqrt(8.0 * CURVATURE_FRACTION * (ri + rj) / a)
+                if gap > 0.0:
+                    v = math.dist(vi, vj)
+                    pair = max(pair, 0.5 * (-v + math.sqrt(v * v + 2.0 * a * gap)) / a)
+                plain = min(plain, pair)
+        assert limit(*bodies, coasting=()) == plain
+
+
+def test_the_guard_reads_the_step_criterion_rebound_uses():
+    """`uses_prs23` reads the field directly: it must agree with REBOUND's own attribute, whichever way the mode was set."""
+    from backend.collisions import uses_prs23
+
+    sim = rebound.Simulation()
+    sim.integrator = "ias15"
+    for mode in ("global", "prs23", "individual", "aarseth85", "prs23"):
+        sim.integrator.adaptive_mode = mode
+        assert uses_prs23(sim) == (mode == "prs23") == (str(sim.integrator.adaptive_mode).upper() == "PRS23")

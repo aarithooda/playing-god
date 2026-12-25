@@ -34,28 +34,40 @@ def _norm(a):
     return math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
 
 
-def accelerations(bodies: list, g: float):
-    """Newtonian accelerations; None when two centres coincide. `bodies`: (mass, radius, position, velocity)."""
-    n = len(bodies)
-    acc = [[0.0, 0.0, 0.0] for _ in range(n)]
-    for i in range(n):
-        xi, yi, zi = bodies[i][2]
-        mi, ai = bodies[i][0], acc[i]
-        for j in range(i + 1, n):
-            mj, _, (xj, yj, zj), _ = bodies[j]
-            dx, dy, dz = xj - xi, yj - yi, zj - zi
-            r2 = dx * dx + dy * dy + dz * dz
-            if r2 == 0.0:
-                return None
-            f = g / (r2 * math.sqrt(r2))
-            fj, fi, aj = f * mj, f * mi, acc[j]
-            ai[0] += fj * dx
-            ai[1] += fj * dy
-            ai[2] += fj * dz
-            aj[0] -= fi * dx
-            aj[1] -= fi * dy
-            aj[2] -= fi * dz
-    return acc
+class Accelerations:
+    """Newtonian accelerations of the bodies, each computed when it is first asked for (a long advance asks a thousand times a second, and only
+    the few pairs that could set the limit need them)."""
+
+    __slots__ = ("bodies", "g", "known")
+
+    def __init__(self, bodies: list, g: float):
+        self.bodies, self.g, self.known = bodies, g, {}
+
+    def __getitem__(self, i: int) -> tuple:
+        if i not in self.known:
+            xi, yi, zi = self.bodies[i][2]
+            ax = ay = az = 0.0
+            for k, (m, _, (xk, yk, zk), _) in enumerate(self.bodies):
+                if k == i:
+                    continue
+                # differences are taken from the lower index to the higher: the last bit of the limit, and with it of every trajectory, depends
+                # on the order of the operations (tests/validation/test_stage11_trajectory_baseline.py)
+                if k > i:
+                    dx, dy, dz = xk - xi, yk - yi, zk - zi
+                else:
+                    dx, dy, dz = xi - xk, yi - yk, zi - zk
+                r2 = dx * dx + dy * dy + dz * dz
+                f = self.g / (r2 * math.sqrt(r2)) * m
+                if k > i:
+                    ax += f * dx
+                    ay += f * dy
+                    az += f * dz
+                else:
+                    ax -= f * dx
+                    ay -= f * dy
+                    az -= f * dz
+            self.known[i] = (ax, ay, az)
+        return self.known[i]
 
 
 class Confinement:
@@ -73,7 +85,7 @@ class Confinement:
         return self.horizon if self.drift <= 0.0 else min(self.horizon, MARGIN_USED * room / self.drift)
 
 
-def confinement(bodies: list, acc: list, g: float, b: int, p: int):
+def confinement(bodies: list, acc: Accelerations, g: float, b: int, p: int):
     """The confinement of body `b` to the heavier body `p`, or None."""
     mb, _, xb, vb = bodies[b]
     mp, _, xp, vp = bodies[p]
@@ -124,9 +136,23 @@ def chunk_limit(bodies: list, g: float, fraction: float, coasting=frozenset()) -
     n = len(bodies)
     if n < 2:
         return math.inf
-    acc = accelerations(bodies, g)
-    if acc is None:
-        return 0.0  # coincident centres: caught by the finiteness check / floor
+    # A first, cheap look at every pair: distances, and how strongly each body can possibly be accelerated.
+    pairs, pull = [], [0.0] * n
+    for i in range(n):
+        mi, ri, xi, _ = bodies[i]
+        total = 0.0
+        for j in range(i + 1, n):
+            mj, rj, xj, _ = bodies[j]
+            d = math.dist(xi, xj)
+            if d == 0.0:
+                return 0.0  # coincident centres: caught by the finiteness check / floor
+            gd2 = g / (d * d)
+            total += gd2 * mj
+            pull[j] += gd2 * mi
+            pairs.append((d - (ri + rj), i, j))
+        pull[i] += total
+    pairs.sort()  # the closest pairs set the limit: with them first nearly all others are recognised as harmless
+    acc = Accelerations(bodies, g)
     confined: dict = {}
 
     def home(i: int):
@@ -144,24 +170,28 @@ def chunk_limit(bodies: list, g: float, fraction: float, coasting=frozenset()) -
         return confined[i]
 
     limit = math.inf
-    for i in range(n):
-        for j in range(i + 1, n):
-            a_rel = math.dist(acc[i], acc[j])
-            if not a_rel > 0.0:
-                continue
-            (_, ri, xi, vi), (_, rj, xj, vj) = bodies[i], bodies[j]
-            contact = ri + rj
-            pair = math.sqrt(8.0 * fraction * contact / a_rel)
-            gap = math.dist(xi, xj) - contact
-            if gap > 0.0:
-                pair = max(pair, _out_of_reach(gap, math.dist(vi, vj), a_rel))
-                if pair < limit and (i in coasting or j in coasting):  # only a pair that would set the limit is worth the closer look
-                    pair = max(pair, _confined_pair(bodies, acc, i, j, home(i), home(j), contact))
-            limit = min(limit, pair)
+    for room, i, j in pairs:
+        # With the largest acceleration and the present speed the two are still apart after twice the limit (and a margin for rounding), so by
+        # reason 2 this pair allows more than the limit: it cannot change it.
+        reach = 2.001 * limit
+        if room > 0.0 and room > reach * (math.dist(bodies[i][3], bodies[j][3]) + 0.5 * reach * (pull[i] + pull[j])):
+            continue
+        a_rel = math.dist(acc[i], acc[j])
+        if not a_rel > 0.0:
+            continue
+        (_, ri, xi, vi), (_, rj, xj, vj) = bodies[i], bodies[j]
+        contact = ri + rj
+        pair = math.sqrt(8.0 * fraction * contact / a_rel)
+        gap = math.dist(xi, xj) - contact
+        if gap > 0.0:
+            pair = max(pair, _out_of_reach(gap, math.dist(vi, vj), a_rel))
+            if pair < limit and (i in coasting or j in coasting):  # only a pair that would set the limit is worth the closer look
+                pair = max(pair, _confined_pair(bodies, acc, i, j, home(i), home(j), contact))
+        limit = min(limit, pair)
     return limit
 
 
-def _confined_pair(bodies: list, acc: list, i: int, j: int, hi, hj, contact: float) -> float:
+def _confined_pair(bodies: list, acc: Accelerations, i: int, j: int, hi, hj, contact: float) -> float:
     if hj is not None and hj.primary == i:
         return hj.holds(hj.periapsis - contact)
     if hi is not None and hi.primary == j:
