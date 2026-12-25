@@ -749,6 +749,8 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
                 onPlay={simulation.play}
                 playing={simulation.playing}
                 onOpenWindows={windows.open}
+                calendar={calendar}
+                onRunTo={(targetS, label) => void simulation.runTo(targetS, label)}
               />
             </>
           ),

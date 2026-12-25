@@ -2,8 +2,9 @@
 // for, and that a plan, a flight and an outcome can never be mistaken for one another.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { parseVehicles } from "../../api/parse";
+import { parseMission, parseMissionCorrection, parseVehicles } from "../../api/parse";
 import type { MissionDto, OrbitPreviewDto } from "../../api/types";
+import { calendarFor } from "../../sim/calendar";
 import type { SpaceflightApi } from "../../sim/spaceflight/useSpaceflight";
 import { toBodyView } from "../../sim/viewModel";
 import { craft, leoOrbit, maneuver, mission, plan, spacecraftBlock } from "../../test/flightFixtures";
@@ -220,6 +221,62 @@ describe("MissionPanel", () => {
     return api;
   };
 
+  describe("between planets", () => {
+    const real = parseMission(wire.mission);
+    const p = real.plan!;
+    const mid = Math.round((p.departure.epochS + p.arrival.epochS) / 2);
+    const show = (m: MissionDto, nowS: number, o: Partial<SpaceflightApi> = {}) => {
+      const api = fakeApi({ missions: [m], correctMission: vi.fn(async () => ({ ok: true as const, value: parseMissionCorrection(wire.correction) })), ...o });
+      const onRunTo = vi.fn();
+      render(<MissionPanel api={api} bodies={bodies} nowS={nowS} bodyName={name} disabled={false} halted={false} onPlay={() => {}} playing={false} onOpenWindows={() => {}} calendar={calendarFor("J2000.0")} onRunTo={onRunTo} />);
+      return { api, onRunTo };
+    };
+
+    it("shows the course in dates, the launch energy and both burns of the two-body estimate", () => {
+      show(real, real.plan!.designedAtS);
+      const rows = within(screen.getByTestId("mission-timeline")).getAllByRole("listitem");
+      expect(rows.map((r) => r.getAttribute("data-state"))).toEqual(["next", "ahead", "ahead"]);
+      expect(rows[0]!.textContent).toMatch(/^Departure burn\d+ \w{3} 2001 · T − /);
+      expect(screen.getByTestId("plan-c3").textContent).toBe(`${(p.departure.c3M2PerS2! / 1e6).toFixed(2)} km²/s²`);
+      expect(screen.getByTestId("plan-estimate").textContent).toMatch(/^\d\.\d{3} km\/s \+ \d\.\d{3} km\/s$/);
+    });
+
+    it("designing again keeps the launch window it was designed for", async () => {
+      const { api } = show(real, real.plan!.designedAtS);
+      fireEvent.change(screen.getByLabelText("Burns"), { target: { value: "finite" } });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Design again" })); });
+      expect(api.planMission).toHaveBeenLastCalledWith(real.id, { burnMode: "finite", departureS: p.window!.departureS, arrivalS: p.window!.arrivalS });
+      fireEvent.change(screen.getByLabelText("Transfer"), { target: { value: "minimum" } });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Design again" })); });
+      expect(api.planMission).toHaveBeenLastCalledWith(real.id, { burnMode: "finite" });
+    });
+
+    it("checks the course on the way, and schedules a correction only when one is needed and asked for", async () => {
+      const onCourse = parseMissionCorrection(wire.correction);
+      const off = { ...onCourse, needed: true, deltaVMPerS: 4.2, missDistanceM: 2.5e8, propellantKg: 14 };
+      const correctMission = vi.fn(async (_id: string, execute: boolean) => ({ ok: true as const, value: { ...off, scheduled: execute } }));
+      show({ ...real, committed: true, status: "in_progress" }, mid, { correctMission });
+      expect(screen.queryByRole("button", { name: "Schedule the correction" })).toBeNull();
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Check the course" })); });
+      expect(correctMission).toHaveBeenLastCalledWith(real.id, false);
+      expect(screen.getByTestId("mission-course").textContent).toContain("passes 250,000 km from its aim point. 4.2 m/s would correct that, with 14 kg of propellant.");
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Schedule the correction" })); });
+      expect(correctMission).toHaveBeenLastCalledWith(real.id, true);
+      expect(screen.getByTestId("mission-course").textContent).toContain("A correction of 4.2 m/s is scheduled for");
+      cleanup();
+      show({ ...real, committed: true, status: "in_progress" }, mid);
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Check the course" })); });
+      expect(screen.getByTestId("mission-course").textContent).toContain("47.6 m from its aim point. It is on course and needs no correction.");
+      expect(screen.queryByRole("button", { name: "Schedule the correction" })).toBeNull();
+    });
+
+    it("offers to advance to what comes next", () => {
+      const { onRunTo } = show({ ...real, committed: true, status: "in_progress" }, mid, { maneuvers: [maneuver({ id: "ins", role: "insertion", missionId: real.id, spacecraftId: real.spacecraftId, status: "planned", startS: p.insertion!.ignitionS, endS: p.insertion!.ignitionS })] });
+      fireEvent.click(screen.getByRole("button", { name: "Advance to the insertion burn" }));
+      expect(onRunTo).toHaveBeenCalledWith(p.insertion!.ignitionS - 60, expect.stringContaining("the insertion burn"));
+    });
+  });
+
   it("creates a mission to the natural destination (a satellite of the body the spacecraft orbits) in SI units", async () => {
     const api = panel([]);
     fireEvent.click(screen.getByRole("button", { name: "New mission…" }));
@@ -251,6 +308,7 @@ describe("MissionPanel", () => {
     expect(screen.getByTestId("plan-flight-time").textContent).toBe("4 d 0 h");
     expect(screen.getByTestId("plan-orbit").textContent).toBe("99.99 km to 100.1 km");
     expect(facts.textContent).toContain("Two-body estimate");
+    expect(facts.textContent).toMatch(/gravitating bodies, impulsive burns\)/);
     expect(screen.queryByRole("button", { name: "Run the simulation" })).toBeNull();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Commit plan" })); });
     expect(api.commitMission).toHaveBeenCalledWith("msn-1");

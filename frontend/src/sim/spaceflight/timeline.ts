@@ -32,3 +32,33 @@ export function milestones(missions: readonly MissionDto[], maneuvers: readonly 
   }
   return out.filter((t) => t.timeS > nowS + 1).sort((a, b) => a.timeS - b.timeS);
 }
+
+export interface MissionStop {
+  key: string;
+  label: string;
+  timeS: number;
+  state: "done" | "next" | "ahead";
+}
+
+/** The stops of one mission's plan in order. Before a plan is committed nothing has been done, whatever the time. */
+export function missionStops(mission: MissionDto, nowS: number): MissionStop[] {
+  const plan = mission.plan;
+  if (!plan) return [];
+  const stops: Omit<MissionStop, "state">[] = [
+    { key: "departure", label: "Departure burn", timeS: plan.departure.ignitionS },
+    ...plan.corrections.map((c, i) => ({ key: `correction:${i}`, label: "Course correction", timeS: c.epochS })),
+    plan.insertion ? { key: "arrival", label: "Insertion burn", timeS: plan.insertion.ignitionS } : { key: "arrival", label: "Closest approach", timeS: plan.arrival.epochS },
+    { key: "end", label: "Outcome checked", timeS: plan.trajectoryEndS },
+  ];
+  stops.sort((a, b) => a.timeS - b.timeS);
+  const over = mission.status === "completed" || mission.status === "failed";
+  const next = stops.findIndex((s) => s.timeS > nowS);
+  return stops.map((s, i) => ({ ...s, state: mission.committed && s.timeS <= nowS ? "done" : i === next && !over ? "next" : "ahead" }));
+}
+
+/** Whether the spacecraft coasts towards another planet now: the time in which its course can be checked and corrected. */
+export function canCorrect(mission: MissionDto, nowS: number): boolean {
+  const plan = mission.plan;
+  return plan !== null && plan.kind === "interplanetary" && mission.committed && mission.status === "in_progress"
+    && nowS > plan.departure.cutoffS && nowS < (plan.insertion?.ignitionS ?? plan.arrival.epochS);
+}

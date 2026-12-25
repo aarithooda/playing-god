@@ -393,6 +393,39 @@ input[type="radio"], input[type="checkbox"] {
   grid-template-columns: minmax(0, 1fr) 268px;
   gap: 18px;
 }
+/* The course of a mission: a line through its stops, filled as far as the flight has come. */
+.pg-timeline { list-style: none; margin: 2px 0 10px; padding: 0; font-size: 12px; line-height: 1.45; }
+.pg-timeline li {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 0 8px 17px;
+}
+.pg-timeline li:last-child { padding-bottom: 0; }
+.pg-timeline li::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-faint);
+}
+.pg-timeline li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 16px;
+  bottom: -4px;
+  width: 1px;
+  background: var(--line-strong);
+}
+.pg-timeline li[data-state="done"]::before { background: var(--ok); border-color: var(--ok); }
+.pg-timeline li[data-state="next"]::before { border-color: var(--accent); }
+.pg-timeline li[data-state="ahead"] .pg-timeline__label { color: var(--text-muted); }
+.pg-timeline__time { text-align: right; font-variant-numeric: tabular-nums; }
 .pg-window-mark {
   position: absolute;
   width: 26px;

@@ -1200,7 +1200,8 @@ class SpaceflightMixin:
             raise self._flight_refuse("the correction took too long to compute", "no_correction") from exc
         needed = found.delta_v >= self.NEGLIGIBLE_CORRECTION_M_PER_S
         capacity = delta_v_capacity(craft.dry_mass_kg, craft.propellant_kg, craft.isp_s)
-        text = (f"Without a correction the spacecraft passes {found.miss_m / 1e3:.1f} km from its aim point; "
+        miss = f"{found.miss_m:.0f} m" if found.miss_m < 1.0e4 else f"{found.miss_m / 1e3:,.0f} km"
+        text = (f"Without a correction the spacecraft passes {miss} from its aim point; "
                 + (f"a burn of {found.delta_v:.3f} m/s brings it back." if needed else "it is on course and needs none."))
 
         def answer(scheduled: bool) -> MissionCorrectionOut:
