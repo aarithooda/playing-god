@@ -589,7 +589,8 @@ export const UniverseCanvas: React.FC<UniverseCanvasProps> = ({
   return (
     <Canvas
       camera={{ position: DEFAULT_CAMERA_POSITION, fov: 50, far: 2000 }}
-      style={{ width: '100vw', height: '100vh', background: 'black', cursor: placementMode ? 'crosshair' : 'auto' }}
+      // isolate: the labels inside the scene stack among themselves (by depth, up to 20) and never over the panels
+      style={{ width: '100vw', height: '100vh', background: 'black', cursor: placementMode ? 'crosshair' : 'auto', isolation: 'isolate' }}
       // Fires only for a click on the canvas that hit no body: R3F ignores drags (OrbitControls) and
       // events that start on panels, and it ray-casts the rendered meshes, so it agrees with the
       // enlarged minimum on-screen body size by construction.

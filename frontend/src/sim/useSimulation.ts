@@ -25,7 +25,7 @@ import { LIMITS } from "../api/types";
 import type { BodyCreateDto, BodyUpdateDto, ContactFrameDto, SimulationEventDto } from "../api/types";
 import { contactSamples, toMotionSample } from "./motion/feed";
 import { MotionBuffer } from "./motion/MotionBuffer";
-import { nextWarpStep, WARP_MIN_INTERVAL_MS, warpTolerance } from "./warp";
+import { WARP_MIN_INTERVAL_MS, WarpPace, warpTolerance } from "./warp";
 import {
   mergeEvents,
   toEventView,
@@ -460,7 +460,7 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
   }, []);
 
   /**
-   * Advances the simulation to exactly `targetS` in bounded steps (`nextWarpStep`: their size follows what they cost), one at a time
+   * Advances the simulation to exactly `targetS` in bounded steps (`WarpPace`: their size follows what they cost), one at a time
    * through the same queue as everything else, each shown as it arrives. Nothing is skipped: burns, collisions and missions on the way
    * happen as in Play. It ends at the target, at a collision, on an error, or when the user pauses.
    */
@@ -492,19 +492,19 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
     if (!(totalS > warpTolerance(targetS))) return finish("arrived");
     setWarp({ targetS, startS, label });
     let nowS = startS;
-    let last: { stepS: number; wallMs: number; refused?: boolean } | undefined;
+    const pace = new WarpPace(totalS);
     let refusals = 0;
     while (!token.cancelled && mounted.current) {
       const remainingS = targetS - nowS;
       if (remainingS <= warpTolerance(targetS)) return finish("arrived");
-      const stepS = Math.min(LIMITS.maxStepS, nextWarpStep(remainingS, totalS, last));
+      const stepS = Math.min(LIMITS.maxStepS, pace.next(remainingS));
       const beganMs = performance.now();
       stepPending.current = true;
       setStepping(true);
       try {
         const step = await fetchStep(stepS);
         const wallMs = performance.now() - beganMs;
-        last = { stepS, wallMs };
+        pace.done(stepS, wallMs);
         refusals = 0;
         nowS = step.view.simulationTimeS;
         showSteps([step], false, Math.max(wallMs, WARP_MIN_INTERVAL_MS) / 1000);
@@ -514,7 +514,7 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
       } catch (e) {
         // too much for one step (the backend rolled it back): ask for less, a few times
         if (e instanceof ApiError && e.code === "step_timeout" && ++refusals <= 5) {
-          last = { stepS, wallMs: performance.now() - beganMs, refused: true };
+          pace.refused(stepS);
           continue;
         }
         await handleStepFailure(e);
