@@ -89,7 +89,7 @@ DEFAULT_STEP_TIME_LIMIT_S = 10.0
 # A mutation waits this much longer than the step budget for the lock before answering 503 "busy".
 LOCK_WAIT_MARGIN_S = 5.0
 # Wall-clock budget of one transfer design (seconds); override with PG_PLAN_TIME_LIMIT_S. It runs on a copy, outside the lock.
-DEFAULT_PLAN_TIME_LIMIT_S = 25.0
+DEFAULT_PLAN_TIME_LIMIT_S = 60.0  # a year of waiting in a low parking orbit takes 5 to 30 s to fly on the copy
 
 
 class NotFoundError(Exception):

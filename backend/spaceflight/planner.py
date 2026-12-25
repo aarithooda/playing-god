@@ -64,6 +64,8 @@ class TransferRequest:
     transfer_time_s: Optional[float] = None
     burn_mode: str = "impulsive"  # "impulsive" | "finite"
     earliest_departure_s: Optional[float] = None
+    departure_s: Optional[float] = None  # a chosen launch window (interplanetary.py): leave as close to this time as the parking orbit allows
+    arrival_s: Optional[float] = None  # ... and be at the periapsis at this time
 
 
 @dataclass(frozen=True)
@@ -157,18 +159,19 @@ class _Flyer:
         self.thrust = craft.thrust_n
         self.isp = craft.isp_s
 
-    def burn(self, sim, propellant: float, node_s: float, mode: str, reference_id: str, prograde: float) -> tuple:
-        """Fly a prograde (negative: retrograde) burn of |prograde| m/s about `reference_id` at `node_s`. Returns
-        (propellant left, pre-burn relative state, (ignition, cutoff), delivered delta-v)."""
+    def burn(self, sim, propellant: float, node_s: float, mode: str, reference_id: str, components) -> tuple:
+        """Fly a burn at `node_s`. `components`: (prograde, normal, radial-out) m/s in the VNB frame about `reference_id`, or a number
+        for a purely prograde burn (negative: retrograde). Returns (propellant left, pre-burn relative state, (ignition, cutoff),
+        delivered delta-v)."""
         i = particle_index(sim, self.craft_id)
         mass = self.dry + propellant
-        sign = 1.0 if prograde >= 0.0 else -1.0
-        dv = abs(prograde)
+        components = components if isinstance(components, tuple) else (components, 0.0, 0.0)
+        dv = orbits.norm(components)
         if mode == "impulsive":
             _integrate(sim, node_s)
             p, q = sim.particles[i], sim.particles[particle_index(sim, reference_id)]
             r, v = relative_state(p, q)
-            res = plan_impulse(orbits.vnb_to_inertial(r, v, prograde, 0.0, 0.0), mass, propellant, self.isp)
+            res = plan_impulse(orbits.vnb_to_inertial(r, v, *components), mass, propellant, self.isp)
             p.vx += res.delta_v[0]
             p.vy += res.delta_v[1]
             p.vz += res.delta_v[2]
@@ -182,7 +185,7 @@ class _Flyer:
         if window.end_s > window.start_s:
             force = ThrustForce()
             select_ias15(sim)
-            force.bind(sim, [ActiveBurn(self.craft_id, reference_id, (sign, 0.0, 0.0), self.thrust, self.thrust / exhaust_velocity(self.isp),
+            force.bind(sim, [ActiveBurn(self.craft_id, reference_id, orbits.unit(components), self.thrust, self.thrust / exhaust_velocity(self.isp),
                                         mass, window.start_s)])
             _integrate(sim, window.end_s)
             force.release(sim)
@@ -269,9 +272,9 @@ def _design_transfer(sim, craft_id: str, craft: Spacecraft, craft_ids: set, requ
     if hierarchy.parent.get(dest.id) != origin.id:
         parent = hierarchy.parent.get(dest.id)
         return _unsupported(
-            "only transfers from a parking orbit about a body to one of that body's satellites are implemented "
-            f"(the spacecraft orbits {name(origin.id)}; the destination {name(dest.id)} orbits {name(parent)}). "
-            "Interplanetary transfers (escape, heliocentric cruise, arrival) are not implemented.")
+            "transfers are designed from a parking orbit about a body to one of its satellites, or to a body that orbits the same body as it does "
+            f"(the spacecraft orbits {name(origin.id)}, which orbits {name(hierarchy.parent.get(origin.id))}; the destination {name(dest.id)} orbits "
+            f"{name(parent)}). Fly there in stages")
     if pending_nodes:
         return _unsupported("the spacecraft has pending manoeuvre nodes: remove them (or let them execute) before designing a transfer")
     if not craft.has_engine or craft.propellant_kg <= 0.0:

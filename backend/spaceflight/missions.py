@@ -133,7 +133,7 @@ def evaluate(mission: Mission, book: SpaceflightBook, t: float, hierarchy: Hiera
     if pending:
         current = pending[0]
         if current.status == "executing":
-            phase = "departure burn" if current.role == "departure" else "insertion burn"
+            phase = {"departure": "departure burn", "correction": "correction burn"}.get(current.role, "insertion burn")
         else:
             phase = f"coasting to {names.get(dest.id, dest.id)}"
         return replace(mission, status="in_progress", phase=phase, agreement=agreement, reasons=notes, updated_at_s=t)

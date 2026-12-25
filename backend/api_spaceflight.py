@@ -8,9 +8,9 @@ from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel
 
 from backend.models import Body
-from backend.spaceflight.requests import (ManeuverCreate, MissionCreate, MissionPlanRequest, OrbitPreviewRequest, SpacecraftCreate,
-                                          SpacecraftUpdate)
-from backend.spaceflight.schemas import ManeuverOut, ManeuverPreviewOut, MissionOut, OrbitPreviewOut, TrajectoryOut
+from backend.spaceflight.requests import (ManeuverCreate, MissionCorrectionRequest, MissionCreate, MissionPlanRequest, OrbitPreviewRequest, SpacecraftCreate,
+                                          SpacecraftUpdate, TransferWindowRequest)
+from backend.spaceflight.schemas import (ManeuverOut, ManeuverPreviewOut, MissionCorrectionOut, MissionOut, OrbitPreviewOut, TrajectoryOut, TransferWindowsOut)
 from backend.universes import UniverseRegistry, get_registry
 
 router = APIRouter(prefix="/api/v1/universes", tags=["spaceflight"])
@@ -65,6 +65,12 @@ def delete_maneuver(universe_id: str, maneuver_id: str, epoch: int = Epoch, reg:
     return Response(status_code=204)
 
 
+@router.post("/{universe_id}/transfer-windows", response_model=TransferWindowsOut)
+def transfer_windows(universe_id: str, req: TransferWindowRequest, reg: UniverseRegistry = Depends(get_registry)) -> TransferWindowsOut:
+    """When to go from one body to another that orbits the same primary, and what it costs. A read: nothing is changed or scheduled."""
+    return reg.get(universe_id).engine.transfer_windows(req)
+
+
 @router.post("/{universe_id}/missions", response_model=MissionOut, status_code=201)
 def create_mission(universe_id: str, data: MissionCreate, epoch: int = Epoch, reg: UniverseRegistry = Depends(get_registry)) -> MissionOut:
     u, guard = reg.prepare(universe_id, epoch, "body")
@@ -85,6 +91,14 @@ def commit_mission(universe_id: str, mission_id: str, epoch: int = Epoch, reg: U
     """Schedule the designed manoeuvre nodes: the mission is then flown by the simulation as it advances."""
     u, guard = reg.prepare(universe_id, epoch, "body")
     return u.engine.commit_mission(mission_id, guard=guard)
+
+
+@router.post("/{universe_id}/missions/{mission_id}/correction", response_model=MissionCorrectionOut)
+def correct_mission(universe_id: str, mission_id: str, req: MissionCorrectionRequest = MissionCorrectionRequest(), epoch: int = Epoch,
+                    reg: UniverseRegistry = Depends(get_registry)) -> MissionCorrectionOut:
+    """Where a coasting spacecraft is really heading, and the burn that restores its planned arrival (scheduled with `execute`)."""
+    u, guard = reg.prepare(universe_id, epoch, "body")
+    return u.engine.correct_mission(mission_id, req, guard=guard)
 
 
 @router.post("/{universe_id}/missions/{mission_id}/abort", response_model=MissionOut)

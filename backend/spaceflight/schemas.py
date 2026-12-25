@@ -185,6 +185,42 @@ class ManeuverPreviewOut(BaseModel):
     after: OrbitOut
 
 
+class TransferWindowsOut(BaseModel):
+    """A launch-window survey. Tables are rows by flight time, columns by departure; null where no transfer is defined."""
+
+    originBodyId: str
+    destinationBodyId: str
+    primaryBodyId: str
+    analysedAtS: float
+    capture: Literal["circular", "elliptical", "none"]
+    parkingRadiusM: float
+    periapsisRadiusM: float
+    apoapsisRadiusM: Optional[float] = None
+    synodicPeriodS: Optional[float] = None  # null for equal periods
+    hohmannFlightTimeS: float
+    departuresS: list[float]
+    flightTimesS: list[float]
+    c3M2PerS2: list[list[Optional[float]]]
+    arrivalExcessSpeedMPerS: list[list[Optional[float]]]
+    departureDeltaVMPerS: list[list[Optional[float]]]
+    insertionDeltaVMPerS: list[list[Optional[float]]]
+    totalDeltaVMPerS: list[list[Optional[float]]]
+    opportunities: list[dict]
+    model: dict
+
+
+class MissionCorrectionOut(BaseModel):
+    needed: bool
+    deltaVMPerS: float
+    propellantKg: float
+    epochS: float
+    missDistanceM: float  # how far from the aim point the present course passes
+    toArrivalS: float
+    scheduled: bool
+    message: str
+    mission: MissionOut
+
+
 class SpacecraftCreated(BaseModel):
     id: str
     warnings: list[str]
