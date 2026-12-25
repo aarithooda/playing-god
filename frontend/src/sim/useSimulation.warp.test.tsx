@@ -54,6 +54,17 @@ describe("useSimulation: advance to a time", () => {
     expect(result.current.playing).toBe(false);
   });
 
+  it("the picture arrives too: it is not frozen a step short of the moment that was asked for", async () => {
+    const b = backend(500);
+    const { result } = renderHook(() => useSimulation(b.client, opts));
+    await advance(0);
+    act(() => { void result.current.runTo(1_000_500, "the departure"); });
+    await advance(10_000);
+    const motion = result.current.motion;
+    expect(motion.displayTime(performance.now() + 60_000)).toBeCloseTo(1_000_500, 6); // (the picture's clock is not a fake timer)
+    expect(motion.heldFrameWallMs).toBeNull();
+  });
+
   it("a target that has passed is reached already: no step is asked for", async () => {
     const b = backend(500);
     const { result } = renderHook(() => useSimulation(b.client, opts));

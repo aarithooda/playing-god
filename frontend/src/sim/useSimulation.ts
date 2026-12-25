@@ -385,6 +385,7 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
     let fetching = false;
     let started = false;
     let halted = false;
+    let ended = false;
     const buffer: FetchedStep[] = [];
     let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -406,7 +407,8 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
         // The backend stopped the simulation at a contact during this step: there is nothing further to play. Stop here, with the
         // state of the contact on screen; the halt itself is shown by the workspace from `sim.halt`.
         pausedRef.current = true;
-        motion.hold(performance.now());
+        ended = true;
+        motion.settle();
         setPlaying(false);
         return;
       }
@@ -448,7 +450,7 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
       cancelled = true;
       if (timer) clearTimeout(timer);
       flush();
-      motion.hold(performance.now()); // freeze at once, also when nothing was buffered
+      if (!ended) motion.hold(performance.now()); // freeze at once, also when nothing was buffered; a run that ended by itself runs on to its end
     };
   }, [playing, fetchStep, showStep, showSteps, handleStepFailure, tickMs, motion]);
 
@@ -475,7 +477,7 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
       if (warpToken.current === token) {
         warpToken.current = null;
         if (mounted.current) setWarp(null);
-        motion.hold(performance.now());
+        motion.settle(); // it ended by itself: the picture runs on to the state it ended at (a pause freezes it instead)
       }
       return outcome;
     };

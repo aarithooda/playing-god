@@ -19,7 +19,7 @@ import { DisplayPositions } from '../../sim/motion/displayPositions';
 import type { MotionBuffer } from '../../sim/motion/MotionBuffer';
 import { clampPlacementDepth, rayPlaneIntersection } from '../../sim/placement';
 import { sceneShiftPx } from '../ui/layout';
-import { framingDistanceScale, nearPlaneForDistance } from '../../sim/framing';
+import { framingDistanceScale, nearestBodyDistance, nearPlaneForDistance } from '../../sim/framing';
 import {
   FOCUS_ANIMATION_S,
   focusDistanceForScreenHeight,
@@ -306,11 +306,7 @@ const CameraRig: React.FC<{
   // Keep the near plane in front of the nearest body (so focusing a tiny body does not clip it away) but as far out as
   // that allows: a needlessly small near plane ruins depth precision, and a moon would flicker against its planet.
   useFrame(() => {
-    let nearest = Infinity;
-    for (const b of bodiesRef.current) {
-      nearest = Math.min(nearest, Math.hypot(camera.position.x - b.position[0], camera.position.y - b.position[1], camera.position.z - b.position[2]));
-    }
-    const near = nearPlaneForDistance(nearest);
+    const near = nearPlaneForDistance(nearestBodyDistance(camera.position, bodiesRef.current, (id) => displayPositions.get(id)));
     if (camera.near !== near) {
       camera.near = near;
       camera.updateProjectionMatrix();

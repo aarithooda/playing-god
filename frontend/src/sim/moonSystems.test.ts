@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { focusRadiusFor, systemIds } from "./moonSystems";
-import { nearPlaneForDistance, DEFAULT_NEAR, MIN_NEAR } from "./framing";
+import { nearestBodyDistance, nearPlaneForDistance, DEFAULT_NEAR, MIN_NEAR } from "./framing";
 import type { SceneBody } from "./viewModel";
 
 const body = (id: string, x: number, radius: number, primaryId?: string, kind: "star" | "planet" = "planet"): SceneBody => ({
@@ -36,5 +36,17 @@ describe("nearPlaneForDistance", () => {
     expect(nearPlaneForDistance(0.01)).toBeCloseTo(0.001);
     expect(nearPlaneForDistance(1e-9)).toBe(MIN_NEAR);
     expect(nearPlaneForDistance(Infinity)).toBe(DEFAULT_NEAR);
+  });
+});
+
+describe("nearestBodyDistance", () => {
+  it("measures to where bodies are DRAWN: a picture paused behind the newest state must not clip what the camera looks at", () => {
+    const craft = body("craft", 0.0246, 1e-6); // the committed state, ahead of the picture
+    const shown = new Map([["craft", [0, 0, 0] as [number, number, number]]]);
+    const camera = { x: 0.00026, y: 0, z: 0 };
+    expect(nearestBodyDistance(camera, [body("sun", 5, 1), craft], (id) => shown.get(id))).toBeCloseTo(0.00026, 12);
+    expect(nearPlaneForDistance(0.00026)).toBeLessThan(0.00026);
+    expect(nearestBodyDistance(camera, [craft], () => undefined)).toBeCloseTo(0.02434, 12); // nothing buffered: the committed state is drawn
+    expect(nearestBodyDistance(camera, [], () => undefined)).toBe(Infinity);
   });
 });
