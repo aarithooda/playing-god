@@ -158,7 +158,7 @@ export const PorkchopChart: React.FC<PorkchopChartProps> = ({ survey, metric, ca
           </div>
         )}
       </div>
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginLeft: MARGIN.left, marginRight: MARGIN.right }} aria-hidden="true">
+      <div style={{ display: 'flex', ...(w < 340 ? { flexDirection: 'column', alignItems: 'stretch', gap: 6 } : { alignItems: 'flex-start', gap: 10 }), marginLeft: MARGIN.left, marginRight: MARGIN.right }} aria-hidden="true">
         <span style={{ fontSize: 10.5, color: theme.textMuted, whiteSpace: 'nowrap', lineHeight: '10px' }}>{m.label}, {m.unit}</span>
         <div style={{ flex: 1, display: 'flex' }}>
           {limits.length > 0 && colours.map((c, k) => (

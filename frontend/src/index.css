@@ -587,7 +587,7 @@ input[type="radio"], input[type="checkbox"] {
   display: flex;
   align-items: center;
   gap: 4px;
-  min-width: 0;
+  flex: none; /* a group that shrinks lets its buttons run into the next one */
 }
 .pg-bar__spacer {
   flex: 1;
@@ -804,8 +804,9 @@ input[type="radio"], input[type="checkbox"] {
 @media (max-width: 1100px) {
   .pg-sheet { left: calc(var(--rail-w) + 8px); right: 8px; bottom: calc(var(--bar-h) + 8px); z-index: 16; max-width: none; }
 }
-@media (max-width: 760px) {
-  :root { --bar-h: 108px; --rail-w: 56px; --drawer-w: calc(100vw - 56px); --inspector-w: calc(100vw - 56px); }
+/* One row of the bar needs about 1020 px. */
+@media (max-width: 1040px) {
+  :root { --bar-h: 108px; }
   .pg-bar {
     flex-wrap: wrap;
     align-content: center;
@@ -818,11 +819,21 @@ input[type="radio"], input[type="checkbox"] {
   .pg-bar__view .pg-icon-btn { width: 34px; flex: 0 0 34px; }
   .pg-bar__view .pg-divider { display: none; }
   .pg-bar__view .pg-seg button { padding: 5px 8px; }
+  .pg-clock { min-width: 0; }
+  .pg-speed { flex: 1 1 96px; width: auto; min-width: 96px; }
+}
+@media (max-width: 760px) {
+  :root { --rail-w: 56px; --drawer-w: calc(100vw - 56px); --inspector-w: calc(100vw - 56px); }
   .pg-bar__reset { padding: 0 9px; min-height: 34px; }
   .pg-bar__reset .pg-confirm__label { display: none; }
   .pg-rail__btn { width: 48px; font-size: 9.5px; }
-  .pg-clock { min-width: 0; }
-  .pg-speed { flex: 1 1 96px; width: auto; min-width: 96px; }
+}
+/* Three rows: the run controls, reset and sound, the view controls. */
+@media (max-width: 480px) {
+  :root { --bar-h: 132px; }
+}
+@media (max-width: 420px) {
+  .pg-bar__view .pg-icon-btn { width: 30px; flex-basis: 30px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
