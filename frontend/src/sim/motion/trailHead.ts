@@ -23,8 +23,9 @@ export function trailHead(
   wallMs: number,
   minPieces: number,
   wanted?: ReadonlySet<string>,
+  /** The paths of all wanted bodies in this frame, when the caller draws several heads: sampling them again for every head costs bodies². */
+  path = motion.samplePath(wallMs, minPieces, wanted),
 ): TrailHead | null {
-  const path = motion.samplePath(wallMs, minPieces, wanted);
   const own = path?.paths.get(bodyId);
   if (!path || !own || own.length === 0) return null;
   // The recorded points from the drawn line's LAST point (inclusive: the two lines must share that end point, or the stretch between them

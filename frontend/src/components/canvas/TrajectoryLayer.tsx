@@ -6,7 +6,9 @@ import type { TrajectoryInput } from '../../render/contract';
 import { toScenePosition, type RenderTransform } from '../../sim/renderTransform';
 import type { MotionBuffer } from '../../sim/motion/MotionBuffer';
 import { buildShownAt, trailHead } from '../../sim/motion/trailHead';
-import { buildTimedPolylines, liveTrailSamples, smoothTimedPolyline, spatialTrailOpacity, trimToLatestOrbit } from '../../sim/trajectory';
+import {
+  buildTimedPolylines, latestPoints, LIVE_TRAIL_POINTS, liveTrailSamples, simplifyByTurn, SMOOTH_TURN_RAD, smoothTimedPolyline, spatialTrailOpacity, trimToLatestOrbit,
+} from '../../sim/trajectory';
 
 interface TrajectoryLayerProps {
   trajectories: readonly TrajectoryInput[];
@@ -113,8 +115,9 @@ export const TrajectoryLayer: React.FC<TrajectoryLayerProps> = ({ trajectories, 
     }
     // The head starts where the recorded line ON SCREEN ends (the cut it was built with).
     const drawnCut = show ? show.cutS : null;
+    const paths = ids.size ? motion.samplePath(wall, TRAIL_HEAD_PIECES, ids) : null; // once for every head
     for (const [id, head] of heads.current) {
-      const built = trailHead(motion, id, drawnCut, wall, TRAIL_HEAD_PIECES, ids);
+      const built = trailHead(motion, id, drawnCut, wall, TRAIL_HEAD_PIECES, ids, paths);
       const pts = built?.points;
       if (!pts || pts.length < 2) continue;
       const flat: number[] = [];
@@ -138,8 +141,13 @@ export const TrajectoryLayer: React.FC<TrajectoryLayerProps> = ({ trajectories, 
         ? { ...t, samples: liveTrailSamples(t.samples, motion.trail.pointsFor(t.bodyId), cutS) }
         : t;
       const recordedLines = buildTimedPolylines(clipped.samples, transform);
-      const lines = (t.role === 'active' ? recordedLines.map(trimToLatestOrbit) : recordedLines)
-        .map(smoothTimedPolyline)
+      // An active trail keeps the points its shape needs (a live one only the newest of them: the loops of a fast moon would add up without end).
+      const lines = (t.role === 'active'
+        ? recordedLines.map((line) => {
+          const shape = simplifyByTurn(line); // first: finding the latest orbit then searches a hundred points, not thousands
+          return smoothTimedPolyline(trimToLatestOrbit(motion ? latestPoints(shape, LIVE_TRAIL_POINTS) : shape), SMOOTH_TURN_RAD);
+        })
+        : recordedLines.map((line) => smoothTimedPolyline(line)))
         .filter((line) => line.points.length >= 2);
       const selected = t.bodyId === selectedBodyId;
       const base = new Color(selected ? '#f0bd70' : t.colorHex);

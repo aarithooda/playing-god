@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PositionSample } from "../render/contract";
 import { toScenePosition } from "./renderTransform";
-import { buildPolylines, buildTimedPolylines, clipSamplesTo, decimate, smoothTimedPolyline, spatialTrailProgress, toSceneSamples } from "./trajectory";
+import { buildPolylines, buildTimedPolylines, clipSamplesTo, decimate, latestPoints, simplifyByTurn, SMOOTH_TURN_RAD, smoothTimedPolyline, spatialTrailProgress, toSceneSamples } from "./trajectory";
 
 const sample = (i: number, segment = 0, x = i): PositionSample => ({ simulationTimeS: i * 100, positionM: { x: x * 1e9, y: 2e9, z: 3e9 }, segment });
 const run = (n: number, segmentAt: number[] = []): PositionSample[] =>
@@ -82,6 +82,45 @@ describe("trajectory.ts", () => {
     expect(smooth.points.length).toBeLessThanOrEqual(10_000);
     expect(smooth.points[0]).toEqual(recorded.points[0]);
     expect(smooth.points[smooth.points.length - 1]).toEqual(recorded.points[recorded.points.length - 1]);
+  });
+
+  it("draws a trail with points where it turns, not where it was sampled, and the drawn curve does not move", () => {
+    // 4,000 samples of an orbit of radius 1 (a trail is capped at that many), and of a stretch of 2 degrees of a much larger one
+    const arc = (radius: number, angle: number, n: number) => ({
+      points: Array.from({ length: n }, (_, i): [number, number, number] => [radius * Math.cos((angle * i) / (n - 1)), radius * Math.sin((angle * i) / (n - 1)), 0]),
+      simulationTimesS: Array.from({ length: n }, (_, i) => i),
+    });
+    const orbit = simplifyByTurn(arc(1, 1.9 * Math.PI, 4000));
+    expect(orbit.points.length).toBeLessThan(150);
+    const drawn = smoothTimedPolyline(orbit, SMOOTH_TURN_RAD);
+    expect(drawn.points.length).toBeLessThan(700);
+    // Nothing may be seen to move: an orbit drawn 500 px in radius stays within a tenth of a pixel of the circle (1/5,000 of the radius),
+    // its two ends included, where the spline has no neighbour to lean on and is at its worst.
+    const tenthOfAPixel = 0.1 / 500;
+    for (let i = 1; i < drawn.points.length; i++) {
+      const [a, b] = [drawn.points[i - 1]!, drawn.points[i]!];
+      expect(Math.abs(Math.hypot(...a) - 1)).toBeLessThan(tenthOfAPixel);
+      expect(Math.abs(Math.hypot((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) - 1)).toBeLessThan(tenthOfAPixel);
+    }
+    expect(simplifyByTurn(arc(30, Math.PI / 90, 4000)).points.length).toBeLessThanOrEqual(3);
+  });
+
+  it("simplifying keeps both ends exactly, the times of the kept points, and every sharp corner", () => {
+    const line = { points: [[0, 0, 0], [1, 0, 0], [2, 0, 0], [2, 0, 0], [2, 1, 0], [2, 2, 0]] as [number, number, number][], simulationTimesS: [0, 1, 2, 3, 4, 5] };
+    const s = simplifyByTurn(line);
+    expect(s.points[0]).toEqual([0, 0, 0]);
+    expect(s.points[s.points.length - 1]).toEqual([2, 2, 0]);
+    expect(s.points.some((p) => p[0] === 2 && p[1] === 0)).toBe(true);
+    expect(s.simulationTimesS[0]).toBe(0);
+    expect(s.simulationTimesS[s.simulationTimesS.length - 1]).toBe(5);
+    expect(s.simulationTimesS).toHaveLength(s.points.length);
+    expect(simplifyByTurn({ points: [[0, 0, 0], [1, 1, 1]], simulationTimesS: [0, 1] }).points).toHaveLength(2);
+  });
+
+  it("a long live trail keeps its newest part", () => {
+    const line = { points: Array.from({ length: 10 }, (_, i): [number, number, number] => [i, 0, 0]), simulationTimesS: Array.from({ length: 10 }, (_, i) => i) };
+    expect(latestPoints(line, 3).simulationTimesS).toEqual([7, 8, 9]);
+    expect(latestPoints(line, 20)).toBe(line);
   });
 
   it("keeps an unevenly sampled curved path finite and smooth", () => {
