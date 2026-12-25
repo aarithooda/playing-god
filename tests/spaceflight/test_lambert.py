@@ -1,6 +1,6 @@
 """Lambert's problem (backend/spaceflight/lambert.py).
 
-The solver is checked against things it does not use: the repository's universal two-body propagation (a solution must arrive), orbits
+The solver is checked against things it does not use: the repository's two-body propagation (a solution must arrive), orbits
 built from elements (the velocity that made the arc must be recovered), closed forms (Hohmann, parabola) and a published textbook case.
 """
 import math

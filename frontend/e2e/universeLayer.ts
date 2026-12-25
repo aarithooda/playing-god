@@ -41,6 +41,7 @@ export function universeLayer(pathname: string, method: string, bodyCount: numbe
   if (pathname === `/api/v1/universes/${UNIVERSE_ID}/snapshots`) return { snapshots: [] };
   if (pathname === "/api/v1/presets") return { presets: [] };
   if (pathname === "/api/v1/catalogue") return { notes: [], entries: [] };
+  if (pathname === "/api/v1/catalogue/vehicles") return { version: 1, notes: "", entries: [] };
   if (pathname === "/api/v1/orbit-lab/systems") return { systems: [] };
   if (pathname === "/api/v1/orbit-lab/experiments") return { experiments: [] };
   return undefined;
