@@ -487,7 +487,8 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
   const addFromCatalogue = (entry: CatalogueEntryDto) => {
     setCatalogueRequest((r) => ({ entry, nonce: (r?.nonce ?? 0) + 1 }));
   };
-  const inspectorVisible = sidebars.right && selectedBody !== null && !viewingHistory;
+  // the launch-window sheet needs the width; the inspector comes back when it closes
+  const inspectorVisible = sidebars.right && selectedBody !== null && !viewingHistory && !windows.isOpen;
   const edge = insets(sidebars, windowWidth, inspectorVisible);
   const shell = shellMetrics(windowWidth);
   const catalogueEntry = selectedBody?.catalogueEntryId

@@ -130,8 +130,16 @@ def test_a_plan_is_a_proposal_that_hits_the_chosen_window():
     assert plan["departure"]["deltaVMPerS"] == pytest.approx(out, rel=0.01)
     assert plan["insertion"]["deltaVMPerS"] == pytest.approx(into, rel=0.01)
     assert plan["predictedOrbit"]["minAltitudeM"] == pytest.approx(400e3, abs=100.0)
-    times = svc.mission_trajectory(mission_id).timesS
+    path = svc.mission_trajectory(mission_id)
+    times = path.timesS
     assert times == sorted(times) and len(set(times)) == len(times)
+    # The planned line starts with the last parking revolutions before the burn, close enough together to be a circle: the 12 days
+    # (190 revolutions) of waiting are the present orbit, and spread over them the points made chords through the planet.
+    period, burn = plan["parkingOrbit"]["periodS"], plan["departure"]["epochS"]
+    assert 0.5 * period < burn - times[0] < 2.5 * period
+    about = [[c - o for c, o in zip(p, q)] for t, p, q in zip(times, path.spacecraftM, path.originM) if t <= burn]
+    for a, b in zip(about, about[1:]):
+        assert math.degrees(math.acos(min(1.0, sum(x * y for x, y in zip(a, b)) / math.hypot(*a) / math.hypot(*b)))) < 12.0
 
 
 def test_without_a_window_the_cheapest_one_is_chosen():

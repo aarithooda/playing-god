@@ -179,7 +179,7 @@ export const WindowExplorer: React.FC<WindowExplorerProps> = ({
                   <NumberField id="win-max" label="Flight up to" unit="days" value={form.maxDays} onChange={(v) => set({ maxDays: v })} invalid={most === null || (least !== null && most <= least)} />
                 </>
               )}
-              <button type="submit" style={{ ...(survey ? btnStyle : primaryBtnStyle), alignSelf: 'end', minHeight: 30 }} disabled={disabled || searching || !valid}>{searching ? 'Searching…' : 'Find windows'}</button>
+              <button key={survey ? 'again' : 'first'} type="submit" style={{ ...(survey ? btnStyle : primaryBtnStyle), alignSelf: 'end', minHeight: 30 }} disabled={disabled || searching || !valid}>{searching ? 'Searching…' : 'Find windows'}</button>
             </form>
             <ErrorText>{error}</ErrorText>
 
@@ -246,7 +246,7 @@ export const WindowExplorer: React.FC<WindowExplorerProps> = ({
                         </p>
                       </>
                     ) : <p style={noteTextStyle}>None circles {bodyName(survey.originBodyId)} yet. Put one in the plane the departure needs.</p>}
-                    <div><button type="button" style={craft || !there ? btnStyle : primaryBtnStyle} disabled={disabled || moving || gone}
+                    <div><button key={craft || !there ? 'plain' : 'primary'} type="button" style={craft || !there ? btnStyle : primaryBtnStyle} disabled={disabled || moving || gone}
                       onClick={() => onNewCraft({
                         centralBodyId: survey.originBodyId, altitudeKm: String(Number(((survey.parkingRadiusM - (bodies.find((b) => b.id === survey.originBodyId)?.radiusM ?? 0)) / 1000).toFixed(3))),
                         inclinationDeg: chosen.parkingPlane.inclinationDeg.toFixed(3), raanDeg: chosen.parkingPlane.raanDeg.toFixed(3), requiredDeltaVMPerS: chosen.totalDeltaVMPerS,
@@ -254,7 +254,7 @@ export const WindowExplorer: React.FC<WindowExplorerProps> = ({
                   </Step>
                   <Step n={3} done={false} title="Transfer">
                     <p style={noteTextStyle}>{there || !craft ? 'Refines the window by flying it with the gravity of every body, both burns included.' : 'Best designed close to the departure: a long wait in the parking orbit turns its plane and takes time to compute.'}</p>
-                    <div><button type="button" style={craft && there ? primaryBtnStyle : btnStyle} disabled={disabled || halted || moving || gone || busy || !craft} onClick={() => void design()}>
+                    <div><button key={craft && there ? 'primary' : 'plain'} type="button" style={craft && there ? primaryBtnStyle : btnStyle} disabled={disabled || halted || moving || gone || busy || !craft} onClick={() => void design()}>
                       {busy ? 'Designing the transfer…' : 'Design transfer'}
                     </button></div>
                   </Step>

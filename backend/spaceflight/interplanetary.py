@@ -40,7 +40,7 @@ APPROACH_SOI = 1.5  # distance (in spheres of influence) from which the first st
 INSIDE_SOI = 0.25
 CRUISE_POINTS = 220
 END_POINTS = 60  # samples of the climb out of the origin's well and of the approach, denser towards the planet
-WAIT_POINTS = 60
+WAIT_CHUNKS = 60  # the wait before it is flown in this many pieces, so that a design can be stopped during it
 REVOLUTION_POINTS = 48
 VERIFY_REVOLUTIONS = 2.0
 MIN_CORRECTION_LEAD_S = 60.0
@@ -427,11 +427,15 @@ def _design(sim, craft_id: str, craft: Spacecraft, craft_ids: set, request: Tran
         c, o, d = (s.particles[particle_index(s, i)] for i in (craft_id, origin.id, dest.id))
         trajectory.append((s.t, (c.x, c.y, c.z), (o.x, o.y, o.z), (d.x, d.y, d.z)))
 
-    sample(parked)
+    # The planned path begins one revolution before that: until then the craft goes round its present orbit, perhaps hundreds of times.
     start = max(point.departure_s - 0.5 * period, t0 + LEAD_S)
-    for k in range(1, WAIT_POINTS + 1):
+    begin = max(t0, start - period)
+    for k in range(1, WAIT_CHUNKS + 1):
         check()
-        _integrate(parked, t0 + (start - t0) * k / WAIT_POINTS)
+        _integrate(parked, t0 + (begin - t0) * k / WAIT_CHUNKS)
+    sample(parked)
+    for k in range(1, REVOLUTION_POINTS + 1):
+        _integrate(parked, begin + (start - begin) * k / REVOLUTION_POINTS)
         sample(parked)
     r_c, v_c = relative_state(parked.particles[particle_index(parked, craft_id)], parked.particles[particle_index(parked, origin.id)])
     period = orbits.orbital_period(mu, orbits.state_to_elements(r_c, v_c, mu).a)
