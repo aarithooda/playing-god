@@ -74,7 +74,9 @@ async def conflict_handler(request: Request, exc: ConflictError):
 
 @app.exception_handler(StepTimeoutError)
 async def step_timeout_handler(request: Request, exc: StepTimeoutError):
-    return JSONResponse(status_code=503, content={"detail": str(exc), "code": "step_timeout"})
+    # the legacy single-universe routes keep the answer they always had
+    named = {"code": "step_timeout"} if request.url.path.startswith("/api/v1/universes/") else {}
+    return JSONResponse(status_code=503, content={"detail": str(exc), **named})
 
 
 @app.exception_handler(SimulationBusyError)
