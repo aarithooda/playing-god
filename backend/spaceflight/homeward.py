@@ -17,7 +17,7 @@ from backend.spaceflight import orbits, planner
 from backend.spaceflight.craft import Spacecraft
 from backend.spaceflight.dynamics import build_hierarchy, gravitators, particle_index, relative_state
 from backend.spaceflight.interplanetary import (LEAD_S, Homing, NoSolution, Target, _arrive, _departure_burn, _leave, _reduced_model, _shoot, _warnings,
-                                                affordable, describe, escape_burn, parking_orbit, wait_in_orbit)
+                                                affordable, describe, escape_burn, parking_orbit, sampler, wait_in_orbit)
 from backend.spaceflight.planner import _DESIGN, PlannerTimeout, PlanResult, TransferRequest, _copy, _Flyer, _unsupported, _Watch
 
 DEPARTURES = 96  # over one revolution of the satellite
@@ -143,10 +143,7 @@ def design(sim, craft_id: str, craft: Spacecraft, craft_ids: set, request: Trans
     parked = _copy(sim, watch)
     trajectory: list = []
 
-    def sample(s) -> None:
-        c, o, d = (s.particles[particle_index(s, i)] for i in (craft_id, origin.id, dest.id))
-        trajectory.append((s.t, (c.x, c.y, c.z), (o.x, o.y, o.z), (d.x, d.y, d.z)))
-
+    sample = sampler(trajectory, (craft_id, origin.id, dest.id))
     start = max(leave_s - 0.5 * orbit.period, t0 + LEAD_S)
     wait_in_orbit(parked, t0, start, orbit.period, check, sample)
     there = build_hierarchy(gravitators(parked, craft_ids))

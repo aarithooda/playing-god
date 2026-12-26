@@ -86,6 +86,16 @@ class Spacecraft:
 
 
 @dataclass(frozen=True)
+class Guide:
+    """What a trim steers for: this position relative to the node's reference body at this time. The burn is known only when the node is due: it takes
+    away the difference between the actual state and the planned one (lambert.steer), on top of `burn` (inertial), which the plan itself makes there."""
+
+    position: Vec
+    epoch_s: float
+    burn: Vec = (0.0, 0.0, 0.0)
+
+
+@dataclass(frozen=True)
 class Maneuver:
     """One manoeuvre node. `epoch_s` is the node time: the instant of an impulsive burn, and the centre (or, with
     `centered=False`, the ignition) of a finite burn. `dv` is (prograde, normal, radial-out) in the VNB frame of `reference_body_id`,
@@ -102,7 +112,7 @@ class Maneuver:
     centered: bool = True
     separate_after: bool = False  # drop the stage that began the burn when it is over (if it is still attached)
     mission_id: Optional[str] = None
-    role: Optional[str] = None  # "departure" | "insertion" | "arrival" | "correction" | "observation" for mission nodes
+    role: Optional[str] = None  # "departure" | "insertion" | "arrival" | "correction" | "assist" (a flyby on the way) | "trim" | "observation" for mission nodes
     status: str = "planned"
     # schedule of a finite burn, from the mass predicted at ignition (recomputed whenever the craft's node list changes)
     start_s: float = 0.0
@@ -124,6 +134,7 @@ class Maneuver:
     predicted_state: Optional[State] = None
     actual_state: Optional[State] = None
     actual_state_after: Optional[State] = None
+    guide: Optional[Guide] = None  # a trim: planned without a burn, which is worked out when the node is due
 
     @property
     def dv_magnitude(self) -> float:
@@ -152,7 +163,7 @@ class Mission:
     plan: Optional[dict] = None  # the planner's result (JSON-like; never mutated in place)
     plan_revision: int = 0  # +1 per accepted plan: the client refetches the planned trajectory when it changes
     plan_fingerprint: Optional[tuple] = None  # (physics epoch, body ids) the plan was computed for
-    trajectory: tuple = ()  # planned samples: (t, craft xyz, origin xyz, destination xyz)
+    trajectory: tuple = ()  # planned samples: (t, craft xyz, origin xyz, destination xyz[, primary xyz[, xyz of the body flown past]])
     plan_nodes: tuple = ()  # the designed manoeuvre nodes (dicts, with the predicted pre-burn state), scheduled on commit
     committed: bool = False  # the plan's manoeuvre nodes are scheduled in the simulation
     maneuver_ids: tuple = ()

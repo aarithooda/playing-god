@@ -194,6 +194,8 @@ class TrajectoryOut(BaseModel):
     spacecraftM: list[list[float]]
     originM: list[list[float]]
     destinationM: list[list[float]]
+    primaryM: Optional[list[list[float]]] = None  # the body that origin and destination both circle (a transfer between planets)
+    viaM: Optional[list[list[float]]] = None  # the body flown past on the way, if there is one
 
 
 class PerformanceOut(BaseModel):
@@ -283,6 +285,28 @@ class TransferWindowsOut(BaseModel):
     parkingInclinationDeg: list[list[Optional[float]]]  # the least inclined parking orbit that contains the departure direction
     parkingRaanDeg: list[list[Optional[float]]]
     opportunities: list[dict]
+    model: dict
+
+
+class FlybyRoutesOut(BaseModel):
+    """Ways past another body, cheapest first, and the best direct transfer of the same period to compare them with. Paths are relative to the primary."""
+
+    originBodyId: str
+    destinationBodyId: str
+    primaryBodyId: str
+    analysedAtS: float
+    firstDepartureS: float
+    lastDepartureS: float
+    longestFlightS: Optional[float] = None  # null when nothing limits it: there is no direct transfer to compare with
+    capture: Literal["circular", "elliptical", "none"]
+    parkingRadiusM: float
+    periapsisRadiusM: float
+    apoapsisRadiusM: Optional[float] = None
+    direct: Optional[dict] = None
+    routes: list[dict]
+    searchedBodyIds: list[str]
+    tooFarBodyIds: list[str]  # a way past these takes too long
+    orbitsM: dict[str, list[list[float]]]
     model: dict
 
 

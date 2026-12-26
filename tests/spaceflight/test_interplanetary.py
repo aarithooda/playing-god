@@ -133,6 +133,8 @@ def test_a_plan_is_a_proposal_that_hits_the_chosen_window():
     path = svc.mission_trajectory(mission_id)
     times = path.timesS
     assert times == sorted(times) and len(set(times)) == len(times)
+    assert path.viaM is None and len(path.primaryM) == len(times)
+    assert all(1.45e11 < math.dist(p, o) < 1.55e11 for p, o in zip(path.primaryM, path.originM))  # Earth circles the Sun at 0.98 to 1.02 AU
     # The planned line starts with the last parking revolutions before the burn, close enough together to be a circle: the 12 days
     # (190 revolutions) of waiting are the present orbit, and spread over them the points made chords through the planet.
     period, burn = plan["parkingOrbit"]["periodS"], plan["departure"]["epochS"]

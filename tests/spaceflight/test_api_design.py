@@ -138,3 +138,54 @@ def test_a_rendezvous_from_the_request_to_the_verdict(client):
     done = client.get(f"{base}/state").json()["spaceflight"]["missions"][0]
     assert done["status"] == "completed", (done["phase"], done["reasons"])
     assert [c["id"] for c in done["checks"]] == ["distance", "stays"] and done["outcome"]["distanceM"] == pytest.approx(2000.0, abs=5.0)
+
+
+def test_from_the_route_survey_to_mercury_past_venus(client):
+    """The survey names a route, its parking plane builds the craft, its dates design the flight, and the flight goes past Venus into the orbit asked for."""
+    base, epoch = universe(client, "solar-system-j2000")
+    ask = {"originBodyId": "body-earth", "destinationBodyId": "body-mercury", "parkingAltitudeM": 300e3, "periapsisAltitudeM": 400e3,
+           "viaBodyId": "body-venus", "departureSpanS": 1.5 * 365.25 * DAY}
+    before = client.get(f"{base}/state").json()
+    r = client.post(f"{base}/flyby-routes", json=ask)
+    assert r.status_code == 200, r.text
+    survey = r.json()
+    assert client.get(f"{base}/state").json() == before  # a survey changes nothing
+    assert survey["primaryBodyId"] == "body-sun" and survey["searchedBodyIds"] == ["body-venus"]
+    route = survey["routes"][0]
+    assert route["savesMPerS"] == pytest.approx(survey["direct"]["totalDeltaVMPerS"] - route["totalDeltaVMPerS"]) and route["savesMPerS"] > 500.0
+    assert set(survey["orbitsM"]) == {"body-earth", "body-venus", "body-mercury"} and len(route["pathM"]) == 2
+    advance(client, base, epoch, route["departureS"] - 0.2 * DAY, dt=20 * DAY)
+    craft = add_craft(client, base, epoch, {"centralBodyId": "body-earth", "periapsisAltitudeM": 300e3, **route["parkingPlane"]}, propellantKg=60000)
+    mission = client.post(f"{base}/missions?activationEpoch={epoch}", json={
+        "name": "To Mercury", "spacecraftId": craft, "destinationBodyId": "body-mercury", "objective": {"periapsisAltitudeM": 400e3, "toleranceM": 50e3}}).json()
+    path = f"{base}/missions/{mission['id']}"
+    r = client.post(f"{path}/plan?activationEpoch={epoch}", json={"viaBodyId": "body-venus", **{k: route[k] for k in ("departureS", "flybyS", "arrivalS")}})
+    assert r.status_code == 200 and r.json()["status"] == "planned", r.text
+    plan = r.json()["plan"]
+    assert plan["kind"] == "assist" and plan["flyby"]["bodyId"] == "body-venus" and plan["request"]["viaBodyId"] == "body-venus"
+    planned = client.get(f"{path}/trajectory").json()
+    assert len(planned["viaM"]) == len(planned["timesS"])
+    assert client.post(f"{path}/commit?activationEpoch={epoch}").status_code == 200
+    advance(client, base, epoch, plan["flyby"]["epochS"] - DAY, dt=20 * DAY)
+    under_way = next(m for m in client.get(f"{base}/state").json()["spaceflight"]["missions"] if m["id"] == mission["id"])
+    assert under_way["phase"] == "coasting to Venus, past it to Mercury"
+    advance(client, base, epoch, plan["arrival"]["epochS"] + 60.0, dt=20 * DAY)
+    advance(client, base, epoch, plan["arrival"]["epochS"] + 5 * 3600.0, dt=1800.0)  # the orbit is watched for one revolution
+    done = next(m for m in client.get(f"{base}/state").json()["spaceflight"]["missions"] if m["id"] == mission["id"])
+    assert done["status"] == "completed", done["reasons"]
+
+
+@pytest.mark.parametrize("change, status, says", [
+    ({"originBodyId": "body-nothing"}, 404, "body-nothing"),
+    ({"viaBodyId": "body-nothing"}, 404, "body-nothing"),
+    ({"viaBodyId": "body-earth"}, 422, "one end of the journey"),
+    ({"viaBodyId": "body-sun"}, 422, "does not circle"),
+    ({"capture": "elliptical"}, 422, "apoapsisAltitudeM"),
+    ({"lowestFlybyAltitudeM": -1.0}, 422, "lowestFlybyAltitudeM"),
+    ({"departureS": 0.0}, 422, "departureS"),
+])
+def test_route_surveys_that_make_no_sense_are_refused_with_the_reason(client, change, status, says):
+    base, _ = universe(client, "solar-system-j2000")
+    r = client.post(f"{base}/flyby-routes", json={"originBodyId": "body-earth", "destinationBodyId": "body-mercury", "parkingAltitudeM": 300e3,
+                                                  "periapsisAltitudeM": 400e3, "departureSpanS": 30 * DAY, **change})
+    assert r.status_code == status and says in r.text

@@ -8,10 +8,10 @@ from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel
 
 from backend.models import Body
-from backend.spaceflight.requests import (ManeuverCreate, MissionCorrectionRequest, MissionCreate, MissionPlanRequest, OrbitChangeRequest, OrbitPreviewRequest,
-                                          SpacecraftCreate, SpacecraftUpdate, TransferWindowRequest)
-from backend.spaceflight.schemas import (ManeuverOut, ManeuverPreviewOut, MissionCorrectionOut, MissionOut, OrbitChangeOut, OrbitPreviewOut, TrajectoryOut,
-                                         TransferWindowsOut)
+from backend.spaceflight.requests import (FlybyRouteRequest, ManeuverCreate, MissionCorrectionRequest, MissionCreate, MissionPlanRequest, OrbitChangeRequest,
+                                          OrbitPreviewRequest, SpacecraftCreate, SpacecraftUpdate, TransferWindowRequest)
+from backend.spaceflight.schemas import (FlybyRoutesOut, ManeuverOut, ManeuverPreviewOut, MissionCorrectionOut, MissionOut, OrbitChangeOut, OrbitPreviewOut,
+                                         TrajectoryOut, TransferWindowsOut)
 from backend.universes import UniverseRegistry, get_registry
 
 router = APIRouter(prefix="/api/v1/universes", tags=["spaceflight"])
@@ -86,6 +86,12 @@ def delete_maneuver(universe_id: str, maneuver_id: str, epoch: int = Epoch, reg:
 def transfer_windows(universe_id: str, req: TransferWindowRequest, reg: UniverseRegistry = Depends(get_registry)) -> TransferWindowsOut:
     """When to go from one body to another that orbits the same primary, and what it costs. A read: nothing is changed or scheduled."""
     return reg.get(universe_id).engine.transfer_windows(req)
+
+
+@router.post("/{universe_id}/flyby-routes", response_model=FlybyRoutesOut)
+def flyby_routes(universe_id: str, req: FlybyRouteRequest, reg: UniverseRegistry = Depends(get_registry)) -> FlybyRoutesOut:
+    """Whether flying past a third body on the way saves fuel, when, and at what cost in time. A read: nothing is changed or scheduled."""
+    return reg.get(universe_id).engine.flyby_routes(req)
 
 
 @router.post("/{universe_id}/missions", response_model=MissionOut, status_code=201)

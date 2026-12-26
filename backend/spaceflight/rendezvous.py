@@ -23,7 +23,7 @@ from typing import NamedTuple, Optional
 from backend.spaceflight import lambert, orbits, planner, windows
 from backend.spaceflight.craft import Spacecraft
 from backend.spaceflight.dynamics import build_hierarchy, gravitators, particle_index, relative_state
-from backend.spaceflight.interplanetary import Correction, NoSolution, _solve3, _totals
+from backend.spaceflight.interplanetary import Correction, NoSolution, _solve3, _totals, sampler
 from backend.spaceflight.planner import _DESIGN, _Flyer, _Watch, PlannerTimeout, PlanResult, _copy, _integrate, _unsupported
 from backend.spaceflight.drive import Drive
 
@@ -371,12 +371,6 @@ def _arrival_parts(pilot: _Pilot, node_s: float, flight: _Arrival, final: dict, 
         "trajectoryEndS": final["endS"]}
 
 
-def _sampler(trajectory: list, ids: tuple):
-    def sample(s) -> None:
-        trajectory.append((s.t, *((b.x, b.y, b.z) for b in (s.particles[particle_index(s, i)] for i in ids))))
-    return sample
-
-
 def _safe_distance(sim, craft_id: str, target_id: str) -> float:
     return SAFE_RADII * (sim.particles[particle_index(sim, craft_id)].r + sim.particles[particle_index(sim, target_id)].r)
 
@@ -480,7 +474,7 @@ def _design(sim, craft_id: str, craft: Spacecraft, craft_ids: set, request: Rend
             if orbits.norm(flight.miss) > 0.02 * request.distance_m:
                 raise NoSolution(f"the shooting did not converge ({orbits.norm(flight.miss):.0f} m from the arrival point)")
             trajectory: list = []
-            sample = _sampler(trajectory, (craft_id, reference.id, target_id))
+            sample = sampler(trajectory, (craft_id, reference.id, target_id))
             _approach(sim, watch, c.departure_s, period, sample)
             final = pilot.final(c.departure_s, burn, flight.second, sample)
         except NoSolution as exc:
@@ -580,7 +574,7 @@ def correct(sim, craft_id: str, craft: Spacecraft, craft_ids: set, plan: dict, o
         if orbits.norm(flight.miss) > 0.02 * request.distance_m:
             raise NoSolution(f"the correction did not converge ({orbits.norm(flight.miss):.0f} m from the arrival point)")
         trajectory: list = []
-        final = pilot.final(node, burn, flight.second, _sampler(trajectory, (craft_id, reference.id, target_id)))
+        final = pilot.final(node, burn, flight.second, sampler(trajectory, (craft_id, reference.id, target_id)))
         parts = _arrival_parts(pilot, node, flight, final, plan["departure"]["epochS"])
         dv = orbits.norm(burn)
         after = {**parts, "rendezvous": {**plan["rendezvous"], **parts["rendezvous"]},

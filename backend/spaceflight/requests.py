@@ -234,9 +234,23 @@ class MissionPlanRequest(BaseModel):
     # Rendezvous only, and the only one of these times it takes: arrive at most this long from now (default: eight revolutions of the target).
     withinS: Optional[float] = Field(default=None, gt=0, le=MAX_TIME_S, allow_inf_nan=False)
     separateAfterDeparture: bool = False  # drop the stage that began the departure burn when that burn is over (if it is still there)
+    # Fly past this body on the way (a gravity assist): on the dates of a route from the survey, or, without dates, on the cheapest one.
+    viaBodyId: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    flybyS: Optional[float] = Field(default=None, ge=-MAX_TIME_S, le=MAX_TIME_S, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def _window(self) -> "MissionPlanRequest":
+        dates = (self.departureS, self.flybyS, self.arrivalS)
+        if self.viaBodyId is None:
+            if self.flybyS is not None:
+                raise ValueError("flybyS needs viaBodyId")
+        else:
+            if self.transferTimeS is not None:
+                raise ValueError("a route past another body has dates, not a transfer time")
+            if any(x is not None for x in dates) and any(x is None for x in dates):
+                raise ValueError("a route past another body needs departureS, flybyS and arrivalS, or none of them")
+            if self.flybyS is not None and not self.departureS < self.flybyS < self.arrivalS:
+                raise ValueError("flybyS must lie between departureS and arrivalS")
         if self.arrivalS is not None and self.departureS is None:
             raise ValueError("arrivalS needs departureS")
         if self.departureS is not None and self.earliestDepartureS is not None:
@@ -290,6 +304,14 @@ class MissionCorrectionRequest(BaseModel):
     execute: bool = False
 
 
+def _capture_matches(self):
+    if (self.capture == "elliptical") != (self.apoapsisAltitudeM is not None):
+        raise ValueError('apoapsisAltitudeM is required with capture = "elliptical" and not allowed otherwise')
+    if self.apoapsisAltitudeM is not None and self.apoapsisAltitudeM < self.periapsisAltitudeM:
+        raise ValueError("apoapsisAltitudeM must not be below periapsisAltitudeM")
+    return self
+
+
 class TransferWindowRequest(BaseModel):
     """A launch-window survey between two bodies that orbit the same body. Times default to the next synodic period and to 0.35 to 2 times
     the Hohmann flight time."""
@@ -309,14 +331,29 @@ class TransferWindowRequest(BaseModel):
     departures: int = Field(default=72, ge=8, le=120)
     flights: int = Field(default=48, ge=8, le=120)
 
-    @model_validator(mode="after")
-    def _capture(self) -> "TransferWindowRequest":
-        if (self.capture == "elliptical") != (self.apoapsisAltitudeM is not None):
-            raise ValueError('apoapsisAltitudeM is required with capture = "elliptical" and not allowed otherwise')
-        if self.apoapsisAltitudeM is not None and self.apoapsisAltitudeM < self.periapsisAltitudeM:
-            raise ValueError("apoapsisAltitudeM must not be below periapsisAltitudeM")
-        return self
+    _capture = model_validator(mode="after")(_capture_matches)
+
+
+class FlybyRouteRequest(BaseModel):
+    """A survey of the ways from one body to another past a third (all orbit the same body), next to the direct one. Without `viaBodyId` every body
+    heavy enough to help is tried. Times default to a few cycles and to flights that are not much longer than the direct one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    originBodyId: str = Field(min_length=1, max_length=64)
+    destinationBodyId: str = Field(min_length=1, max_length=64)
+    viaBodyId: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    parkingAltitudeM: float = Field(gt=0, le=MAX_POSITION_M, allow_inf_nan=False)
+    periapsisAltitudeM: float = Field(gt=0, le=MAX_POSITION_M, allow_inf_nan=False)
+    capture: Literal["circular", "elliptical", "none"] = "circular"
+    apoapsisAltitudeM: Optional[float] = Field(default=None, gt=0, le=MAX_POSITION_M, allow_inf_nan=False)
+    earliestDepartureS: Optional[float] = Field(default=None, ge=-MAX_TIME_S, le=MAX_TIME_S, allow_inf_nan=False)
+    departureSpanS: Optional[float] = Field(default=None, gt=0, le=MAX_TIME_S, allow_inf_nan=False)
+    longestFlightS: Optional[float] = Field(default=None, gt=0, le=MAX_TIME_S, allow_inf_nan=False)
+    lowestFlybyAltitudeM: Optional[float] = Field(default=None, ge=0, le=MAX_POSITION_M, allow_inf_nan=False)
+
+    _capture = model_validator(mode="after")(_capture_matches)
 
 
 __all__ = ["OrbitSpec", "StateSpec", "PropulsionSpec", "SpacecraftCreate", "SpacecraftUpdate", "OrbitPreviewRequest", "ManeuverCreate", "OrbitChangeRequest", "MissionObjective",
-           "MissionCreate", "MissionPlanRequest", "MissionCorrectionRequest", "TransferWindowRequest", "MAX_SPEED_M_PER_S"]
+           "MissionCreate", "MissionPlanRequest", "MissionCorrectionRequest", "TransferWindowRequest", "FlybyRouteRequest", "MAX_SPEED_M_PER_S"]

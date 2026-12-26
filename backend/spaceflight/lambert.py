@@ -148,6 +148,16 @@ def solve(r1: Vec, r2: Vec, tof: float, mu: float, normal: Vec) -> tuple[Vec, Ve
     return _velocities(_single(geo), geo, mu)
 
 
+def steer(planned: tuple, actual: tuple, target: Vec, tof: float, mu: float) -> Vec:
+    """The change of velocity that brings a craft with the state `actual` (r, v), which should have the state `planned`, to `target` in the time `tof`
+    all the same. The difference of two arcs to the target, from both positions, is what the displacement asks for; what else bends the path (other
+    bodies) does the same to both and drops out, so the planned velocity need not be that of a two-body arc."""
+    (r0, v0), (r1, v1) = planned, actual
+    normal = cross(r0, v0)
+    a, b = solve(r0, target, tof, mu, normal)[0], solve(r1, target, tof, mu, normal)[0]
+    return tuple((q - p) - (w - u) for p, q, u, w in zip(a, b, v0, v1))
+
+
 def _minimum_time(lam: float, n: int) -> tuple[float, float]:
     """(x, T) of the shortest arc with `n` complete revolutions (Halley's iteration on dT/dx = 0)."""
     x, t = 0.0, _time(0.0, lam, n)

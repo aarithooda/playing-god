@@ -24,7 +24,8 @@ from backend.spaceflight.craft import Mission, SpaceflightBook
 from backend.spaceflight.dynamics import Hierarchy
 
 # Plan-versus-simulation agreement at a node (documented in docs/SPACE_MISSION_DESIGN.md): the planner and the engine integrate the
-# same equations with the same integrator from the same state, so they differ only by round-off amplified along the trajectory.
+# same equations with the same integrator from the same state, so they differ only by round-off amplified along the trajectory (behind a
+# flyby by much more: see _agreement).
 POSITION_AGREEMENT_M = 1000.0
 VELOCITY_AGREEMENT_M_PER_S = 1.0
 SHORTFALL_REL = 1.0e-6  # a burn that delivered less than (1 - this) of its delta-v ran out of propellant
@@ -39,16 +40,20 @@ def _fail(mission: Mission, t: float, *reasons: str, outcome: Optional[dict] = N
                    outcome=outcome if outcome is not None else mission.outcome, checks=checks or mission.checks)
 
 
-def _agreement(nodes: list) -> tuple:
-    rows = []
+def _agreement(nodes: list, tolerance_m: float) -> tuple:
+    """`tolerance_m`: of the mission. Behind a flyby, which magnifies the round-off a thousand times and more, agreement means that much."""
+    rows, past = [], False
     for n in nodes:
         if n.predicted_state is None or n.actual_state is None:
             continue
+        r, v = (orbits.norm(x) for x in n.predicted_state)
+        position = max(POSITION_AGREEMENT_M, tolerance_m) if past else POSITION_AGREEMENT_M
+        velocity = max(VELOCITY_AGREEMENT_M_PER_S, position * v / r) if past else VELOCITY_AGREEMENT_M_PER_S  # a displaced craft also flies another way
+        past = past or n.role == "assist"
         dr = orbits.norm(orbits.sub(n.actual_state[0], n.predicted_state[0]))
         dv = orbits.norm(orbits.sub(n.actual_state[1], n.predicted_state[1]))
         rows.append({"maneuverId": n.id, "role": n.role, "epochS": n.started_at_s, "positionDifferenceM": dr, "velocityDifferenceMPerS": dv,
-                     "positionToleranceM": POSITION_AGREEMENT_M, "velocityToleranceMPerS": VELOCITY_AGREEMENT_M_PER_S,
-                     "ok": dr <= POSITION_AGREEMENT_M and dv <= VELOCITY_AGREEMENT_M_PER_S})
+                     "positionToleranceM": position, "velocityToleranceMPerS": velocity, "ok": dr <= position and dv <= velocity})
     return tuple(rows)
 
 
@@ -154,7 +159,7 @@ def evaluate(mission: Mission, book: SpaceflightBook, t: float, hierarchy: Hiera
     nodes = [book.maneuvers.get(i) for i in mission.maneuver_ids]
     if any(n is None for n in nodes):
         return _fail(mission, t, "a manoeuvre node of the mission was removed before it executed")
-    agreement = _agreement(nodes)
+    agreement = _agreement(nodes, mission.objective["toleranceM"])
     for n in nodes:
         if n.status == "failed":
             return replace(_fail(mission, t, f"{n.label or n.role}: {n.failure}"), agreement=agreement)
@@ -164,6 +169,7 @@ def evaluate(mission: Mission, book: SpaceflightBook, t: float, hierarchy: Hiera
     notes = ()
     if mission.plan_fingerprint is not None and mission.plan_fingerprint != fingerprint(book, hierarchy):
         notes = ("the universe changed after the plan was committed: the planned trajectory no longer predicts this flight",)
+    notes += tuple(n.failure for n in nodes if n.role == "trim" and n.failure and n.status == "executed")
     if leaving:
         notes += ("the target has burns ahead that the plan does not know of",)
     if all(n.status == "planned" for n in nodes):
@@ -180,6 +186,8 @@ def evaluate(mission: Mission, book: SpaceflightBook, t: float, hierarchy: Hiera
             phase = {"departure": "departure burn", "correction": "correction burn", "arrival": "arrival burn"}.get(current.role, "insertion burn")
         else:
             phase = f"coasting to {destination}"
+            if current.role == "assist":
+                phase = f"coasting to {names.get(current.reference_body_id, current.reference_body_id)}, past it to {destination}"
             if meeting and target_position is not None:
                 phase = f"on the way to {destination}, {_length(orbits.norm(orbits.sub(craft_state[0], target_position)))} away"
         return replace(mission, status="in_progress", phase=phase, agreement=agreement, reasons=notes, updated_at_s=t)

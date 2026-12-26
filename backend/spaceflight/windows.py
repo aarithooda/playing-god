@@ -14,7 +14,7 @@ import math
 import time
 import warnings
 from dataclasses import dataclass
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from backend.collisions import StepCollapseGuard, select_ias15
 from backend.spaceflight import lambert, orbits
@@ -29,7 +29,7 @@ MAX_SPAN_REVOLUTIONS = 6.0  # ... but never more than this many revolutions of t
 SAMPLES_PER_REVOLUTION = 160  # of the faster body: cubic Hermite interpolation is then good to ~1e-8 of the distance
 MAX_SAMPLES = 6000
 MAX_OPPORTUNITIES = 4
-MAX_FRAGILITY = 0.35  # see Point.fragility: opportunities are only looked for below this
+MAX_FRAGILITY = 0.35  # see fragility(): opportunities are only looked for below this
 DEFAULT_TIME_BUDGET_S = 20.0
 
 
@@ -119,9 +119,10 @@ def simplified(sim, hierarchy: Hierarchy, primary_id: str, *, keep=frozenset(), 
 
 
 class Ephemeris:
-    """States of a few bodies relative to the primary over [t0, t1]: samples of one integration, cubic Hermite between them."""
+    """States of a few bodies relative to the primary over [t0, t1]: samples of one integration, cubic Hermite between them.
+    `every`: body id -> (keep only every how-manieth sample of it, until when it is needed), for bodies of very different speeds."""
 
-    def __init__(self, sim, primary_id: str, ids: tuple, t1: float, samples: int, check=lambda: None):
+    def __init__(self, sim, primary_id: str, ids: tuple, t1: float, samples: int, check=lambda: None, every: Optional[dict] = None):
         self.t0, self.t1 = sim.t, t1
         self.n = samples
         self.h = (t1 - self.t0) / samples
@@ -131,22 +132,29 @@ class Ephemeris:
         p = particle_index(sim, primary_id)
         index = [particle_index(sim, i) for i in ids]
         rows = {i: [] for i in ids}
+        self.stride = {i: (every or {}).get(i, (1, t1))[0] for i in ids}
+        last = {i: math.ceil(((every or {}).get(i, (1, t1))[1] - self.t0) / (self.h * self.stride[i]) - 1.0e-9) * self.stride[i] for i in ids}
         for k in range(samples + 1):
             if k % 16 == 0:
                 check()
+            if every is not None and not any(k % self.stride[i] == 0 and k <= last[i] for i in ids):
+                continue
             sim.integrate(self.t0 + self.h * k)
             q = sim.particles[p]
             for i, j in zip(ids, index):
+                if every is not None and (k % self.stride[i] or k > last[i]):
+                    continue
                 b = sim.particles[j]
                 rows[i].append(((b.x - q.x, b.y - q.y, b.z - q.z), (b.vx - q.vx, b.vy - q.vy, b.vz - q.vz)))
         self.rows = rows
 
     def state(self, body_id: str, t: float) -> tuple:
-        x = min(max((t - self.t0) / self.h, 0.0), float(self.n))
-        k = min(int(x), self.n - 1)
+        rows, h = self.rows[body_id], self.h * self.stride[body_id]
+        x = min(max((t - self.t0) / h, 0.0), float(len(rows) - 1))
+        k = min(int(x), len(rows) - 2)
         s = x - k
-        (r0, v0), (r1, v1) = self.rows[body_id][k], self.rows[body_id][k + 1]
-        h, s2, s3 = self.h, s * s, s * s * s
+        (r0, v0), (r1, v1) = rows[k], rows[k + 1]
+        s2, s3 = s * s, s * s * s
         a, b, c, d = 2 * s3 - 3 * s2 + 1, (s3 - 2 * s2 + s) * h, -2 * s3 + 3 * s2, (s3 - s2) * h
         r = tuple(a * p + b * u + c * q + d * w for p, u, q, w in zip(r0, v0, r1, v1))
         a, b, c, d = (6 * s2 - 6 * s) / h, 3 * s2 - 4 * s + 1, (6 * s - 6 * s2) / h, 3 * s2 - 2 * s
@@ -191,23 +199,54 @@ class Point:
 
     @property
     def fragility(self) -> float:
-        """How many radians the transfer's plane turns per radian the transfer angle changes: tan(tilt) / |sin(angle)|. Near 180 degrees the
-        burn hardly moves the arrival point across the plane, so the small displacements the other planets cause ask for a wholly
-        different plane. Such a transfer looks cheap in a two-body table and cannot be flown as drawn; coplanar orbits do not suffer."""
-        sine = abs(math.sin(self.angle_rad))
-        return math.inf if sine == 0.0 else abs(math.tan(self.tilt_rad)) / sine
+        return fragility(self.angle_rad, self.tilt_rad)
 
     @property
     def total(self) -> float:
         return self.departure_dv + self.insertion_dv
 
 
-class Survey:
-    """The transfer problem between two bodies as a function of (departure time, flight time)."""
+class Arc(NamedTuple):
+    """One Lambert arc between two bodies: excess velocities at both ends (vectors, relative to the bodies) and its shape."""
 
-    def __init__(self, sim, craft_ids, request: WindowRequest, *, names: Optional[dict] = None, clock=time.monotonic,
-                 time_budget_s: float = DEFAULT_TIME_BUDGET_S):
-        names = names or {}
+    out: tuple
+    into: tuple
+    angle_rad: float
+    tilt_rad: float  # inclination to the orbit of the body it leaves
+
+    @property
+    def fragility(self) -> float:
+        return fragility(self.angle_rad, self.tilt_rad)
+
+
+def arc_between(ephemeris: Ephemeris, a: str, b: str, departure_s: float, flight_s: float, mu: float) -> Optional[Arc]:
+    """The arc that leaves body `a` at `departure_s` and meets body `b` after `flight_s`, in the sense of a's motion; None where none is defined."""
+    r1, u1 = ephemeris.state(a, departure_s)
+    r2, u2 = ephemeris.state(b, departure_s + flight_s)
+    normal = orbits.cross(r1, u1)
+    try:
+        v1, v2 = lambert.solve(r1, r2, flight_s, mu, normal)
+    except (lambert.LambertError, ArithmeticError, ValueError):
+        return None
+    angle = orbits.plane_angle(r1, r2)
+    if orbits.dot(orbits.cross(r1, r2), normal) < 0.0:
+        angle = orbits.TWO_PI - angle
+    return Arc(orbits.sub(v1, u1), orbits.sub(v2, u2), angle, orbits.plane_angle(orbits.cross(r1, v1), normal))
+
+
+def fragility(angle_rad: float, tilt_rad: float) -> float:
+    """How many radians the plane of an arc turns per radian its transfer angle changes: tan(tilt) / |sin(angle)|. Near 180 degrees the
+    burn hardly moves the arrival point across the plane, so the small displacements the other planets cause ask for a wholly
+    different plane. Such a transfer looks cheap in a two-body table and cannot be flown as drawn; coplanar orbits do not suffer."""
+    sine = abs(math.sin(angle_rad))
+    return math.inf if sine == 0.0 else abs(math.tan(tilt_rad)) / sine
+
+
+class Ends:
+    """What every survey between two bodies of one primary shares: the bodies, the orbits at both ends and the model of the system.
+    `request`: anything with the fields of WindowRequest that describe the two ends."""
+
+    def __init__(self, sim, craft_ids, request, names: dict, clock, time_budget_s: float):
         self.request = request
         self._clock, self._started, self._budget = clock, clock(), time_budget_s
         hierarchy = build_hierarchy(gravitators(sim, set(craft_ids)))
@@ -215,8 +254,10 @@ class Survey:
         self.hierarchy = hierarchy
         origin, destination = hierarchy.by_id(request.origin_id), hierarchy.by_id(request.destination_id)
         self.origin, self.destination = origin, destination
-        model = simplified(sim, hierarchy, self.primary_id, craft_ids=set(craft_ids))
+        self.model = model = simplified(sim, hierarchy, self.primary_id, craft_ids=set(craft_ids))
         self.bodies_in_model = model.N
+        self.now = sim.t
+        self.names = names
         primary = model.particles[particle_index(model, self.primary_id)]
         self.mu = sim.G * primary.m
         self.mu_origin, self.mu_destination = sim.G * origin.mass_kg, sim.G * destination.mass_kg
@@ -229,23 +270,53 @@ class Survey:
                 raise WindowError(f"the {what} does not fit well inside the sphere of influence of {names.get(body.id, body.id)} "
                                   f"({hierarchy.soi[body.id] / 1e3:.0f} km)")
 
-        def osculating(b):
-            q = model.particles[particle_index(model, b.id)]
+    def semi_major_axis(self, body_id: str) -> float:
+        """Of the body's present orbit about the primary; WindowError when it is not a closed one."""
+        name = self.names.get(body_id, body_id)
+        primary, q = (self.model.particles[particle_index(self.model, i)] for i in (self.primary_id, body_id))
+        try:
             el = orbits.state_to_elements((q.x - primary.x, q.y - primary.y, q.z - primary.z),
                                           (q.vx - primary.vx, q.vy - primary.vy, q.vz - primary.vz), self.mu)
-            if not el.e < 1.0:
-                raise WindowError(f"{names.get(b.id, b.id)} is not on a closed orbit about {names.get(self.primary_id, self.primary_id)}")
-            return el
-
-        try:
-            a1, a2 = osculating(origin).a, osculating(destination).a
         except orbits.OrbitError as exc:
-            raise WindowError(f"the orbits of the two bodies are degenerate: {exc}") from exc
+            raise WindowError(f"the orbit of {name} is degenerate: {exc}") from exc
+        if not el.e < 1.0:
+            raise WindowError(f"{name} is not on a closed orbit about {self.names.get(self.primary_id, self.primary_id)}")
+        return el.a
+
+    def check(self) -> None:
+        if self._clock() - self._started > self._budget:
+            raise WindowTimeout()
+
+    def describe_departure(self, departure_s: float, v_inf: tuple) -> dict:
+        """Which way the craft leaves the origin, and the parking orbit that allows it."""
+        s = orbits.unit(v_inf)
+        r1, u1 = self.ephemeris.state(self.origin.id, departure_s)
+        i, raan = parking_plane(v_inf, orbits.cross(r1, u1))
+        return {"c3M2PerS2": orbits.dot(v_inf, v_inf), "departureExcessSpeedMPerS": orbits.norm(v_inf),
+                "departureAsymptote": {"longitudeDeg": math.degrees(math.atan2(s[1], s[0])) % 360.0,
+                                       "latitudeDeg": math.degrees(math.asin(max(-1.0, min(1.0, s[2]))))},
+                "parkingPlane": {"inclinationDeg": math.degrees(i), "raanDeg": math.degrees(raan) % 360.0}}
+
+    def describe(self, p: Point) -> dict:
+        """One transfer in full (SI, degrees)."""
+        return {"departureS": p.departure_s, "arrivalS": p.departure_s + p.flight_s, "flightTimeS": p.flight_s,
+                **self.describe_departure(p.departure_s, p.v_inf_departure), "arrivalExcessSpeedMPerS": orbits.norm(p.v_inf_arrival),
+                "departureDeltaVMPerS": p.departure_dv, "insertionDeltaVMPerS": p.insertion_dv, "totalDeltaVMPerS": p.total,
+                "transferAngleDeg": math.degrees(p.angle_rad), "arcType": "I" if p.angle_rad < math.pi else "II"}
+
+
+class Survey(Ends):
+    """The transfer problem between two bodies as a function of (departure time, flight time)."""
+
+    def __init__(self, sim, craft_ids, request: WindowRequest, *, names: Optional[dict] = None, clock=time.monotonic,
+                 time_budget_s: float = DEFAULT_TIME_BUDGET_S):
+        super().__init__(sim, craft_ids, request, names or {}, clock, time_budget_s)
+        origin, destination = self.origin, self.destination
+        a1, a2 = self.semi_major_axis(origin.id), self.semi_major_axis(destination.id)
         p1, p2 = orbits.orbital_period(self.mu, a1), orbits.orbital_period(self.mu, a2)
         longest = MAX_SPAN_REVOLUTIONS * max(p1, p2)
         self.synodic_s = None if math.isclose(p1, p2, rel_tol=1e-9) else 1.0 / abs(1.0 / p1 - 1.0 / p2)
         self.hohmann = orbits.hohmann(self.mu, a1, a2)
-        self.now = sim.t
         self.first = max(request.earliest_departure_s if request.earliest_departure_s is not None else sim.t, sim.t)
         span = request.departure_span_s or min(SYNODIC_SPAN * (self.synodic_s or math.inf), longest)
         self.last = self.first + span
@@ -266,30 +337,17 @@ class Survey:
             raise WindowError("the period is too long to analyse in one go: ask for shorter flight times or a shorter span of departures, or analyse "
                               "later, closer to the departure")
         try:
-            self.ephemeris = Ephemeris(model, self.primary_id, (origin.id, destination.id), self.last + self.max_flight, max(samples, 32), self.check)
+            self.ephemeris = Ephemeris(self.model, self.primary_id, (origin.id, destination.id), self.last + self.max_flight, max(samples, 32), self.check)
         except KeyError as exc:  # pragma: no cover - the bodies are never merged
             raise WindowError(f"unknown body {exc}") from exc
 
-    def check(self) -> None:
-        if self._clock() - self._started > self._budget:
-            raise WindowTimeout()
-
     def point(self, departure_s: float, flight_s: float) -> Optional[Point]:
         """The transfer that leaves at `departure_s` and takes `flight_s`; None where no arc is defined (180 degrees)."""
-        r1, u1 = self.ephemeris.state(self.origin.id, departure_s)
-        r2, u2 = self.ephemeris.state(self.destination.id, departure_s + flight_s)
-        normal = orbits.cross(r1, u1)
-        try:
-            v1, v2 = lambert.solve(r1, r2, flight_s, self.mu, normal)
-        except (lambert.LambertError, ArithmeticError, ValueError):
+        arc = arc_between(self.ephemeris, self.origin.id, self.destination.id, departure_s, flight_s, self.mu)
+        if arc is None:
             return None
-        out, into = orbits.sub(v1, u1), orbits.sub(v2, u2)
-        angle = orbits.plane_angle(r1, r2)
-        if orbits.dot(orbits.cross(r1, r2), normal) < 0.0:
-            angle = orbits.TWO_PI - angle
-        return Point(departure_s, flight_s, out, into, angle, departure_delta_v(self.mu_origin, self.parking_radius, orbits.norm(out)),
-                     insertion_delta_v(self.mu_destination, self.periapsis, self.apoapsis, orbits.norm(into)),
-                     orbits.plane_angle(orbits.cross(r1, v1), normal))
+        return Point(departure_s, flight_s, arc.out, arc.into, arc.angle_rad, departure_delta_v(self.mu_origin, self.parking_radius, orbits.norm(arc.out)),
+                     insertion_delta_v(self.mu_destination, self.periapsis, self.apoapsis, orbits.norm(arc.into)), arc.tilt_rad)
 
     def refine(self, start: Point, steps: tuple, cost=lambda p: p.total if p.fragility < MAX_FRAGILITY else math.inf) -> Point:
         """Pattern search from a grid point to the local optimum (inside the analysed window)."""
@@ -308,19 +366,6 @@ class Survey:
                 if dt < 1.0e-5 * steps[0]:
                     break
         return best
-
-    def describe(self, p: Point) -> dict:
-        """One transfer in full (SI, degrees)."""
-        out, into = orbits.norm(p.v_inf_departure), orbits.norm(p.v_inf_arrival)
-        s = orbits.unit(p.v_inf_departure)
-        i, raan = self.parking_plane(p)
-        return {"departureS": p.departure_s, "arrivalS": p.departure_s + p.flight_s, "flightTimeS": p.flight_s,
-                "c3M2PerS2": out * out, "departureExcessSpeedMPerS": out, "arrivalExcessSpeedMPerS": into,
-                "departureDeltaVMPerS": p.departure_dv, "insertionDeltaVMPerS": p.insertion_dv, "totalDeltaVMPerS": p.total,
-                "transferAngleDeg": math.degrees(p.angle_rad), "arcType": "I" if p.angle_rad < math.pi else "II",
-                "departureAsymptote": {"longitudeDeg": math.degrees(math.atan2(s[1], s[0])) % 360.0,
-                                       "latitudeDeg": math.degrees(math.asin(max(-1.0, min(1.0, s[2]))))},
-                "parkingPlane": {"inclinationDeg": math.degrees(i), "raanDeg": math.degrees(raan) % 360.0}}
 
     def parking_plane(self, p: Point) -> tuple[float, float]:
         r1, u1 = self.ephemeris.state(self.origin.id, p.departure_s)

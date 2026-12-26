@@ -69,6 +69,8 @@ class TransferRequest:
     earliest_departure_s: Optional[float] = None
     departure_s: Optional[float] = None  # a chosen launch window (interplanetary.py): leave as close to this time as the parking orbit allows
     arrival_s: Optional[float] = None  # ... and be at the periapsis at this time
+    via_id: Optional[str] = None  # fly past this body on the way (gravity_assist.py)
+    flyby_s: Optional[float] = None  # ... at this time
     separate: bool = False  # drop the stage that began the departure burn when that burn is over
 
 
