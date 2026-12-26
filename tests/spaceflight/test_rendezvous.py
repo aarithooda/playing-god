@@ -53,7 +53,7 @@ def pair(ahead_deg, target_altitude=400.0e3, **target):
 
 
 # ---------- the cost ----------
-@pytest.mark.parametrize("ahead_deg, revolutions", [(40.0, 5), (-40.0, 5), (120.0, 9)])
+@pytest.mark.parametrize("ahead_deg, revolutions", [(40.0, 5), (-40.0, 5), (120.0, 12)])
 def test_catching_up_on_one_orbit_costs_what_the_phasing_orbit_costs(ahead_deg, revolutions):
     svc, chaser, station = pair(ahead_deg)
     distance = 1000.0
@@ -78,10 +78,29 @@ def test_between_two_circles_the_cost_is_hohmanns_when_there_is_time_to_wait_for
     assert hohmann * (1.0 - 1.0e-4) <= total <= hohmann * 1.01
 
 
+@pytest.mark.parametrize("ahead_deg", [20.0, 60.0, 100.0])
+def test_while_the_drift_closes_the_gap_in_time_the_cost_does_not_depend_on_it(ahead_deg):
+    """The lower orbit gains 9 degrees every revolution by itself: from up to 100 degrees behind, waiting (or an intermediate orbit) costs nothing."""
+    svc, earth = earth_service()
+    chaser = add_craft(svc, earth, 300.0e3, name="Chaser", dry=3000.0, propellant=3000.0)
+    station = add_craft(svc, earth, 420.0e3, name="Station", trueAnomalyDeg=ahead_deg)
+    r1, r2 = R_EARTH + 300.0e3, R_EARTH + 420.0e3
+    at = 0.5 * (r1 + r2)
+    hohmann = (math.sqrt(MU_EARTH * (2.0 / r1 - 1.0 / at)) - math.sqrt(MU_EARTH / r1)) + (math.sqrt(MU_EARTH / r2) - math.sqrt(MU_EARTH * (2.0 / r2 - 1.0 / at)))
+    assert meet(svc, chaser, station, withinS=18.0 * 3600.0).plan["totals"]["deltaVMPerS"] == pytest.approx(hohmann, rel=2.0e-3)
+
+
+def test_the_way_there_does_not_skim_the_ground():
+    """A phasing orbit may dip, but not below a third of the lower orbit's altitude. The simulation has no air; a real flight would meet it."""
+    svc, chaser, station = pair(150.0)
+    plan = meet(svc, chaser, station, withinS=9.5 * PERIOD).plan  # nine revolutions in the lower orbit would dip to 16 km
+    assert plan["rendezvous"]["lowestAltitudeM"] >= 400.0e3 / 3.0 - 100.0
+
+
 def test_more_time_never_costs_more():
     costs = []
-    for revolutions in (2.5, 3.5, 7.5):
-        svc, chaser, station = pair(30.0)
+    for revolutions in (1.5, 3.5, 7.5):
+        svc, chaser, station = pair(-30.0)
         costs.append(meet(svc, chaser, station, withinS=revolutions * PERIOD).plan["totals"]["deltaVMPerS"])
     assert costs[0] > costs[1] > costs[2]
 
@@ -138,6 +157,16 @@ def test_it_stays_near_the_target_for_the_next_revolution_as_predicted():
     held = mission.plan["rendezvous"]
     assert held["holdMinM"] - 2.0 <= min(seen) and max(seen) <= held["holdMaxM"] + 2.0
     assert 950.0 < min(seen) and max(seen) < 1050.0
+
+
+def test_on_the_way_the_mission_says_how_far_the_target_is():
+    svc, chaser, station = pair(35.0)
+    mission = meet(svc, chaser, station, withinS=4.0 * PERIOD)
+    svc.commit_mission(mission.id)
+    svc.step(mission.plan["departure"]["epochS"] + 1000.0)
+    state = svc.snapshot()
+    distance = separation(state, chaser.id, station.id)[0]
+    assert state.spaceflight.missions[0].phase == f"on the way to Station, {distance / 1e3:,.1f} km away"
 
 
 def test_with_other_bodies_pulling_the_flight_still_ends_at_the_target():

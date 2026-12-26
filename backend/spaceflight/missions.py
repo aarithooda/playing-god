@@ -86,7 +86,7 @@ def _orbit_outcome(el, mu: float, body_radius: float, t: float) -> dict:
 
 
 def _length(x: float) -> str:
-    return f"{x:.0f} m" if x < 1.0e4 else f"{x / 1e3:,.1f} km"
+    return f"{x:,.0f} m" if x < 1.0e4 else f"{x / 1e3:,.1f} km"
 
 
 def _rendezvous(mission: Mission, t: float, nodes: list, agreement: tuple, notes: tuple, target: str) -> Optional[Mission]:
@@ -117,9 +117,9 @@ def _rendezvous(mission: Mission, t: float, nodes: list, agreement: tuple, notes
 
 
 def evaluate(mission: Mission, book: SpaceflightBook, t: float, hierarchy: Hierarchy, craft_state, g: float,
-             names: Optional[dict] = None) -> Mission:
+             names: Optional[dict] = None, target_position=None) -> Mission:
     """The mission as the present simulation state says it is. `craft_state`: (position, velocity) of its spacecraft, or None when
-    the spacecraft no longer exists. `names`: body id -> display name for the texts. Pure: returns the same record when nothing
+    the spacecraft no longer exists. `names`: body id -> display name for the texts. `target_position`: of the spacecraft to meet. Pure: returns the same record when nothing
     changed."""
     names = names or {}
     if mission.status in ("completed", "failed", "unsupported"):
@@ -180,6 +180,8 @@ def evaluate(mission: Mission, book: SpaceflightBook, t: float, hierarchy: Hiera
             phase = {"departure": "departure burn", "correction": "correction burn", "arrival": "arrival burn"}.get(current.role, "insertion burn")
         else:
             phase = f"coasting to {destination}"
+            if meeting and target_position is not None:
+                phase = f"on the way to {destination}, {_length(orbits.norm(orbits.sub(craft_state[0], target_position)))} away"
         return replace(mission, status="in_progress", phase=phase, agreement=agreement, reasons=notes, updated_at_s=t)
 
     # every node has executed: judge the actual state

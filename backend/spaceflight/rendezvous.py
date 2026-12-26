@@ -37,6 +37,7 @@ SHORT_FLIGHT = 1.15  # revolutions: up to here every departure is tried ("wait, 
 MIN_FLIGHT = 0.08
 MIN_SINE = 0.02  # nearer to 0 or 180 degrees the plane of an arc turns with every metre; the cost there differs by less than one part in a thousand
 CANDIDATES = 6
+LOWEST = 1.0 / 3.0  # of the lower orbit's altitude: the way there stays above it (the simulation has no air, but a real flight would meet it)
 SAFE_RADII = 5.0  # they stay this many times the two collision radii apart
 KEEP_OUT = 0.5  # of the requested distance: no closer than this on the way in
 BEHIND, AHEAD = "behind", "ahead"
@@ -144,7 +145,11 @@ class _Survey:
                 starts.append(c)
                 if len(starts) == CANDIDATES:
                     break
-        return sorted((self.refine(c, step) for c in starts), key=lambda c: c.cost)
+        optima: list = []
+        for c in sorted((self.refine(c, step) for c in starts), key=lambda c: c.cost):
+            if all(abs(c.departure_s - o.departure_s) > 0.1 * step or abs(c.arrival_s - o.arrival_s) > 0.1 * step for o in optima):
+                optima.append(c)
+        return optima
 
     def refine(self, best: Candidate, step: float) -> Candidate:
         """Pattern search on the two times."""
@@ -439,14 +444,15 @@ def _design(sim, craft_id: str, craft: Spacecraft, craft_ids: set, request: Rend
         burn_room = 0.0 if craft.thrust_n <= 0.0 else 0.5 * min(0.1 * period, burn_window(delta_v_capacity(craft.dry_mass_kg, craft.propellant_kg, craft.isp_s), 0.0, False,
                                                                                          craft.mass_kg, craft.propellant_kg, craft.thrust_n, craft.isp_s).end_s)
     first, last = t0 + LEAD_S + burn_room, t0 + within
-    late = NoSolution("there is too little time: no arc reaches it without touching "
-                      f"{name(reference.id)}. Allow more time (one revolution takes {period / 60.0:.0f} min)")
+    lowest = LOWEST * (min(el.periapsis for el in elements) - reference.radius_m)
+    late = NoSolution(f"there is too little time: no arc reaches it without going below {lowest / 1e3:.0f} km over {name(reference.id)}. "
+                      f"Allow more time (one revolution takes {period / 60.0:.0f} min)")
     if last - first < MIN_FLIGHT * period:
         raise late
     samples = math.ceil(within / min(own, period) * SURVEY_SAMPLES)
     ephemeris = windows.Ephemeris(_copy(sim, watch), reference.id, (craft_id, target_id), last, max(samples, 32), check)
     survey = _Survey(ephemeris, _Station(ephemeris, target_id, request.distance_m), craft_id, mu, 0.5 * (own + period), first, last,
-                     reference.radius_m + p.r, ceiling, check)
+                     reference.radius_m + max(lowest, p.r), ceiling, check)
     found = survey.candidates()
     if not found:
         raise late

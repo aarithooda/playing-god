@@ -53,7 +53,8 @@ Standing requirements from the owner that apply to all future work:
 | IAS15 step-collapse guard | Implemented and verified (section 15) |
 | Launch-window survey; transfers between bodies of one primary; mid-course corrections | Implemented and verified (JPL 82-43; backend tests; `npm run e2e:interplanetary`) |
 | Orbit changes by goal (apsides, plane, inclination, escape); real vehicles | Implemented and verified against closed forms and published figures |
-| Gravity assists, landing, rendezvous, stages, low thrust, atmosphere, J2 | Not implemented; refused with a reason |
+| Rendezvous with another spacecraft | Implemented (D-075); no docking |
+| Gravity assists, landing, docking, stages, low thrust, atmosphere, J2 | Not implemented; refused with a reason |
 | Tidal deformation, crater shapes | Not implemented |
 | Scientific Exploration pillar; AI Universe Assistant pillar | Not started |
 
@@ -441,7 +442,7 @@ target), `PW_CHROMIUM_PATH` (Playwright specs) and `E2E_CHROMIUM` (the three jou
 Playwright's pinned one is missing, `E2E_PYTHON`, `E2E_BACKEND_PORT`, `E2E_VITE_PORT`, `PG_UPDATE_EVIDENCE=1` (refresh committed
 screenshots on purpose).
 
-Later results: `ENGINEERING_STATUS.md` §16 and §17. `E2E_GPU=1` runs the mission journeys on the graphics card.
+Later results: `ENGINEERING_STATUS.md` §16 to §18. `E2E_GPU=1` runs the mission journeys on the graphics card.
 
 **Expected results at `62e96df`** (measured locally and identical in CI):
 
@@ -538,7 +539,7 @@ An agent continuing before step 1 is done should branch from the newest branch o
 the checkpoint nor the mission-design work.
 
 **Stacked on #27 since then:** pull request #28 (collision outcomes everywhere, persistence; D-072; tip `6d060b1`), and on top of it the
-local branch `feature/space-mission-design` (D-073, D-074; not pushed as of 2026-12-25). What each commit did: [DEVLOG.md](DEVLOG.md).
+branch `feature/space-mission-design` (D-073 to D-075), pull request #29. What each commit did: [DEVLOG.md](DEVLOG.md).
 
 ## 20. Before you modify a subsystem
 

@@ -425,6 +425,7 @@ input[type="radio"], input[type="checkbox"] {
 .pg-timeline li[data-state="done"]::before { background: var(--ok); border-color: var(--ok); }
 .pg-timeline li[data-state="next"]::before { border-color: var(--accent); }
 .pg-timeline li[data-state="ahead"] .pg-timeline__label { color: var(--text-muted); }
+.pg-timeline__label { flex: none; }
 .pg-timeline__time { text-align: right; font-variant-numeric: tabular-nums; }
 .pg-window-mark {
   position: absolute;

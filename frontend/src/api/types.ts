@@ -740,13 +740,10 @@ export interface ManeuverDto {
 
 export type MissionStatus = "draft" | "planned" | "in_progress" | "completed" | "failed" | "unsupported";
 
-export interface MissionObjectiveDto {
-  type: "orbit" | "flyby";
-  periapsisAltitudeM: number;
-  apoapsisAltitudeM: number | null;
-  direction: "prograde" | "retrograde";
-  toleranceM: number;
-}
+export type MissionObjectiveDto =
+  | { type: "orbit" | "flyby"; periapsisAltitudeM: number; apoapsisAltitudeM: number | null; direction: "prograde" | "retrograde"; toleranceM: number }
+  /** The destination is another spacecraft: be `distanceM` from it, on its own path, and stay there. */
+  | { type: "rendezvous"; distanceM: number; toleranceM: number };
 
 /** One evaluated condition of the ACTUAL simulated state. */
 export interface MissionCheckDto {
@@ -797,20 +794,18 @@ export interface MissionCorrectionRecordDto {
   propellantKg: number;
 }
 
-/** The planner's result as the UI shows it. Every number is the backend's; a missing block is null. */
-export interface MissionPlanDto {
-  /** "satellite": to a satellite of the body the spacecraft orbits. "interplanetary": between two bodies with the same primary. */
-  kind: "satellite" | "interplanetary";
+export interface MissionInsertionDto { epochS: number; deltaVMPerS: number; mode: string; ignitionS: number; cutoffS: number; propellantKg: number }
+
+interface PlanModelDto { method: string; bodiesInFinalFlight: number; reducedModelForBracketing: boolean; burnModel: string; trialFlights: number; planningWallTimeS: number }
+
+/** What the plans of all missions have in common. */
+interface MissionPlanBase {
+  /** The body the spacecraft orbits at first. */
   originBodyId: string;
   destinationBodyId: string;
-  /** Interplanetary only: the body both ends orbit. */
-  primaryBodyId: string | null;
-  /** Interplanetary only: the launch window the plan was refined from. */
-  window: TransferOpportunityDto | null;
   /** Mid-course corrections that were scheduled, oldest first. */
   corrections: MissionCorrectionRecordDto[];
   designedAtS: number;
-  model: { method: string; bodiesInFinalFlight: number; reducedModelForBracketing: boolean; burnModel: string; trialFlights: number; periapsisResidualM: number; planningWallTimeS: number };
   parkingOrbit: { radiusM: number; eccentricity: number; periodS: number; speedMPerS: number; planeMismatchDeg: number };
   /** Two-body estimates. A satellite transfer has the Hohmann burn; an interplanetary one has the insertion of its Lambert arc. */
   patchedConic: {
@@ -818,12 +813,45 @@ export interface MissionPlanDto {
     insertionDeltaVMPerS: number | null;
   };
   departure: { epochS: number; ignitionS: number; cutoffS: number; deltaVMPerS: number; mode: string; propellantKg: number; c3M2PerS2: number | null };
-  arrival: { epochS: number; transferTimeS: number; periapsisRadiusM: number; periapsisAltitudeM: number; periapsisSpeedMPerS: number; direction: string; inclinationToDestinationOrbitDeg: number; hyperbolicExcessSpeedMPerS: number; sphereOfInfluenceM: number };
-  insertion: { epochS: number; deltaVMPerS: number; mode: string; ignitionS: number; cutoffS: number; propellantKg: number } | null;
   predictedOrbit: { bound: boolean; semiMajorAxisM: number | null; eccentricity: number | null; periodS: number | null; minAltitudeM: number; maxAltitudeM: number } | null;
   totals: { deltaVMPerS: number; propellantRequiredKg: number; propellantAvailableKg: number; deltaVAvailableMPerS: number; feasible: boolean };
   trajectoryEndS: number;
 }
+
+export interface TransferPlanDto extends MissionPlanBase {
+  /** "satellite": to a satellite of the body the spacecraft orbits. "interplanetary": between two bodies with the same primary. */
+  kind: "satellite" | "interplanetary";
+  model: PlanModelDto & { periapsisResidualM: number };
+  /** Interplanetary only: the body both ends orbit. */
+  primaryBodyId: string | null;
+  /** Interplanetary only: the launch window the plan was refined from. */
+  window: TransferOpportunityDto | null;
+  arrival: { epochS: number; transferTimeS: number; periapsisRadiusM: number; periapsisAltitudeM: number; periapsisSpeedMPerS: number; direction: string; inclinationToDestinationOrbitDeg: number; hyperbolicExcessSpeedMPerS: number; sphereOfInfluenceM: number };
+  insertion: MissionInsertionDto | null;
+}
+
+export interface RendezvousPlanDto extends MissionPlanBase {
+  kind: "rendezvous";
+  /** `aimPointMissM`: how closely the trial flights met the arrival point. */
+  model: PlanModelDto & { aimPointMissM: number };
+  arrival: { epochS: number; transferTimeS: number };
+  /** The arrival burn, which matches the target's velocity. */
+  insertion: MissionInsertionDto;
+  rendezvous: {
+    distanceM: number;
+    /** Of the target, along its path: the side the spacecraft comes from. */
+    side: "ahead" | "behind";
+    closestApproachM: number;
+    /** Least and greatest distance over the revolution after the arrival, without further burns. */
+    holdMinM: number; holdMaxM: number;
+    lowestAltitudeM: number;
+    revolutions: number;
+    waitS: number;
+  };
+}
+
+/** The planner's result as the UI shows it. Every number is the backend's; a missing block is null. */
+export type MissionPlanDto = TransferPlanDto | RendezvousPlanDto;
 
 export interface MissionDto {
   id: string;
@@ -986,7 +1014,9 @@ export interface MissionCreateDto {
   name: string;
   spacecraftId: string;
   destinationBodyId: string;
-  objective: { type: "orbit" | "flyby"; periapsisAltitudeM: number; apoapsisAltitudeM?: number; direction?: "prograde" | "retrograde"; toleranceM?: number };
+  objective:
+    | { type: "orbit" | "flyby"; periapsisAltitudeM: number; apoapsisAltitudeM?: number; direction?: "prograde" | "retrograde"; toleranceM?: number }
+    | { type: "rendezvous"; distanceM: number; toleranceM?: number };
 }
 
 export interface MissionPlanRequestDto {
@@ -997,6 +1027,8 @@ export interface MissionPlanRequestDto {
   /** A window chosen from a survey. */
   departureS?: number;
   arrivalS?: number;
+  /** A rendezvous takes this and none of the times above: arrive at most this long from now (absent: eight revolutions of the target). */
+  withinS?: number;
 }
 
 export interface TransferWindowRequestDto {

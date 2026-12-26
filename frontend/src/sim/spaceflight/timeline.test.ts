@@ -17,14 +17,20 @@ describe("milestones", () => {
       ["the insertion burn of Explorer 1", 348980 - BEFORE_BURN_S],
       ["the outcome of Explorer 1 to Moon", plan.trajectoryEndS],
     ]);
+    expect(list.map((m) => m.shortLabel)).toEqual(["the departure burn", "the insertion burn", "the outcome"]);
   });
 
   it("leaves out what has passed, what was flown, and missions that are only proposed", () => {
     expect(milestones([mission({ status: "planned", plan })], [maneuver({ status: "executed" }), maneuver({ startS: 500 })], name, 1000)).toEqual([]);
   });
 
+  it("an observation is no burn: the arrival it belongs to is announced by its mission", () => {
+    const seen = maneuver({ id: "o", role: "observation", missionId: "msn-1", startS: 348980, endS: 348980, deltaVMagnitudeMPerS: 0, label: "Closest approach to Moon" });
+    expect(milestones([flying], [seen], name, 0).map((m) => m.label)).toEqual(["the outcome of Explorer 1 to Moon"]);
+  });
+
   it("a flyby has a closest approach instead of an insertion", () => {
-    const flyby = { ...flying, objective: { ...flying.objective, type: "flyby" as const } };
+    const flyby = { ...flying, objective: { type: "flyby" as const, periapsisAltitudeM: 100e3, apoapsisAltitudeM: null, direction: "prograde" as const, toleranceM: 50e3 } };
     expect(milestones([flyby], [], name, 0)[0]).toMatchObject({ label: "the closest approach to Moon", timeS: plan.arrival.epochS });
   });
 });
@@ -45,6 +51,17 @@ describe("the stops of a mission", () => {
   it("claims nothing was done in a proposal, however late it is", () => {
     expect(missionStops(real, p.departure.epochS + 10).map((s) => s.state)).toEqual(["ahead", "next", "ahead"]);
     expect(missionStops({ ...real, plan: null }, 0)).toEqual([]);
+  });
+
+  it("a rendezvous arrives with a burn, and its course can be corrected on the way", () => {
+    const planned = parseMission(wire.rendezvous.planned), q = planned.plan!;
+    const flyingThere = { ...planned, committed: true, status: "in_progress" as const };
+    const mid = (q.departure.epochS + q.arrival.epochS) / 2;
+    expect(missionStops(flyingThere, mid).map((s) => `${s.label}: ${s.state}`)).toEqual(["Departure burn: done", "Arrival burn: next", "Outcome checked: ahead"]);
+    expect(canCorrect(flyingThere, mid)).toBe(true);
+    expect(canCorrect(flyingThere, q.arrival.epochS + 60)).toBe(false); // beside the target, waiting for the verdict
+    const burn = maneuver({ id: "c", role: "arrival", missionId: planned.id, startS: q.arrival.epochS, endS: q.arrival.epochS });
+    expect(milestones([flyingThere], [burn], name, mid).map((m) => m.label)).toEqual(["the arrival burn of Explorer 1", "the outcome of Chaser to Station"]);
   });
 
   it("a course can be corrected only while coasting between planets", () => {

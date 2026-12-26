@@ -9,26 +9,28 @@ export interface Milestone {
   key: string;
   /** What is there, as it reads after "advance to". */
   label: string;
+  /** The same, where the spacecraft or the mission is plain from the context (on the mission's own card). */
+  shortLabel: string;
   /** The time to advance to. */
   timeS: number;
   missionId: string | null;
 }
 
 const burnName = (m: ManeuverDto) =>
-  m.role === "departure" ? "departure burn" : m.role === "insertion" ? "insertion burn" : m.role === "correction" ? "course correction" : m.label ? `burn (${m.label})` : "burn";
+  m.role === "departure" ? "departure burn" : m.role === "insertion" ? "insertion burn" : m.role === "arrival" ? "arrival burn" : m.role === "correction" ? "course correction" : m.label ? `burn (${m.label})` : "burn";
 
 /** Upcoming milestones after `nowS`, soonest first. */
 export function milestones(missions: readonly MissionDto[], maneuvers: readonly ManeuverDto[], bodyName: (id: string) => string, nowS: number): Milestone[] {
   const out: Milestone[] = [];
   for (const m of maneuvers) {
-    if (m.status !== "planned") continue;
-    out.push({ key: `burn:${m.id}`, label: `the ${burnName(m)} of ${bodyName(m.spacecraftId)}`, timeS: m.startS - BEFORE_BURN_S, missionId: m.missionId });
+    if (m.status !== "planned" || m.role === "observation") continue; // an observation is no burn; its mission announces the arrival
+    out.push({ key: `burn:${m.id}`, label: `the ${burnName(m)} of ${bodyName(m.spacecraftId)}`, shortLabel: `the ${burnName(m)}`, timeS: m.startS - BEFORE_BURN_S, missionId: m.missionId });
   }
   for (const m of missions) {
     if (!m.committed || m.plan === null || (m.status !== "planned" && m.status !== "in_progress")) continue;
     const place = bodyName(m.destinationBodyId);
-    if (m.objective.type === "flyby") out.push({ key: `arrival:${m.id}`, label: `the closest approach to ${place}`, timeS: m.plan.arrival.epochS, missionId: m.id });
-    out.push({ key: `end:${m.id}`, label: `the outcome of ${m.name}`, timeS: m.plan.trajectoryEndS, missionId: m.id });
+    if (m.objective.type === "flyby") out.push({ key: `arrival:${m.id}`, label: `the closest approach to ${place}`, shortLabel: "the closest approach", timeS: m.plan.arrival.epochS, missionId: m.id });
+    out.push({ key: `end:${m.id}`, label: `the outcome of ${m.name}`, shortLabel: "the outcome", timeS: m.plan.trajectoryEndS, missionId: m.id });
   }
   return out.filter((t) => t.timeS > nowS + 1).sort((a, b) => a.timeS - b.timeS);
 }
@@ -47,7 +49,7 @@ export function missionStops(mission: MissionDto, nowS: number): MissionStop[] {
   const stops: Omit<MissionStop, "state">[] = [
     { key: "departure", label: "Departure burn", timeS: plan.departure.ignitionS },
     ...plan.corrections.map((c, i) => ({ key: `correction:${i}`, label: "Course correction", timeS: c.epochS })),
-    plan.insertion ? { key: "arrival", label: "Insertion burn", timeS: plan.insertion.ignitionS } : { key: "arrival", label: "Closest approach", timeS: plan.arrival.epochS },
+    plan.insertion ? { key: "arrival", label: plan.kind === "rendezvous" ? "Arrival burn" : "Insertion burn", timeS: plan.insertion.ignitionS } : { key: "arrival", label: "Closest approach", timeS: plan.arrival.epochS },
     { key: "end", label: "Outcome checked", timeS: plan.trajectoryEndS },
   ];
   stops.sort((a, b) => a.timeS - b.timeS);
@@ -56,9 +58,9 @@ export function missionStops(mission: MissionDto, nowS: number): MissionStop[] {
   return stops.map((s, i) => ({ ...s, state: mission.committed && s.timeS <= nowS ? "done" : i === next && !over ? "next" : "ahead" }));
 }
 
-/** Whether the spacecraft coasts towards another planet now: the time in which its course can be checked and corrected. */
+/** Whether the spacecraft coasts towards another planet or another spacecraft now: the time in which its course can be checked and corrected. */
 export function canCorrect(mission: MissionDto, nowS: number): boolean {
   const plan = mission.plan;
-  return plan !== null && plan.kind === "interplanetary" && mission.committed && mission.status === "in_progress"
+  return plan !== null && plan.kind !== "satellite" && mission.committed && mission.status === "in_progress"
     && nowS > plan.departure.cutoffS && nowS < (plan.insertion?.ignitionS ?? plan.arrival.epochS);
 }

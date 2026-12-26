@@ -739,3 +739,16 @@ Extends D-070, whose planner knew one geometry (a planet to its own moon).
 - **The camera's near plane follows the displayed positions**, not the committed ones: they can differ by millions of kilometres.
 - **Trails keep the points their shape needs** (a turn of 0.05 rad), not every sample: 200,000 line segments per frame held the scene at 4.5
   frames per second on an integrated GPU.
+
+## D-075 — Rendezvous: a place on the target's own path, and a verdict measured a revolution later (2026-12-26)
+
+- **A mission objective, not a new kind of tool.** The destination may be a spacecraft. The proposal, its dashed path, the timeline, corrections and
+  the comparison of plan and simulation are those of every mission.
+- **The arrival point lies on the target's path**, on the side the spacecraft comes from. There it stays without burns, and never flies past
+  the target. Matching the target's position itself would end in a collision, which stops the simulation.
+- **"Stays there" is measured.** Speed relative to the target says little: two spacecraft 1 km apart on one circular orbit have 1.1 m/s between them in
+  inertial axes and keep their distance for ever. So the engine observes the distance twice, one revolution apart.
+- **Convergence to a centimetre**, because a radial offset drifts by 19 times its size every revolution.
+- **No arc below a third of the lower orbit's altitude.** The simulation has no air. The cheapest phasing orbits skimmed Earth at 5 to 70 km, which would
+  teach something false. The fraction is a convention, not physics.
+- **A target must coast.** Where it will be after burns of its own is not known to the planner; that is said, not guessed.

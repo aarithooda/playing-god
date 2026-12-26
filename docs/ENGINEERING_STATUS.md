@@ -370,5 +370,21 @@ workers starved itself (4 failed) and was repeated as configured. One Vitest tes
 
 Scene on an Intel Iris Xe GPU, 21 bodies with trails: 4.5 frames per second while playing before, 27 to 39 after; paused 60.
 
-Not verified: any browser but Chrome; CI (nothing was pushed); the published delta-v of Orion, Centaur III and S-IVB, for which no single
+CI on GitHub, pull request #29 at `e36e48c`: backend, frontend, stubbed browser tests and the Moon journey passed.
+
+Not verified: any browser but Chrome; the published delta-v of Orion, Centaur III and S-IVB, for which no single
 figure for these masses was found.
+
+## 18. Rendezvous (2026-12-26)
+
+Decision D-075, reference in SPACE_MISSION_DESIGN.md §5.13. Same machine as §17.
+
+| Check | Result |
+|---|---|
+| Backend suite (89 files, six parts at once) | 1915 passed, 1 failed: the timing comparison of §17; alone it then passed in 2 of 3 runs |
+| `tsc`, Vitest (84 files), build | clean; 841 passed; OK |
+| Playwright, stubbed API, one worker | 21 passed |
+| `npm run e2e:rendezvous` (new, software rendering) | passed: 68.62 m/s against Hohmann's 68.60; pushed off course and corrected; 1000.0 m from the station at the arrival and a revolution later |
+| `npm run e2e:mission`, `e2e:interplanetary` (graphics card), `e2e:collision` | passed. The Mars journey first failed on its own locator: the text "Course correction" now stands in two places of the card |
+
+Not verified: a rendezvous about bodies other than Earth through the interface (Moon, Mars and Europa were flown by script).

@@ -1008,7 +1008,8 @@ class SpaceflightMixin:
         for mission in list(book.missions.values()):
             p = by_id.get(mission.craft_id) if mission.craft_id in self._meta else None
             state = None if p is None else ((p.x, p.y, p.z), (p.vx, p.vy, p.vz))
-            updated = mission_rules.evaluate(mission, book, self._sim.t, hierarchy, state, self._sim.G, names)
+            q = by_id.get(mission.destination_body_id) if mission.objective["type"] == "rendezvous" else None
+            updated = mission_rules.evaluate(mission, book, self._sim.t, hierarchy, state, self._sim.G, names, None if q is None else (q.x, q.y, q.z))
             if updated is not mission:
                 book.put(updated)
                 if updated.status == "failed":  # nothing is left to observe (burns stay in the list, for the user to keep or remove)

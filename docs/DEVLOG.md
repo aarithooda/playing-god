@@ -63,3 +63,20 @@ when to leave, correct a course, or change an orbit without the user working out
 ### Corrected expectations
 Two tests expected a flight time of "3 d 24 h", because the formatter rounded the hours after splitting off the days. The formatter was corrected, and
 with it the expected text ("4 d 0 h").
+
+## 2026-12-26 — Meeting another spacecraft (D-075)
+
+The branch is pull request #29, stacked on #28. Its checks passed on GitHub (backend, frontend, stubbed browser tests, the Moon journey).
+
+- `rendezvous.py`: survey with Lambert arcs of many revolutions, shooting on the N-body copy, finite burns, corrections, a check of the approach.
+- The mission panel asks for the target and the distance to keep. On the way the mission says how far away the target is.
+- `npm run e2e:rendezvous` flies it through the interface, with a push off course.
+
+*What the closed forms and the pictures showed:*
+- The first version arrived behind the target every time. When catching up it flew past the target at 59 to 285 m to get there. It now stops on the side it comes from.
+- The first tolerance of the shooting (0.5 m) let the pair drift by 7 m per revolution. It is now a centimetre.
+- My first test asked for a relative speed below 0.1 m/s. Two spacecraft at rest on one path do not have that. The verdict now measures the distance twice.
+- A cost of 372 m/s looked like a defect: 69 was expected. The target was no longer where I thought, because the page had run on. A sweep over the phase
+  gave the curve theory asks for, and showed something else: phasing orbits 5 km above the ground. There is a floor now.
+- "Advance to the burn (Closest approach…)": an observation was offered as a burn, for flybys too. Fixed.
+- Side by side, the two name tags were printed over each other, and the target had two. Fixed.

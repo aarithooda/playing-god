@@ -282,11 +282,11 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
   );
 
   // A selected moon or moon-bearing planet gets name tags for its whole system, so the moons can be told apart.
-  // So do the bodies a spacecraft or an open mission is about (the body it orbits, the origin and the destination).
+  // So do the bodies a spacecraft or an open mission is about (the body it orbits, the origin and the destination); a spacecraft has a tag of its own.
   const flightBodyKey = [
     ...bodies.map((b) => b.spacecraft?.orbit?.referenceBodyId ?? ""),
     ...(sim?.missions ?? []).filter((m) => m.status === "planned" || m.status === "in_progress").flatMap((m) => [m.originBodyId ?? "", m.destinationBodyId]),
-  ].filter(Boolean).join("|");
+  ].filter((id) => id && !bodies.some((b) => b.id === id && b.kind === "spacecraft")).join("|");
   const labeledBodyIds = useMemo(
     () => [...new Set([...systemIds(sceneBodies, selectedBodyId), ...(viewingHistory || !flightBodyKey ? [] : flightBodyKey.split("|"))])],
     [sceneBodies, selectedBodyId, flightBodyKey, viewingHistory],

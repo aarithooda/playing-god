@@ -130,7 +130,7 @@ try {
     const s = await until(async () => { const x = await state(); return x.spaceflight.missions[0].plan.corrections.length === 1 && x; }, "the correction in the plan");
     const c = s.spaceflight.missions[0].plan.corrections[0];
     assert.ok(c.deltaVMPerS > 1 && c.deltaVMPerS < 10, `a push of 3.6 m/s takes a correction of that order: ${c.deltaVMPerS}`);
-    await card.getByText("Course correction").waitFor();
+    await card.getByTestId("mission-timeline").getByText("Course correction").waitFor();
   });
 
   await step("7. it arrives in the orbit asked for, recomputed from the state vectors", async () => {

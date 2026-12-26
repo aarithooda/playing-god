@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseMission, parseMissionCorrection, parseVehicles } from "../../api/parse";
-import type { MissionDto, OrbitPreviewDto } from "../../api/types";
+import type { MissionDto, OrbitPreviewDto, TransferPlanDto } from "../../api/types";
 import { calendarFor } from "../../sim/calendar";
 import type { SpaceflightApi } from "../../sim/spaceflight/useSpaceflight";
 import { toBodyView } from "../../sim/viewModel";
@@ -223,7 +223,7 @@ describe("MissionPanel", () => {
 
   describe("between planets", () => {
     const real = parseMission(wire.mission);
-    const p = real.plan!;
+    const p = real.plan as TransferPlanDto;
     const mid = Math.round((p.departure.epochS + p.arrival.epochS) / 2);
     const show = (m: MissionDto, nowS: number, o: Partial<SpaceflightApi> = {}) => {
       const api = fakeApi({ missions: [m], correctMission: vi.fn(async () => ({ ok: true as const, value: parseMissionCorrection(wire.correction) })), ...o });
@@ -274,6 +274,80 @@ describe("MissionPanel", () => {
       const { onRunTo } = show({ ...real, committed: true, status: "in_progress" }, mid, { maneuvers: [maneuver({ id: "ins", role: "insertion", missionId: real.id, spacecraftId: real.spacecraftId, status: "planned", startS: p.insertion!.ignitionS, endS: p.insertion!.ignitionS })] });
       fireEvent.click(screen.getByRole("button", { name: "Advance to the insertion burn" }));
       expect(onRunTo).toHaveBeenCalledWith(p.insertion!.ignitionS - 60, expect.stringContaining("the insertion burn"));
+    });
+  });
+
+  describe("to another spacecraft", () => {
+    const planned = parseMission(wire.rendezvous.planned), flown = parseMission(wire.rendezvous.flown);
+    const chaser = toBodyView(craft({ id: "craft-chaser", name: "Chaser" }));
+    const station = toBodyView(craft({ id: "craft-station", name: "Station" }));
+    const away = toBodyView(craft({ id: "craft-away", name: "Away", spacecraft: spacecraftBlock({ orbit: { ...leoOrbit, referenceBodyId: "body-moon", referenceBodyName: "Moon" } }) }));
+    const label = (id: string) => ({ "craft-chaser": "Chaser", "craft-station": "Station" })[id] ?? name(id);
+    const show = (missions: MissionDto[], spacecraft = [chaser, station], nowS = 0) => {
+      const api = fakeApi({ spacecraft, missions });
+      render(<MissionPanel api={api} bodies={[toBodyView(earth), toBodyView(moon), ...spacecraft]} nowS={nowS} selectedBodyId="craft-chaser" bodyName={label} disabled={false} halted={false} onPlay={() => {}} playing={false} onOpenWindows={() => {}} />);
+      return api;
+    };
+
+    it("asks for the target and the distance to keep, and for nothing that belongs to a planet", async () => {
+      const api = show([], [chaser, away, station]);
+      fireEvent.click(screen.getByRole("button", { name: "New mission…" }));
+      fireEvent.change(screen.getByLabelText("Objective"), { target: { value: "rendezvous" } });
+      const target = screen.getByLabelText("Meet") as HTMLSelectElement;
+      expect([...target.options].map((o) => o.textContent)).toEqual(["Away", "Station"]);
+      expect(target.value).toBe("craft-station"); // the one about the same body
+      for (const gone of ["Direction", "Destination", /Periapsis altitude/, /Apoapsis altitude/]) expect(screen.queryByLabelText(gone)).toBeNull();
+      fireEvent.change(screen.getByLabelText(/Distance to keep/), { target: { value: "500" } });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create mission" })); });
+      expect(api.createMission).toHaveBeenCalledWith({ name: "Chaser to Station", spacecraftId: "craft-chaser", destinationBodyId: "craft-station", objective: { type: "rendezvous", distanceM: 500 } });
+    });
+
+    it("is not offered while there is no other spacecraft", () => {
+      show([], [chaser]);
+      fireEvent.click(screen.getByRole("button", { name: "New mission…" }));
+      expect([...(screen.getByLabelText("Objective") as HTMLSelectElement).options].map((o) => o.value)).toEqual(["orbit", "flyby"]);
+    });
+
+    it("is designed within a time, which may be left to the planner", async () => {
+      const api = show([{ ...planned, status: "draft", plan: null }]);
+      expect(screen.queryByLabelText("Transfer")).toBeNull();
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Design rendezvous" })); });
+      expect(api.planMission).toHaveBeenLastCalledWith(planned.id, { burnMode: "impulsive" });
+      fireEvent.change(screen.getByLabelText(/Arrive within/), { target: { value: "12" } });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Design rendezvous" })); });
+      expect(api.planMission).toHaveBeenLastCalledWith(planned.id, { burnMode: "impulsive", withinS: 43200 });
+      fireEvent.change(screen.getByLabelText(/Arrive within/), { target: { value: "-1" } });
+      expect((screen.getByRole("button", { name: "Design rendezvous" }) as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it("shows where it will stay and both burns, and nothing about a periapsis", () => {
+      show([planned]);
+      const card = screen.getByTestId("mission-card");
+      expect(card.textContent).toContain("Chaser → Station · keep 1 km away");
+      expect(screen.getByTestId("plan-stay").textContent).toBe("1 km ahead of it");
+      expect(screen.getByTestId("plan-insertion").textContent).toBe("27.97 m/s");
+      expect(screen.getByTestId("plan-total").textContent).toMatch(/^56\.06 m\/s of /);
+      expect(screen.getByTestId("plan-lowest").textContent).toBe("400 km");
+      expect(card.textContent).not.toContain("eriapsis");
+    });
+
+    it("tells the time of day of each stop, because they are hours apart", () => {
+      render(<MissionPanel api={fakeApi({ spacecraft: [chaser, station], missions: [planned] })} bodies={[toBodyView(earth), chaser, station]} nowS={0} bodyName={label} disabled={false} halted={false}
+        onPlay={() => {}} playing={false} onOpenWindows={() => {}} calendar={calendarFor("J2000.0")} />);
+      // departure 16299.5 s and arrival 19120.6 s after 1 January 2000, 12:00
+      expect(within(screen.getByTestId("mission-timeline")).getAllByRole("listitem").map((r) => r.textContent)).toEqual([
+        "Departure burn1 Jan 2000, 16:31T − 4 h 32 min", "Arrival burn1 Jan 2000, 17:18", "Outcome checked1 Jan 2000, 18:53"]);
+    });
+
+    it("lists the course corrections beside the two burns", () => {
+      show([{ ...planned, plan: { ...planned.plan!, corrections: [{ epochS: 17000, deltaVMPerS: 1.169, missDistanceM: 7920, propellantKg: 3.9 }, { epochS: 18000, deltaVMPerS: 0.02, missDistanceM: 60, propellantKg: 0.1 }] } }]);
+      expect(screen.getByTestId("plan-corrections").textContent).toBe("1.169 m/s + 0.02 m/s");
+    });
+
+    it("a completed one shows both distances measured in the simulation", () => {
+      show([flown], undefined, 1e6);
+      expect(screen.getByTestId("mission-status").textContent).toBe("Completed");
+      expect(screen.getByTestId("mission-checks").textContent).toContain("Distance one revolution later");
     });
   });
 

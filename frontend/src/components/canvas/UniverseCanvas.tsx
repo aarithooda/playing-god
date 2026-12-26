@@ -641,7 +641,7 @@ export const UniverseCanvas: React.FC<UniverseCanvasProps> = ({
         </>
       )}
 
-      {bodies.filter((body) => body.kind === 'spacecraft').map((body) => (
+      {bodies.filter((body) => body.kind === 'spacecraft').map((body, k, craft) => (
         <SpacecraftMarker
           key={body.id}
           bodyId={body.id}
@@ -649,6 +649,7 @@ export const UniverseCanvas: React.FC<UniverseCanvasProps> = ({
           color={body.color}
           position={body.position}
           displayPositions={displayPositions}
+          before={craft.slice(0, k)}
           thrusting={body.thrusting}
           isSelected={selectedBodyId === body.id}
           onClick={placementMode ? undefined : () => onSelectBody(body.id)}

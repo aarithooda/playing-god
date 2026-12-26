@@ -1,5 +1,5 @@
 // Test-only fixtures of the Space Mission Design types (never imported by production code).
-import type { BodyDto, HaltDto, ManeuverDto, MissionDto, MissionPlanDto, OrbitDto, SpacecraftDto } from "../api/types";
+import type { BodyDto, HaltDto, ManeuverDto, MissionDto, OrbitDto, SpacecraftDto, TransferPlanDto } from "../api/types";
 import { earth } from "./fixtures";
 
 export const leoOrbit: OrbitDto = {
@@ -34,7 +34,7 @@ export function maneuver(o: Partial<ManeuverDto> = {}): ManeuverDto {
   };
 }
 
-export const plan: MissionPlanDto = {
+export const plan: TransferPlanDto = {
   kind: "satellite", originBodyId: earth.id, destinationBodyId: "body-moon", primaryBodyId: null, window: null, corrections: [], designedAtS: 0,
   model: { method: "n-body shooting", bodiesInFinalFlight: 2, reducedModelForBracketing: false, burnModel: "impulsive", trialFlights: 6, periapsisResidualM: 0.4, planningWallTimeS: 0.6 },
   parkingOrbit: { radiusM: 6.671e6, eccentricity: 0, periodS: 5422, speedMPerS: 7730, planeMismatchDeg: 0 },

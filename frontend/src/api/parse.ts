@@ -40,6 +40,8 @@ import type {
   MissionCheckDto,
   MissionDto,
   MissionCorrectionDto,
+  MissionInsertionDto,
+  MissionObjectiveDto,
   MissionPlanDto,
   MissionTrajectoryDto,
   OrbitDto,
@@ -386,7 +388,7 @@ function parseMissionPlan(v: unknown): MissionPlanDto {
   const dep = obj(o.departure, "plan.departure");
   const arr = obj(o.arrival, "plan.arrival");
   const totals = obj(o.totals, "plan.totals");
-  let insertion: MissionPlanDto["insertion"] = null;
+  let insertion: MissionInsertionDto | null = null;
   if (o.insertion !== null && o.insertion !== undefined) {
     const i = obj(o.insertion, "plan.insertion");
     insertion = { ...nums(i, "plan.insertion", ["epochS", "deltaVMPerS", "ignitionS", "cutoffS", "propellantKg"] as const), mode: str(i.mode, "plan.insertion.mode") };
@@ -403,20 +405,18 @@ function parseMissionPlan(v: unknown): MissionPlanDto {
     };
   }
   if (o.corrections !== undefined && !Array.isArray(o.corrections)) bad("plan.corrections");
-  return {
-    kind: o.kind === "interplanetary" ? "interplanetary" : "satellite",
+  const rendezvous = o.kind === "rendezvous";
+  const flown = {
+    method: str(model.method, "plan.model.method"),
+    reducedModelForBracketing: bool(model.reducedModelForBracketing, "plan.model.reducedModelForBracketing"),
+    burnModel: str(model.burnModel, "plan.model.burnModel"),
+    ...nums(model, "plan.model", ["bodiesInFinalFlight", "trialFlights", "planningWallTimeS"] as const),
+  };
+  const common = {
     originBodyId: str(o.originBodyId, "plan.originBodyId"),
     destinationBodyId: str(o.destinationBodyId, "plan.destinationBodyId"),
-    primaryBodyId: optStr(o.primaryBodyId, "plan.primaryBodyId"),
-    window: o.window === null || o.window === undefined ? null : parseOpportunity(o.window, "plan.window"),
     corrections: ((o.corrections as unknown[] | undefined) ?? []).map((c) => nums(c, "plan.corrections[]", ["epochS", "deltaVMPerS", "missDistanceM", "propellantKg"] as const)),
     designedAtS: num(o.designedAtS, "plan.designedAtS"),
-    model: {
-      method: str(model.method, "plan.model.method"),
-      reducedModelForBracketing: bool(model.reducedModelForBracketing, "plan.model.reducedModelForBracketing"),
-      burnModel: str(model.burnModel, "plan.model.burnModel"),
-      ...nums(model, "plan.model", ["bodiesInFinalFlight", "trialFlights", "periapsisResidualM", "planningWallTimeS"] as const),
-    },
     parkingOrbit: nums(o.parkingOrbit, "plan.parkingOrbit", ["radiusM", "eccentricity", "periodS", "speedMPerS", "planeMismatchDeg"] as const),
     patchedConic: {
       note: str(pc.note, "plan.patchedConic.note"),
@@ -428,18 +428,51 @@ function parseMissionPlan(v: unknown): MissionPlanDto {
       ...nums(dep, "plan.departure", ["epochS", "ignitionS", "cutoffS", "deltaVMPerS", "propellantKg"] as const), mode: str(dep.mode, "plan.departure.mode"),
       c3M2PerS2: optNum(dep.c3M2PerS2, "plan.departure.c3M2PerS2"),
     },
-    arrival: {
-      ...nums(arr, "plan.arrival", ["epochS", "transferTimeS", "periapsisRadiusM", "periapsisAltitudeM", "periapsisSpeedMPerS",
-        "inclinationToDestinationOrbitDeg", "hyperbolicExcessSpeedMPerS", "sphereOfInfluenceM"] as const),
-      direction: str(arr.direction, "plan.arrival.direction"),
-    },
-    insertion,
     predictedOrbit,
     totals: {
       ...nums(totals, "plan.totals", ["deltaVMPerS", "propellantRequiredKg", "propellantAvailableKg", "deltaVAvailableMPerS"] as const),
       feasible: bool(totals.feasible, "plan.totals.feasible"),
     },
     trajectoryEndS: num(o.trajectoryEndS, "plan.trajectoryEndS"),
+  };
+  if (rendezvous) {
+    const r = obj(o.rendezvous, "plan.rendezvous");
+    if (insertion === null) return bad("plan.insertion");
+    if (r.side !== "ahead" && r.side !== "behind") return bad("plan.rendezvous.side");
+    return {
+      ...common, kind: "rendezvous", model: { ...flown, aimPointMissM: num(model.aimPointMissM, "plan.model.aimPointMissM") }, arrival: nums(arr, "plan.arrival", ["epochS", "transferTimeS"] as const), insertion,
+      rendezvous: {
+        side: r.side,
+        ...nums(r, "plan.rendezvous", ["distanceM", "closestApproachM", "holdMinM", "holdMaxM", "lowestAltitudeM", "revolutions", "waitS"] as const),
+      },
+    };
+  }
+  return {
+    ...common,
+    kind: o.kind === "interplanetary" ? "interplanetary" : "satellite",
+    model: { ...flown, periapsisResidualM: num(model.periapsisResidualM, "plan.model.periapsisResidualM") },
+    primaryBodyId: optStr(o.primaryBodyId, "plan.primaryBodyId"),
+    window: o.window === null || o.window === undefined ? null : parseOpportunity(o.window, "plan.window"),
+    arrival: {
+      ...nums(arr, "plan.arrival", ["epochS", "transferTimeS", "periapsisRadiusM", "periapsisAltitudeM", "periapsisSpeedMPerS",
+        "inclinationToDestinationOrbitDeg", "hyperbolicExcessSpeedMPerS", "sphereOfInfluenceM"] as const),
+      direction: str(arr.direction, "plan.arrival.direction"),
+    },
+    insertion,
+  };
+}
+
+function parseObjective(v: unknown): MissionObjectiveDto {
+  const o = obj(v, "mission.objective");
+  const toleranceM = num(o.toleranceM, "mission.objective.toleranceM");
+  if (o.type === "rendezvous") return { type: "rendezvous", distanceM: num(o.distanceM, "mission.objective.distanceM"), toleranceM };
+  if (o.type !== "orbit" && o.type !== "flyby") return bad("mission.objective.type");
+  return {
+    type: o.type,
+    periapsisAltitudeM: num(o.periapsisAltitudeM, "mission.objective.periapsisAltitudeM"),
+    apoapsisAltitudeM: optNum(o.apoapsisAltitudeM, "mission.objective.apoapsisAltitudeM"),
+    direction: o.direction === "retrograde" ? "retrograde" : "prograde",
+    toleranceM,
   };
 }
 
@@ -449,8 +482,6 @@ export function parseMission(v: unknown): MissionDto {
   const o = obj(v, "mission");
   const status = MISSION_STATUSES.find((s) => s === o.status);
   if (!status) bad("mission.status");
-  const objective = obj(o.objective, "mission.objective");
-  if (objective.type !== "orbit" && objective.type !== "flyby") bad("mission.objective.type");
   if (!Array.isArray(o.checks)) bad("mission.checks");
   if (!Array.isArray(o.agreement)) bad("mission.agreement");
   const checks: MissionCheckDto[] = (o.checks as unknown[]).map((c, i) => {
@@ -482,13 +513,7 @@ export function parseMission(v: unknown): MissionDto {
     spacecraftId: str(o.spacecraftId, "mission.spacecraftId"),
     originBodyId: optStr(o.originBodyId, "mission.originBodyId"),
     destinationBodyId: str(o.destinationBodyId, "mission.destinationBodyId"),
-    objective: {
-      type: objective.type,
-      periapsisAltitudeM: num(objective.periapsisAltitudeM, "mission.objective.periapsisAltitudeM"),
-      apoapsisAltitudeM: optNum(objective.apoapsisAltitudeM, "mission.objective.apoapsisAltitudeM"),
-      direction: objective.direction === "retrograde" ? "retrograde" : "prograde",
-      toleranceM: num(objective.toleranceM, "mission.objective.toleranceM"),
-    },
+    objective: parseObjective(o.objective),
     status,
     phase: str(o.phase, "mission.phase"),
     reasons: strArray(o.reasons, "mission.reasons"),

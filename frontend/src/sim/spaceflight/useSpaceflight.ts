@@ -148,19 +148,24 @@ export function buildSpaceflightScene(
     const t = trajectories[`${m.id}:${m.planRevision}`];
     if (!showsPlan(m) || !m.plan || !t || !names.has(m.plan.originBodyId) || !names.has(m.plan.destinationBodyId)) continue;
     const plan = m.plan;
+    const meeting = plan.kind === "rendezvous";
     const nodeTimes = [plan.departure.epochS, ...(plan.insertion ? [plan.insertion.epochS] : [plan.arrival.epochS])];
     // what lies behind the present time has been flown (or not): only the part still ahead is a plan
-    const paths = plannedPaths(t, plan.arrival.epochS, 0.5 * plan.arrival.sphereOfInfluenceM, nodeTimes, m.committed ? nowS : -Infinity);
+    // On the way to another spacecraft many revolutions lie on top of one another: the last one before the arrival shows them all.
+    const from = meeting ? Math.max(plan.departure.epochS, plan.arrival.epochS - plan.parkingOrbit.periodS) : -Infinity;
+    const paths = plannedPaths(t, plan.arrival.epochS, plan.kind === "rendezvous" ? -1 : 0.5 * plan.arrival.sphereOfInfluenceM, nodeTimes,
+      Math.max(from, m.committed ? nowS : -Infinity));
     const destinationName = names.get(plan.destinationBodyId) ?? plan.destinationBodyId;
     const nodes: { label: string; frameBodyId: string; position: RelativePoint }[] = [];
     if (paths.nodes[0] && plan.departure.epochS >= nowS) nodes.push({ label: "Departure burn", frameBodyId: plan.originBodyId, position: paths.nodes[0].aboutOrigin });
     if (paths.nodes[1] && nodeTimes[1]! >= nowS) {
-      nodes.push({ label: plan.insertion ? "Insertion burn" : "Closest approach", frameBodyId: plan.destinationBodyId, position: paths.nodes[1].aboutDestination });
+      if (meeting) nodes.push({ label: `Arrival burn at ${destinationName}`, frameBodyId: plan.originBodyId, position: paths.nodes[1].aboutOrigin });
+      else nodes.push({ label: plan.insertion ? "Insertion burn" : "Closest approach", frameBodyId: plan.destinationBodyId, position: paths.nodes[1].aboutDestination });
     }
     plans.push({
       key: `${m.id}:${m.planRevision}`, originBodyId: plan.originBodyId, destinationBodyId: plan.destinationBodyId,
       aboutOrigin: paths.aboutOrigin, aboutDestination: paths.aboutDestination,
-      destinationAtArrival: plan.arrival.epochS >= nowS ? paths.destinationAtArrival : null, destinationName, nodes, committed: m.committed,
+      destinationAtArrival: !meeting && plan.arrival.epochS >= nowS ? paths.destinationAtArrival : null, destinationName, nodes, committed: m.committed,
     });
   }
   if (proposal && names.has(proposal.referenceBodyId)) {

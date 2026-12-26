@@ -41,6 +41,8 @@ Open the **Missions** tool in the left rail. It has three sections: Spacecraft, 
    **Between planets** the time of departure decides the cost. "Find launch windows…" surveys it: departure date across, flight time up,
    colour for the cost, the best opportunities numbered. Choose one, "Advance to the window", create a spacecraft in the plane the
    departure needs, and design the transfer (sections 5.9 and 5.10).
+   **To another spacecraft** the objective is "Meet a spacecraft": say how far from it to stay, and by when to arrive. More time costs less
+   (section 5.13).
 5. **Fly it.** "Commit plan" schedules the plan's burns as ordinary manoeuvre nodes. Press Play (or "Run the simulation"). The
    mission status moves through *Planned · scheduled*, *In progress* (departure burn, coasting, insertion burn, in the destination's
    orbit), and ends *Completed* or *Failed*, with the list of conditions that were checked on the actual state and the measured
@@ -223,6 +225,8 @@ Evaluated after every committed step, on the craft's actual state:
   objective's tolerance (default 50 km) of the target, its apoapsis is inside the destination's sphere of influence, and all of
   this has held for one full revolution since the insertion burn. Reaching the Moon is not success; neither is a burn that was
   merely executed.
+- **Completed (rendezvous):** the spacecraft is at the requested distance from its target at the arrival and again one revolution later
+  (section 5.13).
 - **Completed (flyby):** at the observation node (the planned time of closest approach) the osculating periapsis about the
   destination is within tolerance of the target altitude **and** the craft is at that altitude. Being aimed correctly but early or
   late is a failure.
@@ -299,6 +303,31 @@ included. A change that the propellant does not cover is shown but not scheduled
 Each figure stores the number and unit printed in its source, the conversion, the citation and the date it was read. A vehicle without a
 stated specific impulse is left out (Mars Reconnaissance Orbiter), as is a low-thrust one (Dawn): this model would misrepresent it.
 
+### 5.13 Rendezvous with another spacecraft (`rendezvous.py`)
+Two burns bring a spacecraft to another one that orbits the same body, and leave it there.
+
+1. **Where it arrives.** On the target's own path, `distanceM` away (1 km by default): the state the target had, or will have, `distance / speed`
+   seconds from the arrival. Two spacecraft on one path keep their order, so this is a formation that holds without further burns, not a pass.
+   The side is the one the spacecraft comes from. Out of a lower orbit it is slower than the target when they meet, and drifts back
+   towards it from **ahead**; out of a higher one it catches up from **behind**. On the other side it would first fly past the target
+   (measured before this rule: at 59 to 285 m, for a distance of 1 km).
+2. **Survey.** Both paths are integrated with every body's gravity and interpolated. Departure and arrival are searched in steps of a twentieth of
+   a revolution with Lambert arcs of any number of revolutions: leave at any time and fly up to 1.15 revolutions (wait for the phase), or
+   leave during the first revolution and fly for as long as there is time (a phasing orbit). The best six optima are refined.
+   Arcs do not go below a third of the lower orbit's altitude: nothing would stop them here, but a real flight would meet the air.
+3. **Shooting.** Newton iterations on the first burn until the flight on a copy of the universe is at the arrival point, to a centimetre. That is
+   not vanity: an offset `x` along the radius grows into a drift of `6 pi x` every revolution. The second burn matches the
+   velocity. Finite burns are flown as finite burns inside the iteration.
+4. **Check.** The approach may not come closer than half the distance (nor than five times the two collision radii), and the copy is flown on for
+   a revolution to say how the distance will vary. The next best optimum is taken if this fails.
+
+**Verdict.** Two observation nodes relative to the target: at the arrival and one revolution later. Both distances must be within the
+tolerance (a fifth of the distance by default). The second one is measured, not derived from the orbit. Correction on the way as in section 5.9.
+
+**Refused, with the reason:** a target about another body, or one with burns ahead of it; an open orbit; no propulsion; more than 40
+revolutions; a distance too small for the size of the two. When the target schedules burns after the plan was made, a proposal goes out of
+date and a flight under way says so.
+
 ## 6. Collision policy
 
 A contact that involves a **spacecraft** stops the simulation, in every universe: **stop, report, keep a consistent state.** All other
@@ -345,6 +374,10 @@ results, a separate Kepler propagator, and a fixed-step RK4 integrator that shar
 | V14 | The same flight pushed off course by 3.6 m/s, 20 days after departure | state vectors | would pass 70,477 km from its aim point; corrected with 3.589 m/s; orbit 400.0 × 400.0 km. Uncorrected, the mission fails | ±2 km (backend test), ±50 km (browser journey) |
 | V15 | Orbit changes: Hohmann, bi-apsis, plane, escape | closed forms | cost within 1e-6; altitudes within 10 m | as stated |
 | V16 | Published delta-v of the Apollo CSM and Cassini | 9,200 ft/s; 2,352 m/s | the listed figures give it within 6 % (2,879 against 2,804 m/s for the CSM) | 6 % |
+| V17 | Rendezvous 300 → 420 km, 40° behind, time to wait | Hohmann, closed form | 68.62 against 68.60 m/s; leaves after 6.0 h | 0.5 % |
+| V18 | Catching up on one 400 km orbit in 5 and 12 revolutions, from 40° behind, 40° ahead and 120° behind | Kepler's third law and vis-viva | cost of the phasing orbit | 3 % |
+| V19 | Rendezvous flown by the simulation, impulsive and finite, circular, inclined and elliptical targets | state vectors | at the requested distance within 5 m, a revolution after the arrival | 5 m |
+| V20 | The same about Europa at 100 km among 21 bodies, finite burns | the plan | 1000.0 m at the arrival, 1045 m a revolution later (planned: up to 1047 m); 0.01 m from the plan | reported (script check, not in the suite) |
 
 Reading these honestly:
 - V1–V4 and V6 show the propagation and the burn arithmetic agree with independent calculations to far better than any user-visible
@@ -367,7 +400,8 @@ suites (`frontend/src/sim/spaceflight/*.test.ts`, `src/api/parse.spaceflight.tes
 `frontend/e2e/mission.real-backend.e2e.mjs` (`npm run e2e:mission`) starts the real backend and the real UI in a browser and performs
 the whole workflow of section 1, recomputing the final lunar orbit from the state vectors the API returns; it then sends a spacecraft
 into the Earth and checks the halt. `frontend/e2e/interplanetary.real-backend.e2e.mjs` (`npm run e2e:interplanetary`) flies V13 and V14
-through the interface, from the launch-window chart to an orbit change about Mars. Counts and results of the last full run are in `docs/ENGINEERING_STATUS.md` §17.
+through the interface, from the launch-window chart to an orbit change about Mars, and `frontend/e2e/rendezvous.real-backend.e2e.mjs`
+(`npm run e2e:rendezvous`) flies V17 with a push off course and its correction. Counts and results of the last full run are in `docs/ENGINEERING_STATUS.md` §18.
 
 ## 8. Assumptions and limitations
 
@@ -382,7 +416,8 @@ through the interface, from the launch-window chart to an orbit change about Mar
 - **Transfer planner:** only the geometries of sections 5.6 and 5.9; one departure burn and one insertion burn. To a moon there is no plane
   change (the parking orbit should be in or near the destination's orbit plane: "match the plane of" does this; an inclined one is
   handled only as far as a solution exists within the scan) and no mid-course correction. Between planets there are no gravity assists,
-  no deep-space manoeuvres and no transfers of more than one revolution. No free-return or low-energy transfers; no launch from the surface; no landing; no rendezvous or docking; no return leg.
+  no deep-space manoeuvres and no transfers of more than one revolution. No free-return or low-energy transfers; no launch from the surface; no landing; no return leg.
+- **Rendezvous** (section 5.13): two burns and corrections, no attitude, no relative navigation, no docking. The target must coast.
 - **A long wait in the parking orbit** is flown, not skipped: the other bodies turn its plane, and it takes time to compute. Design a transfer
   between planets close to its window. In the 21-body preset the simulation needs about 45 s for a year without a spacecraft.
 - **Planning time** is bounded (60 s by default); a plan that cannot be found in time returns `no_solution` with the reason. Transfers
@@ -417,5 +452,5 @@ all were reachable through the API.
 
 Gravity assists and other transfer geometries; atmospheric flight, aerobraking and re-entry; J2 and other perturbation models;
 low-thrust (spiral) trajectory design; attitude dynamics; multiple stages or engines; constellation tools; landing and surface
-operations; rendezvous and docking; corrections made without being asked for. Asking for any transfer outside the
+operations; docking; corrections made without being asked for. Asking for any transfer outside the
 supported geometry returns `unsupported`; none of these is approximated silently.

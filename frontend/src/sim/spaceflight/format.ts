@@ -6,7 +6,7 @@ const DAY = 86400;
 export function formatLength(m: number | null | undefined): string {
   if (m === null || m === undefined || !Number.isFinite(m)) return "—";
   const a = Math.abs(m);
-  if (a < 1000) return `${Number(m.toPrecision(3))} m`;
+  if (a < 999.5) return `${Number(m.toPrecision(3))} m`; // 999.9998 m reads "1 km"
   if (a < 1e7) return `${(m / 1000).toLocaleString("en-US", { maximumFractionDigits: a < 1e5 ? 2 : 1 })} km`;
   return `${(m / 1000).toLocaleString("en-US", { maximumFractionDigits: 0 })} km`;
 }

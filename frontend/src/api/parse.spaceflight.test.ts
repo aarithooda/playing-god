@@ -150,6 +150,7 @@ describe("transfers between planets", () => {
   it("reads a mission with an interplanetary plan (no Hohmann burn; a launch window instead)", () => {
     const m = parseMission(real.mission);
     expect(m.status).toBe("planned");
+    if (m.plan!.kind === "rendezvous") throw new Error("not a transfer");
     expect(m.plan!.kind).toBe("interplanetary");
     expect(m.plan!.primaryBodyId).toBe("body-sun");
     expect(m.plan!.patchedConic.hohmannDepartureDeltaVMPerS).toBeNull();
@@ -159,9 +160,24 @@ describe("transfers between planets", () => {
     expect(m.plan!.corrections).toEqual([]);
   });
 
+  it("reads a rendezvous: a distance instead of an altitude, and a plan without a periapsis", () => {
+    const m = parseMission(real.rendezvous.planned);
+    expect(m.objective).toEqual({ type: "rendezvous", distanceM: 1000, toleranceM: 200 });
+    const p = m.plan!;
+    if (p.kind !== "rendezvous") throw new Error("not read as a rendezvous");
+    expect(p.arrival).toEqual({ epochS: real.rendezvous.planned.plan.arrival.epochS, transferTimeS: real.rendezvous.planned.plan.arrival.transferTimeS });
+    expect(p.rendezvous.side).toBe("ahead");
+    expect(p.rendezvous.holdMaxM).toBeCloseTo(1000, 1);
+    expect(p.insertion.deltaVMPerS + p.departure.deltaVMPerS).toBeCloseTo(p.totals.deltaVMPerS, 6);
+    expect(parseMission(real.rendezvous.flown).checks.map((c) => [c.id, c.ok])).toEqual([["distance", true], ["stays", true]]);
+    expect(() => parseMission({ ...real.rendezvous.planned, objective: { type: "rendezvous", toleranceM: 200 } })).toThrow();
+    expect(() => parseMission({ ...real.rendezvous.planned, plan: { ...real.rendezvous.planned.plan, insertion: null } })).toThrow();
+  });
+
   it("still reads a plan made before those fields existed as one to a satellite", () => {
     const { kind: _k, primaryBodyId: _p, window: _w, corrections: _c, ...old } = plan;
     const read = parseMission({ ...mission(), plan: old }).plan!;
+    if (read.kind === "rendezvous") throw new Error("not a transfer");
     expect(read.kind).toBe("satellite");
     expect(read.window).toBeNull();
     expect(read.corrections).toEqual([]);
