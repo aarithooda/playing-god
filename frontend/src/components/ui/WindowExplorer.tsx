@@ -1,14 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { TransferWindowRequestDto } from '../../api/types';
+import type { FlybyRouteRequestDto, TransferWindowRequestDto } from '../../api/types';
 import type { Calendar } from '../../sim/calendar';
-import { formatAngle, formatSpan, formatSpeed, parseNumber } from '../../sim/spaceflight/format';
+import { formatAngle, formatFlight, formatLength, formatSpan, formatSpeed, parseNumber, plainName } from '../../sim/spaceflight/format';
 import { leadTime, METRICS, transferAt, transferOf, type Metric } from '../../sim/spaceflight/porkchop';
+import { choiceOf } from '../../sim/spaceflight/routes';
 import type { SpaceflightApi } from '../../sim/spaceflight/useSpaceflight';
 import type { WindowExplorerState } from '../../sim/spaceflight/useWindowExplorer';
 import type { BodyView } from '../../sim/viewModel';
 import { ErrorText, Fact, Facts, NumberField, SelectField } from './flightUi';
 import { Icon } from './Icon';
 import { PorkchopChart } from './PorkchopChart';
+import { RouteChart } from './RouteChart';
 import { btnStyle, noteTextStyle, primaryBtnStyle } from './styles';
 import { theme } from './theme';
 
@@ -61,13 +63,14 @@ const Step: React.FC<{ n: number; done: boolean; title: string; children: React.
 );
 
 /**
- * Launch windows: when to leave one body for another that circles the same primary, how long the flight takes and what it costs; then the
- * three things that turn a chosen window into a mission. The survey and the design are the backend's.
+ * Launch windows: when to leave one body for another that circles the same primary, how long the flight takes and what it costs, straight there
+ * or past a third body on the way; then the three things that turn the choice into a mission. The surveys and the design are the backend's.
  */
 export const WindowExplorer: React.FC<WindowExplorerProps> = ({
   state, api, bodies, nowS, calendar, bodyName, selectedBodyId, disabled, halted, moving, onRunTo, onNewCraft, onPlanned,
 }) => {
-  const { form, set, survey, chosen, choose, searching, error } = state;
+  const { form, set, found, chosen, choose, searching, error } = state;
+  const windows = found?.kind === 'windows' ? found.survey : null, routes = found?.kind === 'routes' ? found.survey : null, survey = found?.survey ?? null;
   const [metric, setMetric] = useState<Metric>('total');
   const [craftId, setCraftId] = useState('');
   const [busy, setBusy] = useState(false);
@@ -87,21 +90,28 @@ export const WindowExplorer: React.FC<WindowExplorerProps> = ({
   const parking = parseNumber(form.parkingKm), periapsis = parseNumber(form.periapsisKm), apoapsis = parseNumber(form.apoapsisKm);
   const after = parseNumber(form.afterDays), span = parseNumber(form.spanDays), least = parseNumber(form.minDays), most = parseNumber(form.maxDays);
   const custom = form.search === 'custom';
+  // a flyby needs a third body; without one there is only the direct way
+  const others = destinations.filter((b) => b.id !== destination?.id);
+  const past = form.route === 'flyby' && others.length > 0;
+  const via = others.find((b) => b.id === form.viaId);
   const valid = origin !== undefined && destination !== undefined && parking !== null && parking > 0 && periapsis !== null && periapsis > 0
     && (form.capture !== 'elliptical' || (apoapsis !== null && apoapsis >= periapsis))
-    && (!custom || (after !== null && after >= 0 && span !== null && span > 0 && least !== null && least > 0 && most !== null && most > least));
-  const request = (): TransferWindowRequestDto => ({
+    && (!custom || (after !== null && after >= 0 && span !== null && span > 0 && most !== null && most > 0 && (past || (least !== null && least > 0 && most > least))));
+  const ends = () => ({
     originBodyId: origin!.id, destinationBodyId: destination!.id, parkingAltitudeM: parking! * 1000, periapsisAltitudeM: periapsis! * 1000, capture: form.capture,
     ...(form.capture === 'elliptical' ? { apoapsisAltitudeM: apoapsis! * 1000 } : {}),
-    ...(custom ? { earliestDepartureS: nowS + after! * DAY, departureSpanS: span! * DAY, minFlightS: least! * DAY, maxFlightS: most! * DAY } : {}),
+    ...(custom ? { earliestDepartureS: nowS + after! * DAY, departureSpanS: span! * DAY } : {}),
   });
+  const request = (): TransferWindowRequestDto => ({ ...ends(), ...(custom ? { minFlightS: least! * DAY, maxFlightS: most! * DAY } : {}) });
+  const routeRequest = (): FlybyRouteRequestDto => ({ ...ends(), ...(via ? { viaBodyId: via.id } : {}), ...(custom ? { longestFlightS: most! * DAY } : {}) });
+  const find = () => (past ? state.searchRoutes(routeRequest()) : state.search(request()));
 
   // The first survey starts by itself: an empty chart teaches nothing.
   const first = useRef(false);
   useEffect(() => {
     if (first.current || survey || !valid || disabled) return;
     first.current = true;
-    void state.search(request());
+    void find();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [valid, disabled]);
 
@@ -140,12 +150,16 @@ export const WindowExplorer: React.FC<WindowExplorerProps> = ({
       }
       missionId = made.value.id;
     }
-    const planned = await api.planMission(missionId, { departureS: chosen.departureS, arrivalS: chosen.arrivalS });
+    const planned = await api.planMission(missionId, { departureS: chosen.departureS, arrivalS: chosen.arrivalS, ...(chosen.via ? { viaBodyId: chosen.via.bodyId, flybyS: chosen.via.flybyS } : {}) });
     setBusy(false);
     if (!planned.ok) setDesignError(planned.error);
     else if (planned.value.plan === null) setDesignError(planned.value.reasons.join('; ') || 'No transfer was found.');
     else onPlanned(missionId);
   };
+
+  const route = routes && chosen ? (chosen.opportunity !== null && chosen.opportunity >= 0 ? routes.routes[chosen.opportunity] : routes.direct) ?? null : null;
+  const flyby = route && 'flyby' in route ? route : null;
+  const names = (ids: string[]) => ids.map((id) => plainName(bodyName(id))).join(', ').replace(/, ([^,]*)$/, ' and $1');
 
   return (
     <section className="pg-sheet" role="dialog" aria-label="Launch windows" data-testid="window-explorer">
@@ -161,7 +175,7 @@ export const WindowExplorer: React.FC<WindowExplorerProps> = ({
           <p style={noteTextStyle}>This universe has no two bodies that circle the same body, so there are no launch windows. Open a Solar System preset to try it.</p>
         ) : (
           <>
-            <form aria-label="Launch-window search" noValidate className="pg-sheet__form" onSubmit={(e) => { e.preventDefault(); if (valid) void state.search(request()); }}>
+            <form aria-label="Launch-window search" noValidate className="pg-sheet__form" onSubmit={(e) => { e.preventDefault(); if (valid) void find(); }}>
               <SelectField id="win-from" label="From" value={origin?.id ?? ''} onChange={(v) => set({ originId: v, destinationId: '' })} options={origins.map((b) => ({ value: b.id, label: b.name }))} />
               <SelectField id="win-to" label="To" value={destination?.id ?? ''} onChange={(v) => set({ destinationId: v })} options={destinations.map((b) => ({ value: b.id, label: b.name }))} />
               <NumberField id="win-parking" label="Parking orbit" unit="km" value={form.parkingKm} onChange={(v) => set({ parkingKm: v })} invalid={parking === null || parking <= 0} />
@@ -169,38 +183,80 @@ export const WindowExplorer: React.FC<WindowExplorerProps> = ({
                 options={[{ value: 'circular', label: 'Circular orbit' }, { value: 'elliptical', label: 'Elliptical orbit' }, { value: 'none', label: 'Fly past' }]} />
               <NumberField id="win-periapsis" label={form.capture === 'none' ? 'Closest approach' : form.capture === 'elliptical' ? 'Periapsis' : 'Orbit altitude'} unit="km" value={form.periapsisKm} onChange={(v) => set({ periapsisKm: v })} invalid={periapsis === null || periapsis <= 0} />
               {form.capture === 'elliptical' && <NumberField id="win-apoapsis" label="Apoapsis" unit="km" value={form.apoapsisKm} onChange={(v) => set({ apoapsisKm: v })} invalid={apoapsis === null || (periapsis !== null && apoapsis < periapsis)} />}
+              {others.length > 0 && <SelectField id="win-route" label="Route" value={form.route} onChange={(v) => set({ route: v as typeof form.route })}
+                options={[{ value: 'direct', label: 'Direct' }, { value: 'flyby', label: 'With a flyby' }]} />}
+              {past && <SelectField id="win-via" label="Past" value={via?.id ?? ''} onChange={(v) => set({ viaId: v })} options={[{ value: '', label: 'Any that helps' }, ...others.map((b) => ({ value: b.id, label: plainName(b.name) }))]} />}
               <SelectField id="win-search" label="Search" value={form.search} onChange={(v) => set({ search: v as typeof form.search })}
-                options={[{ value: 'next', label: 'The next cycle' }, { value: 'custom', label: 'A chosen period' }]} />
+                options={[{ value: 'next', label: past ? 'The next cycles' : 'The next cycle' }, { value: 'custom', label: 'A chosen period' }]} />
               {custom && (
                 <>
                   <NumberField id="win-after" label="Leave after" unit="days" value={form.afterDays} onChange={(v) => set({ afterDays: v })} invalid={after === null || after < 0} />
                   <NumberField id="win-span" label="Within" unit="days" value={form.spanDays} onChange={(v) => set({ spanDays: v })} invalid={span === null || span <= 0} />
-                  <NumberField id="win-min" label="Flight from" unit="days" value={form.minDays} onChange={(v) => set({ minDays: v })} invalid={least === null || least <= 0} />
-                  <NumberField id="win-max" label="Flight up to" unit="days" value={form.maxDays} onChange={(v) => set({ maxDays: v })} invalid={most === null || (least !== null && most <= least)} />
+                  {!past && <NumberField id="win-min" label="Flight from" unit="days" value={form.minDays} onChange={(v) => set({ minDays: v })} invalid={least === null || least <= 0} />}
+                  <NumberField id="win-max" label="Flight up to" unit="days" value={form.maxDays} onChange={(v) => set({ maxDays: v })} invalid={most === null || most <= 0 || (!past && least !== null && most <= least)} />
                 </>
               )}
-              <button key={survey ? 'again' : 'first'} type="submit" style={{ ...(survey ? btnStyle : primaryBtnStyle), alignSelf: 'end', minHeight: 30 }} disabled={disabled || searching || !valid}>{searching ? 'Searching…' : 'Find windows'}</button>
+              <button key={survey ? 'again' : 'first'} type="submit" style={{ ...(survey ? btnStyle : primaryBtnStyle), alignSelf: 'end', minHeight: 30 }} disabled={disabled || searching || !valid}>{searching ? 'Searching…' : past ? 'Find routes' : 'Find windows'}</button>
             </form>
             <ErrorText>{error}</ErrorText>
 
-            {survey && (
+            {searching && past && <p role="status" style={noteTextStyle}>Trying every way past {via ? via.name : 'the other bodies'}. This can take half a minute.</p>}
+
+            {routes && (
+              <div className="pg-sheet__columns" data-kind="routes" style={searching ? { opacity: 0.5 } : undefined}>
+                <div style={{ minWidth: 0 }}>{route && <RouteChart survey={routes} route={route} bodyName={bodyName} when={when} />}</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+                  {routes.routes.length === 0 && <p style={noteTextStyle}>{routes.direct ? 'No flyby in this period is worth its longer flight: the direct way is the best one.' : 'No way there was found in this period. Search a longer one.'}</p>}
+                  {(routes.routes.length > 0 || routes.direct) && (
+                    <table className="pg-table" aria-label="Ways there">
+                      <thead><tr><th scope="col"><span className="sr-only">Way</span></th><th scope="col">Past</th><th scope="col">Leave</th><th scope="col">Flight</th><th scope="col">Delta-v</th></tr></thead>
+                      <tbody>
+                        {[...routes.routes.map((r, i) => ({ i, past: plainName(bodyName(r.viaBodyId)), r })), ...(routes.direct ? [{ i: -1, past: 'none (direct)', r: routes.direct }] : [])].map(({ i, past: name, r }) => (
+                          <tr key={i} data-chosen={chosen?.opportunity === i} onClick={() => choose(choiceOf(routes, i))}>
+                            <td><button type="button" aria-pressed={chosen?.opportunity === i} aria-label={i < 0 ? 'Choose the direct way' : `Choose route ${i + 1}`} onClick={(e) => { e.stopPropagation(); choose(choiceOf(routes, i)); }}>{i < 0 ? '–' : i + 1}</button></td>
+                            <td>{name}</td><td>{when(r.departureS)}</td><td>{formatFlight(r.flightTimeS)}</td><td>{formatSpeed(r.totalDeltaVMPerS)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                  {chosen && route && (
+                    <div data-testid="chosen-window">
+                      <Facts label="Chosen route">
+                        <Fact label="Leave" value={when(chosen.departureS)} testId="chosen-departure" />
+                        {flyby && <Fact label={`Pass ${plainName(bodyName(flyby.viaBodyId))}`} value={`${when(flyby.flybyS)}, ${formatLength(flyby.flyby.altitudeM)} up`} testId="chosen-flyby" />}
+                        <Fact label="Arrive" value={when(chosen.arrivalS)} />
+                        {flyby && <Fact label="Turned by" value={formatAngle(Number(flyby.flyby.turnAngleDeg.toFixed(1)))} />}
+                        {flyby && <Fact label="Velocity change without fuel" value={formatSpeed(flyby.flyby.velocityChangeMPerS)} />}
+                        <Fact label="Departure burn" value={formatSpeed(chosen.departureDeltaVMPerS)} />
+                        {routes.capture !== 'none' && <Fact label="Capture burn" value={formatSpeed(chosen.insertionDeltaVMPerS)} />}
+                        {flyby?.savesMPerS != null && <Fact label={flyby.savesMPerS >= 0 ? 'Saves against the direct way' : 'Costs more than the direct way'} value={formatSpeed(Math.abs(flyby.savesMPerS))} tone={flyby.savesMPerS >= 0 ? 'ok' : undefined} testId="chosen-saves" />}
+                        <Fact label="Departure plane" value={`${formatAngle(Number(chosen.parkingPlane.inclinationDeg.toFixed(1)))}, node ${formatAngle(Number(chosen.parkingPlane.raanDeg.toFixed(1)))}`} />
+                      </Facts>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {windows && (
               <div className="pg-sheet__columns" style={searching ? { opacity: 0.5 } : undefined}>
                 <div style={{ minWidth: 0 }}>
-                  <PorkchopChart survey={survey} metric={metric} calendar={calendar} nowS={nowS} chosen={chosen}
-                    onChoose={(row, column) => choose(transferAt(survey, row, column))} onChooseOpportunity={(i) => choose(transferOf(survey, i))} />
+                  <PorkchopChart survey={windows} metric={metric} calendar={calendar} nowS={nowS} chosen={chosen}
+                    onChoose={(row, column) => choose(transferAt(windows, row, column))} onChooseOpportunity={(i) => choose(transferOf(windows, i))} />
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
                   <SelectField id="win-metric" label="Colour shows" value={metric} onChange={(v) => setMetric(v as Metric)}
                     options={(Object.keys(METRICS) as Metric[]).map((k) => ({ value: k, label: METRICS[k].label }))} />
-                  {survey.opportunities.length > 0 ? (
+                  {windows.opportunities.length > 0 ? (
                     <table className="pg-table" aria-label="Best windows">
                       <thead><tr><th scope="col"><span className="sr-only">Window</span></th><th scope="col">Leave</th><th scope="col">Flight</th><th scope="col">Delta-v</th></tr></thead>
                       <tbody>
-                        {survey.opportunities.slice(0, 5).map((o, i) => (
-                          <tr key={i} data-chosen={chosen?.opportunity === i} onClick={() => choose(transferOf(survey, i))}>
-                            <td><button type="button" aria-pressed={chosen?.opportunity === i} aria-label={`Choose window ${i + 1}`} onClick={(e) => { e.stopPropagation(); choose(transferOf(survey, i)); }}>{i + 1}</button></td>
+                        {windows.opportunities.slice(0, 5).map((o, i) => (
+                          <tr key={i} data-chosen={chosen?.opportunity === i} onClick={() => choose(transferOf(windows, i))}>
+                            <td><button type="button" aria-pressed={chosen?.opportunity === i} aria-label={`Choose window ${i + 1}`} onClick={(e) => { e.stopPropagation(); choose(transferOf(windows, i)); }}>{i + 1}</button></td>
                             <td>{when(o.departureS)}</td>
-                            <td>{Math.round(o.flightTimeS / DAY) >= 10 ? `${Math.round(o.flightTimeS / DAY)} d` : formatSpan(o.flightTimeS)}</td>
+                            <td>{formatFlight(o.flightTimeS)}</td>
                             <td>{formatSpeed(o.totalDeltaVMPerS)}</td>
                           </tr>
                         ))}
@@ -213,12 +269,15 @@ export const WindowExplorer: React.FC<WindowExplorerProps> = ({
                         <Fact label="Leave" value={when(chosen.departureS)} testId="chosen-departure" />
                         <Fact label="Arrive" value={when(chosen.arrivalS)} />
                         <Fact label="Departure burn" value={formatSpeed(chosen.departureDeltaVMPerS)} />
-                        {survey.capture !== 'none' && <Fact label="Capture burn" value={formatSpeed(chosen.insertionDeltaVMPerS)} />}
+                        {windows.capture !== 'none' && <Fact label="Capture burn" value={formatSpeed(chosen.insertionDeltaVMPerS)} />}
                         <Fact label="Launch energy C3" value={`${(chosen.c3M2PerS2 / 1e6).toFixed(2)} km²/s²`} />
                         <Fact label="Arrival excess speed" value={formatSpeed(chosen.arrivalExcessSpeedMPerS)} />
                         <Fact label="Departure plane" value={`${formatAngle(Number(chosen.parkingPlane.inclinationDeg.toFixed(1)))}, node ${formatAngle(Number(chosen.parkingPlane.raanDeg.toFixed(1)))}`} />
                       </Facts>
                     </div>
+                  )}
+                  {others.length > 0 && !past && (
+                    <div><button type="button" style={btnStyle} disabled={disabled || searching || !valid} onClick={() => { set({ route: 'flyby' }); void state.searchRoutes(routeRequest()); }}>Look for a flyby on the way</button></div>
                   )}
                 </div>
               </div>
@@ -262,10 +321,18 @@ export const WindowExplorer: React.FC<WindowExplorerProps> = ({
                 <ErrorText>{designError}</ErrorText>
               </div>
             )}
-            {survey && (
+            {routes && (
               <p style={{ ...noteTextStyle, fontSize: 10.5 }}>
-                Survey of {survey.departuresS.length * survey.flightTimesS.length} transfers: two-body arcs between the simulated positions of the bodies, and one burn at each end from the
-                orbits above. {survey.synodicPeriodS !== null ? `Windows come back about every ${formatSpan(survey.synodicPeriodS)}.` : ''} The numbered marks are the best transfers a
+                {routes.searchedBodyIds.length > 0 ? `Looked at ways past ${names(routes.searchedBodyIds)}, leaving up to ${when(routes.lastDepartureS)}. ` : ''}
+                {routes.tooFarBodyIds.length > 0 ? `Past ${names(routes.tooFarBodyIds)} the flight would take many times as long as the direct one. ` : ''}
+                Two-body arcs between the simulated positions of the bodies, joined by a flyby that needs no burn. The picture is seen from above; the bodies stand where
+                they will be when the spacecraft gets there.
+              </p>
+            )}
+            {windows && (
+              <p style={{ ...noteTextStyle, fontSize: 10.5 }}>
+                Survey of {windows.departuresS.length * windows.flightTimesS.length} transfers: two-body arcs between the simulated positions of the bodies, and one burn at each end from the
+                orbits above. {windows.synodicPeriodS !== null ? `Windows come back about every ${formatSpan(windows.synodicPeriodS)}.` : ''} The numbered marks are the best transfers a
                 real flight can hold; close to half a revolution (the ridge) small tilts between the orbits cost much more.
               </p>
             )}

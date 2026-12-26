@@ -385,7 +385,7 @@ input[type="radio"], input[type="checkbox"] {
 }
 .pg-sheet__form {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(122px, 1fr));
   gap: 8px 10px;
 }
 .pg-sheet__columns {
@@ -393,6 +393,7 @@ input[type="radio"], input[type="checkbox"] {
   grid-template-columns: minmax(0, 1fr) 268px;
   gap: 18px;
 }
+.pg-sheet__columns[data-kind="routes"] { grid-template-columns: minmax(0, 1fr) 330px; }
 /* The course of a mission: a line through its stops, filled as far as the flight has come. */
 .pg-timeline { list-style: none; margin: 2px 0 10px; padding: 0; font-size: 12px; line-height: 1.45; }
 .pg-timeline li {
@@ -798,7 +799,7 @@ input[type="radio"], input[type="checkbox"] {
 }
 @media (max-width: 1000px) {
   :root { --drawer-w: 320px; --inspector-w: 320px; }
-  .pg-sheet__columns { grid-template-columns: minmax(0, 1fr); }
+  .pg-sheet__columns, .pg-sheet__columns[data-kind="routes"] { grid-template-columns: minmax(0, 1fr); }
   .pg-view-extra { display: none; }
 }
 /* Too narrow for the drawer and the sheet side by side: the sheet covers the drawer. */

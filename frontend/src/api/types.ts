@@ -824,6 +824,24 @@ export interface TransferOpportunityDto {
   parkingPlane: { inclinationDeg: number; raanDeg: number };
 }
 
+/** What a flyby does to the flight. Speeds are relative to the body flown past, `speedGainMPerS` to the one it circles. */
+export interface FlybyDto {
+  altitudeM: number; periapsisRadiusM: number; turnAngleDeg: number; excessSpeedMPerS: number;
+  /** The change of velocity that no propellant pays for. */
+  velocityChangeMPerS: number;
+}
+
+/** One way past a third body (two-body; the plan is flown with N-body gravity). */
+export interface FlybyRouteDto extends Omit<TransferOpportunityDto, "transferAngleDeg" | "arcType"> {
+  viaBodyId: string;
+  flybyS: number;
+  /** Compared with the best direct transfer of the same period; negative when it costs more. Null: there is none to compare with. */
+  savesMPerS: number | null;
+  flyby: FlybyDto & { speedGainMPerS: number };
+  /** The arc to the flyby and the one from there on, relative to the primary. */
+  pathM: [Vec3Tuple[], Vec3Tuple[]];
+}
+
 export interface MissionCorrectionRecordDto {
   epochS: number;
   deltaVMPerS: number;
@@ -864,11 +882,14 @@ interface MissionPlanBase {
 
 export interface TransferPlanDto extends MissionPlanBase {
   /** "satellite": to a satellite of the body the spacecraft orbits. "return": from a satellite back to the body it orbits.
-   *  "interplanetary": between two bodies with the same primary. */
-  kind: "satellite" | "interplanetary" | "return";
+   *  "interplanetary": between two bodies with the same primary. "assist": the same, past a third body on the way. */
+  kind: "satellite" | "interplanetary" | "return" | "assist";
   model: PlanModelDto & { periapsisResidualM: number };
-  /** Interplanetary only: the body both ends orbit. */
+  /** Interplanetary and assist only: the body both ends orbit. */
   primaryBodyId: string | null;
+  /** Assist only: the flyby as flown in the plan, and the route the plan was refined from. */
+  flyby: (FlybyDto & { bodyId: string; epochS: number; speedMPerS: number; sphereOfInfluenceM: number }) | null;
+  route: { viaBodyId: string; departureS: number; flybyS: number; arrivalS: number; flightTimeS: number } | null;
   /** Interplanetary only: the launch window the plan was refined from. */
   window: TransferOpportunityDto | null;
   arrival: { epochS: number; transferTimeS: number; periapsisRadiusM: number; periapsisAltitudeM: number; periapsisSpeedMPerS: number; direction: string; inclinationToDestinationOrbitDeg: number; hyperbolicExcessSpeedMPerS: number; /** null: the destination orbits nothing, so it has none. */ sphereOfInfluenceM: number | null };
@@ -944,6 +965,9 @@ export interface MissionTrajectoryDto {
   spacecraftM: Vec3Tuple[];
   originM: Vec3Tuple[];
   destinationM: Vec3Tuple[];
+  /** Between planets: the body both ends circle, and the one flown past on the way. */
+  primaryM: Vec3Tuple[] | null;
+  viaM: Vec3Tuple[] | null;
 }
 
 export interface OrbitSpecDto {
@@ -1078,6 +1102,9 @@ export interface MissionPlanRequestDto {
   /** A window chosen from a survey. */
   departureS?: number;
   arrivalS?: number;
+  /** Fly past this body on the way; with the three dates of a route from a survey, or alone (the cheapest route past it). */
+  viaBodyId?: string;
+  flybyS?: number;
   /** A rendezvous takes this and none of the times above: arrive at most this long from now (absent: eight revolutions of the target). */
   withinS?: number;
   /** Drop the stage that began the departure burn when that burn is over. */
@@ -1098,6 +1125,47 @@ export interface TransferWindowRequestDto {
   maxFlightS?: number;
   departures?: number;
   flights?: number;
+}
+
+export interface FlybyRouteRequestDto {
+  originBodyId: string;
+  destinationBodyId: string;
+  /** Absent: every body that could help. */
+  viaBodyId?: string;
+  parkingAltitudeM: number;
+  periapsisAltitudeM: number;
+  capture?: "circular" | "elliptical" | "none";
+  apoapsisAltitudeM?: number;
+  earliestDepartureS?: number;
+  departureSpanS?: number;
+  longestFlightS?: number;
+}
+
+export interface DirectRouteDto extends TransferOpportunityDto {
+  /** Its one arc, relative to the primary. */
+  pathM: [Vec3Tuple[]];
+}
+
+/** A survey of the ways past a third body, cheapest first, next to the best direct one. */
+export interface FlybyRoutesDto {
+  originBodyId: string;
+  destinationBodyId: string;
+  primaryBodyId: string;
+  analysedAtS: number;
+  firstDepartureS: number;
+  lastDepartureS: number;
+  capture: "circular" | "elliptical" | "none";
+  parkingRadiusM: number;
+  periapsisRadiusM: number;
+  apoapsisRadiusM: number | null;
+  direct: DirectRouteDto | null;
+  routes: FlybyRouteDto[];
+  searchedBodyIds: string[];
+  /** A way past these would take too long. */
+  tooFarBodyIds: string[];
+  /** One revolution of every body in the picture, relative to the primary. */
+  orbitsM: Record<string, Vec3Tuple[]>;
+  model: { method: string; bodiesInModel: number; computeWallTimeS: number };
 }
 
 /** Rows by flight time, columns by departure; null where no transfer is defined. */

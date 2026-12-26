@@ -2,8 +2,8 @@
 // a chosen window into a mission.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { TransferWindowRequestDto } from "../../api/types";
-import { parseMission, parseTransferWindows } from "../../api/parse";
+import type { FlybyRouteRequestDto, FlybyRoutesDto, TransferWindowRequestDto } from "../../api/types";
+import { parseFlybyRoutes, parseMission, parseTransferWindows } from "../../api/parse";
 import { calendarFor } from "../../sim/calendar";
 import { leadTime } from "../../sim/spaceflight/porkchop";
 import type { SpaceflightApi } from "../../sim/spaceflight/useSpaceflight";
@@ -129,5 +129,79 @@ describe("the launch-window explorer", () => {
     await settle();
     expect(screen.getByText(/no launch windows/)).toBeTruthy();
     expect(surveyWindows).not.toHaveBeenCalled();
+  });
+});
+
+describe("routes past another body", () => {
+  const routes = parseFlybyRoutes(wire.assist.routes);
+  const inner = [...bodies, planet("body-venus", "Venus", 1.08e11), planet("body-mercury", "Mercury", 5.8e10)];
+  const withRoutes = (value: FlybyRoutesDto = routes) => {
+    const surveyRoutes = vi.fn(async (_: FlybyRouteRequestDto) => ({ ok: true as const, value }));
+    return { ...show({ bodies: inner, api: { surveyRoutes } as Partial<SpaceflightApi> }), surveyRoutes };
+  };
+  const toMercury = async () => {
+    await settle();
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "body-mercury" } });
+    fireEvent.change(screen.getByLabelText("Route"), { target: { value: "flyby" } });
+  };
+  const ways = () => within(screen.getByRole("table", { name: "Ways there" })).getAllByRole("row").slice(1);
+
+  it("asks for them past any body or a chosen one, never past the two ends", async () => {
+    const { surveyRoutes } = withRoutes();
+    await toMercury();
+    expect([...(screen.getByLabelText("Past") as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(["Any that helps", "Mars", "Jupiter", "Venus"]);
+    await press("Find routes");
+    expect(surveyRoutes.mock.lastCall![0]).toEqual({ originBodyId: "body-earth", destinationBodyId: "body-mercury", parkingAltitudeM: 300_000, periapsisAltitudeM: 400_000, capture: "circular" });
+    fireEvent.change(screen.getByLabelText("Past"), { target: { value: "body-venus" } });
+    fireEvent.change(screen.getByLabelText("Search"), { target: { value: "custom" } });
+    expect(screen.queryByLabelText(/Flight from/)).toBeNull(); // the flyby leaves only the longest flight to choose
+    await press("Find routes");
+    expect(surveyRoutes.mock.lastCall![0]).toMatchObject({ viaBodyId: "body-venus", longestFlightS: 400 * 86400 });
+  });
+
+  it("chooses the cheapest, compares each with the direct way, and shows the way it takes", async () => {
+    withRoutes();
+    await toMercury();
+    await press("Find routes");
+    expect(ways()).toHaveLength(routes.routes.length + 1);
+    expect(ways()[0]!.getAttribute("data-chosen")).toBe("true");
+    expect(screen.getByTestId("chosen-saves").textContent).toContain("1.811 km/s");
+    expect(screen.getByRole("img", { name: /^From Earth on .* past Venus on .* to Mercury on / })).toBeTruthy();
+    await press("Choose the direct way");
+    expect([...ways()].reverse()[0]!.getAttribute("data-chosen")).toBe("true");
+    expect(screen.queryByTestId("chosen-flyby")).toBeNull();
+    expect(screen.getByRole("img", { name: /^Directly from Earth/ })).toBeTruthy();
+  });
+
+  it("says so when no flyby is worth it, and leaves the direct way chosen", async () => {
+    withRoutes({ ...routes, routes: [] });
+    await toMercury();
+    await press("Find routes");
+    expect(screen.getByText(/the direct way is the best one/)).toBeTruthy();
+    expect(ways()).toHaveLength(1);
+    expect(ways()[0]!.getAttribute("data-chosen")).toBe("true");
+  });
+
+  it("can be looked for from the direct windows, and gives way to them again", async () => {
+    const { surveyRoutes, surveyWindows } = withRoutes();
+    await settle();
+    await press("Look for a flyby on the way");
+    expect(surveyRoutes).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("table", { name: "Best windows" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Route"), { target: { value: "direct" } });
+    await press("Find windows");
+    expect(surveyWindows).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("table", { name: "Ways there" })).toBeNull();
+  });
+
+  it("designs the mission on the chosen route, with its three dates", async () => {
+    const surveyRoutes = vi.fn(async (_: FlybyRouteRequestDto) => ({ ok: true as const, value: routes }));
+    const first = routes.routes[0]!;
+    const { api, onPlanned } = show({ bodies: inner, nowS: first.departureS - 2 * 86400, api: { surveyRoutes, spacecraft: [ship] } as Partial<SpaceflightApi> });
+    await toMercury();
+    await press("Find routes");
+    await press(/^Design/);
+    expect(api.planMission).toHaveBeenCalledWith(expect.any(String), { departureS: first.departureS, arrivalS: first.arrivalS, viaBodyId: first.viaBodyId, flybyS: first.flybyS });
+    expect(onPlanned).toHaveBeenCalled();
   });
 });

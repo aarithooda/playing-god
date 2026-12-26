@@ -35,6 +35,8 @@ const NODE_STATUS: Record<ManeuverDto['status'], { label: string; color: string 
 };
 
 function describeNode(m: ManeuverDto): string {
+  if (m.role === 'assist') return 'no burn: its gravity turns the flight';
+  if (m.role === 'trim' && m.deltaVMagnitudeMPerS === 0) return m.status === 'planned' ? 'a small burn, worked out when it is due' : m.failure ? 'not made' : 'none was needed';
   if (m.deltaVMagnitudeMPerS === 0) return 'observation';
   if (m.frame === 'inertial') return `${formatSpeed(m.deltaVMagnitudeMPerS)} (inertial)`;
   const parts: string[] = [];
@@ -43,6 +45,21 @@ function describeNode(m: ManeuverDto): string {
   if (counts(m.normalMPerS)) parts.push(`${m.normalMPerS > 0 ? 'normal' : 'anti-normal'} ${formatSpeed(Math.abs(m.normalMPerS))}`);
   if (counts(m.radialMPerS)) parts.push(`${m.radialMPerS > 0 ? 'radial out' : 'radial in'} ${formatSpeed(Math.abs(m.radialMPerS))}`);
   return parts.join(', ');
+}
+
+/** When it is due and what it takes, or what it did; empty parts are left out. */
+function nodeState(m: ManeuverDto, nowS: number): string {
+  const burns = m.deltaVMagnitudeMPerS > 0;
+  return [
+    m.status === 'planned' && formatCountdown(m.startS, nowS),
+    m.status === 'planned' && m.endS > m.startS && `burn ${formatSpan(m.endS - m.startS)}`,
+    m.status === 'planned' && burns && `${formatMass(m.plannedPropellantKg)} propellant`,
+    m.status === 'executing' && `cutoff in ${formatSpan(m.endS - nowS)}`,
+    m.status === 'executed' && burns && `delivered ${formatSpeed(m.deliveredDeltaVMPerS)}`,
+    m.status === 'executed' && burns && `used ${formatMass(m.propellantUsedKg)}`,
+    m.failure,
+    m.status === 'planned' && !m.feasible && 'not enough propellant',
+  ].filter(Boolean).join(' · ');
 }
 
 /** Plan and execute burns of the selected spacecraft. A node changes the simulation only when the simulation reaches it. */
@@ -193,11 +210,7 @@ export const ManeuverPanel: React.FC<ManeuverPanelProps> = ({ api, craft, nowS, 
               </div>
               <div>{describeNode(m)}{m.referenceBodyId ? ` · about ${bodyName(m.referenceBodyId)}` : ''} · {m.mode}{m.separateAfter && m.status !== 'executed' ? ', then the stage is dropped' : ''}</div>
               <div style={{ color: theme.textMuted }}>
-                {m.status === 'planned' && `${formatCountdown(m.startS, nowS)}${m.endS > m.startS ? ` · burn ${formatSpan(m.endS - m.startS)}` : ''} · ${formatMass(m.plannedPropellantKg)} propellant`}
-                {m.status === 'executing' && `cutoff in ${formatSpan(m.endS - nowS)}`}
-                {m.status === 'executed' && `delivered ${formatSpeed(m.deliveredDeltaVMPerS)} · used ${formatMass(m.propellantUsedKg)}`}
-                {m.failure ? ` · ${m.failure}` : ''}
-                {m.status === 'planned' && !m.feasible ? ' · not enough propellant' : ''}
+                {nodeState(m, nowS)}
               </div>
               {(m.status === 'planned' || m.status === 'executed' || m.status === 'failed') && (
                 <button type="button" aria-label={`Remove node ${m.label || m.id}`} style={{ ...btnStyle, marginTop: 5, fontSize: 11, padding: '2px 8px' }}

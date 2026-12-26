@@ -42,6 +42,15 @@ export function formatSpan(seconds: number | null | undefined): string {
   return `${sign}${Math.floor(hours / 24)} d ${hours % 24} h`;
 }
 
+/** A body's name without what it stands for: "Jupiter (system barycentre)" is Jupiter in a list or beside a point. */
+export const plainName = (name: string): string => name.replace(/\s*\([^()]*\)$/, "") || name;
+
+/** How long a flight takes, for comparing flights: hours for a hop between moons, days, and years for the outer planets. */
+export function formatFlight(seconds: number): string {
+  const days = seconds / DAY;
+  return days < 10 ? formatSpan(seconds) : days < 1000 ? `${Math.round(days)} d` : `${(days / 365.25).toFixed(1)} years`;
+}
+
 /** "T − 1 h 32 min" before an epoch, "T + 4 min 10 s" after it. */
 export function formatCountdown(epochS: number, nowS: number): string {
   const d = epochS - nowS;

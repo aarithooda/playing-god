@@ -123,6 +123,8 @@ export interface ChosenTransfer {
   parkingPlane: { inclinationDeg: number; raanDeg: number };
   /** Its place in the list of best windows, or null for a point picked on the chart. */
   opportunity: number | null;
+  /** The body flown past on the way, and when. */
+  via?: { bodyId: string; flybyS: number } | null;
 }
 
 /** The transfer of a grid cell; null at a hole. */

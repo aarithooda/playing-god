@@ -154,6 +154,7 @@ describe("api client: every request settles", () => {
     const designs = [
       c.planMission("m"), c.correctMission("m", false), c.changeOrbit("c", { goal: "circularize" }),
       c.surveyTransferWindows({ originBodyId: "a", destinationBodyId: "b", parkingAltitudeM: 3e5, periapsisAltitudeM: 3e5 }),
+      c.surveyFlybyRoutes({ originBodyId: "a", destinationBodyId: "b", viaBodyId: "v", parkingAltitudeM: 3e5, periapsisAltitudeM: 3e5 }),
     ].map((d) => d.then(() => "resolved", (e: unknown) => e));
     let settled = 0;
     for (const d of designs) void d.then(() => { settled += 1; });
@@ -164,6 +165,7 @@ describe("api client: every request settles", () => {
     expect(calls).toEqual([
       "/api/v1/universes/u/missions/m/plan?activationEpoch=3", "/api/v1/universes/u/missions/m/correction?activationEpoch=3",
       "/api/v1/universes/u/spacecraft/c/orbit-change?activationEpoch=3", "/api/v1/universes/u/transfer-windows", // a survey changes nothing: no epoch
+      "/api/v1/universes/u/flyby-routes",
     ]);
   });
 

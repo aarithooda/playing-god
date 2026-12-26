@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { maneuver, mission, plan } from "../../test/flightFixtures";
-import { parseMission } from "../../api/parse";
+import { parseManeuver, parseMission } from "../../api/parse";
 import wire from "../../test/flightWire.json";
-import { BEFORE_BURN_S, canCorrect, milestones, missionStops } from "./timeline";
+import type { TransferPlanDto } from "../../api/types";
+import { AFTER_TRIM_S, BEFORE_BURN_S, canCorrect, milestones, missionStops } from "./timeline";
 
 const name = (id: string) => ({ "craft-111111111111": "Explorer 1", "body-moon": "Moon" })[id] ?? id;
 const flying = mission({ committed: true, status: "in_progress", plan, planRevision: 1 });
@@ -52,6 +53,20 @@ describe("the stops of a mission", () => {
   it("claims nothing was done in a proposal, however late it is", () => {
     expect(missionStops(real, p.departure.epochS + 10).map((s) => s.state)).toEqual(["ahead", "next", "ahead"]);
     expect(missionStops({ ...real, plan: null }, 0)).toEqual([]);
+  });
+
+  it("a flight past Venus stops there, long enough before to watch it swing round, and after the trim to read its result", () => {
+    const planned = parseMission(wire.assist.planned), q = planned.plan! as TransferPlanDto, nodes = wire.assist.nodes.map(parseManeuver);
+    const flyingThere = { ...planned, committed: true, status: "in_progress" as const };
+    const called = (id: string) => ({ "body-venus": "Venus", "body-mercury": "Mercury", "craft-mariner": "Mariner" })[id] ?? id;
+    const after = q.departure.epochS + 86400, ahead = milestones([flyingThere], nodes, called, after);
+    expect(ahead.map((m) => m.label)).toEqual(["the flyby of Venus", "the trim after the flyby", "the insertion burn of Mariner", "the outcome of Mariner to Mercury"]);
+    const before = q.flyby!.epochS - ahead[0]!.timeS;
+    expect(before).toBeGreaterThan(600); // 7,650 km from the centre at 18.6 km/s: fourteen minutes
+    expect(before).toBeLessThan(1200);
+    const trim = nodes.find((n) => n.role === "trim")!;
+    expect(ahead[1]!.timeS).toBe(trim.epochS + AFTER_TRIM_S);
+    expect(missionStops(flyingThere, after, called).map((s) => `${s.label}: ${s.state}`)).toEqual(["Departure burn: done", "Flyby of Venus: next", "Insertion burn: ahead", "Outcome checked: ahead"]);
   });
 
   it("a rendezvous arrives with a burn, and its course can be corrected on the way", () => {

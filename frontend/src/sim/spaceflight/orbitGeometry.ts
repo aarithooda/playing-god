@@ -159,3 +159,55 @@ export function plannedPaths(
   });
   return { aboutOrigin, aboutDestination, destinationAtArrival: n > 0 ? destinationAtArrival : null, nodes };
 }
+
+/** How near its body (in its sphere of influence) a piece of an interplanetary path is drawn about that body, and how near the body flown past the
+ *  long arc is left out: there it would lie across the flyby. */
+const NEAR = 0.5, PASSING = 0.1;
+
+export interface InterplanetaryPaths {
+  /** Up to the edge of the origin's surroundings, and the flyby, and the approach. */
+  aboutOrigin: P3[];
+  aboutVia: P3[];
+  aboutDestination: P3[];
+  /** The long arcs, relative to the body all of them circle (two pieces when they pass another body on the way). */
+  aboutPrimary: P3[][];
+  destinationAtArrival: P3 | null;
+  viaAtFlyby: P3 | null;
+  /** The nearest sample to each asked time, relative to each body. */
+  at: (timeS: number) => { aboutOrigin: P3; aboutVia: P3; aboutDestination: P3 };
+}
+
+const minus = (a: P3, b: P3): P3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+
+/** Splits the planned path of a flight between two bodies that circle a third into pieces about the body each belongs to. */
+export function interplanetaryPaths(
+  t: { timesS: number[]; spacecraftM: P3[]; originM: P3[]; destinationM: P3[]; primaryM: P3[]; viaM: P3[] | null },
+  plan: { departureS: number; arrivalS: number; originSphereM: number; destinationSphereM: number; flyby: { epochS: number; sphereM: number } | null },
+  fromS = -Infinity,
+): InterplanetaryPaths {
+  const out = { aboutOrigin: [] as P3[], aboutVia: [] as P3[], aboutDestination: [] as P3[], aboutPrimary: [[]] as P3[][] };
+  const nearest = (timeS: number) => t.timesS.reduce((best, x, k) => (Math.abs(x - timeS) < Math.abs(t.timesS[best]! - timeS) ? k : best), 0);
+  const via = t.viaM;
+  t.timesS.forEach((time, k) => {
+    if (time < fromS) return;
+    const craft = t.spacecraftM[k]!, o = minus(craft, t.originM[k]!), d = minus(craft, t.destinationM[k]!), v = via ? minus(craft, via[k]!) : null;
+    const home = Math.hypot(...o) <= NEAR * plan.originSphereM, there = Math.hypot(...d) <= NEAR * plan.destinationSphereM;
+    const passing = v && plan.flyby ? Math.hypot(...v) / plan.flyby.sphereM : Infinity;
+    if (home && time <= plan.arrivalS) out.aboutOrigin.push(o);
+    if (there) out.aboutDestination.push(d);
+    if (passing <= NEAR) out.aboutVia.push(v!);
+    if (passing <= PASSING) {
+      if (out.aboutPrimary[out.aboutPrimary.length - 1]!.length) out.aboutPrimary.push([]);
+    } else if (!home && !there && time >= plan.departureS && time <= plan.arrivalS) out.aboutPrimary[out.aboutPrimary.length - 1]!.push(minus(craft, t.primaryM[k]!));
+  });
+  const arrival = nearest(plan.arrivalS), flyby = plan.flyby ? nearest(plan.flyby.epochS) : 0;
+  return {
+    ...out, aboutPrimary: out.aboutPrimary.filter((piece) => piece.length > 1),
+    destinationAtArrival: t.timesS.length ? minus(t.destinationM[arrival]!, t.primaryM[arrival]!) : null,
+    viaAtFlyby: via && plan.flyby && t.timesS.length ? minus(via[flyby]!, t.primaryM[flyby]!) : null,
+    at: (timeS) => {
+      const k = nearest(timeS), craft = t.spacecraftM[k]!;
+      return { aboutOrigin: minus(craft, t.originM[k]!), aboutVia: via ? minus(craft, via[k]!) : [0, 0, 0], aboutDestination: minus(craft, t.destinationM[k]!) };
+    },
+  };
+}

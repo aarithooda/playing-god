@@ -4,7 +4,8 @@ import { craft, halt, leoOrbit, maneuver, mission, plan } from "../test/flightFi
 import { diagnostics, earth, universe } from "../test/fixtures";
 import real from "../test/flightWire.json";
 import { ApiError } from "./errors";
-import { parseBodyDto, parseEventDto, parseManeuver, parseManeuverPreview, parseMission, parseMissionCorrection, parseMissionTrajectory, parseOrbitChange,
+import type { TransferPlanDto } from "./types";
+import { parseBodyDto, parseEventDto, parseFlybyRoutes, parseManeuver, parseManeuverPreview, parseMission, parseMissionCorrection, parseMissionTrajectory, parseOrbitChange,
   parseOrbitPreview, parseSpacecraftCreated, parseVehicles, parseStateDto, parseStepResponse, parseTransferWindows, parseUniverseSummary } from "./parse";
 
 const wire = (bodies: unknown[], extra: object = {}) => ({ status: "paused", simulationTimeS: 10, bodies, diagnostics, ...extra });
@@ -220,6 +221,30 @@ describe("transfers between planets", () => {
     expect(w.totalDeltaVMPerS[0]).toHaveLength(12);
     expect(w.c3M2PerS2[0]!.every((x) => x === null)).toBe(true);
     expect(w.opportunities[0]!.parkingPlane.inclinationDeg).toBeGreaterThan(0);
+  });
+
+  it("reads the routes past another planet next to the direct one, and a plan that takes one", () => {
+    const r = parseFlybyRoutes(real.assist.routes);
+    expect(r.searchedBodyIds).toContain("body-venus");
+    expect(r.routes[0]!.viaBodyId).toBe("body-venus");
+    expect(r.routes[0]!.savesMPerS).toBeCloseTo(r.direct!.totalDeltaVMPerS - r.routes[0]!.totalDeltaVMPerS, 3);
+    expect(r.routes[0]!.pathM.map((leg) => leg.length)).toEqual([49, 49]);
+    expect(r.direct!.pathM.map((leg) => leg.length)).toEqual([49]);
+    expect(Object.keys(r.orbitsM).sort()).toEqual(["body-earth", "body-mercury", "body-venus"]);
+    expect(parseFlybyRoutes({ ...real.assist.routes, direct: null, routes: [{ ...real.assist.routes.routes[0], savesMPerS: null }] }).direct).toBeNull();
+    const p = parseMission(real.assist.planned).plan! as TransferPlanDto;
+    expect([p.kind, p.flyby!.bodyId, p.route!.viaBodyId]).toEqual(["assist", "body-venus", "body-venus"]);
+    expect(p.flyby!.epochS).toBeGreaterThan(p.departure.epochS);
+    expect(p.flyby!.epochS).toBeLessThan(p.arrival.epochS);
+    const t = parseMissionTrajectory(real.assist.trajectory);
+    expect([t.primaryM!.length, t.viaM!.length]).toEqual([t.timesS.length, t.timesS.length]);
+  });
+
+  it("refuses routes without both arcs, and a flyby plan without its flyby", () => {
+    const route = real.assist.routes.routes[0]!;
+    expect(() => parseFlybyRoutes({ ...real.assist.routes, routes: [{ ...route, pathM: [route.pathM[0]] }] })).toThrow(/pathM/);
+    expect(() => parseFlybyRoutes({ ...real.assist.routes, routes: [{ ...route, flyby: undefined }] })).toThrow(/flyby/);
+    expect(() => parseMission({ ...real.assist.planned, plan: { ...real.assist.planned.plan, flyby: null } })).toThrow(/flyby/);
   });
 
   it("refuses a survey whose tables do not fit its axes, or whose axis does not increase", () => {

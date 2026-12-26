@@ -138,8 +138,8 @@ const WillBe: React.FC<{ at: readonly [number, number, number]; transform: Rende
 );
 
 const PlannedPath: React.FC<{ plan: PlannedTrajectoryInput; bodies: readonly SceneBody[]; transform: RenderTransform; displayPositions: DisplayPositions }> = ({ plan, bodies, transform, displayPositions }) => {
-  const aboutOrigin = useMemo(() => smoothPath(scenePoints(plan.aboutOrigin, transform)), [plan.aboutOrigin, transform]);
-  const aboutDestination = useMemo(() => smoothPath(scenePoints(plan.aboutDestination, transform)), [plan.aboutDestination, transform]);
+  const legs = useMemo(() => plan.legs.map((leg) => ({ frameBodyId: leg.frameBodyId, points: smoothPath(scenePoints(leg.points, transform)) })), [plan.legs, transform]);
+  const frames = [...new Set([...legs, ...plan.places, ...plan.nodes].map((x) => x.frameBodyId))];
   // node tags sit to the LEFT of their point: the spacecraft's own name tag is on the right of the same spot before departure
   const nodes = (frameId: string) => plan.nodes.filter((n) => n.frameBodyId === frameId).map((n) => (
     <Html key={n.label} position={toScenePosition({ x: n.position[0], y: n.position[1], z: n.position[2] }, transform)} zIndexRange={[18, 0]} style={{ pointerEvents: 'none' }}>
@@ -148,16 +148,13 @@ const PlannedPath: React.FC<{ plan: PlannedTrajectoryInput; bodies: readonly Sce
   ));
   return (
     <>
-      <Anchored bodyId={plan.originBodyId} bodies={bodies} displayPositions={displayPositions}>
-        <Dashed points={aboutOrigin} faint={!plan.committed} />
-        {plan.destinationAtArrival && <WillBe at={plan.destinationAtArrival} transform={transform} testId="planned-arrival-label">{plan.destinationName} at arrival</WillBe>}
-        {nodes(plan.originBodyId)}
-      </Anchored>
-      <Anchored bodyId={plan.destinationBodyId} bodies={bodies} displayPositions={displayPositions}>
-        <Dashed points={aboutDestination} faint={!plan.committed} />
-        {plan.originAtDeparture && <WillBe at={plan.originAtDeparture.position} transform={transform} testId="planned-departure-label">{plan.originAtDeparture.name} at departure</WillBe>}
-        {nodes(plan.destinationBodyId)}
-      </Anchored>
+      {frames.map((id) => (
+        <Anchored key={id} bodyId={id} bodies={bodies} displayPositions={displayPositions}>
+          {legs.filter((leg) => leg.frameBodyId === id).map((leg, i) => <Dashed key={i} points={leg.points} faint={!plan.committed} />)}
+          {plan.places.filter((p) => p.frameBodyId === id).map((p) => <WillBe key={p.when} at={p.position} transform={transform} testId={`planned-${p.when}-label`}>{p.label}</WillBe>)}
+          {nodes(id)}
+        </Anchored>
+      ))}
     </>
   );
 };

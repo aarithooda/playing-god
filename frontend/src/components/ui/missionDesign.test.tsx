@@ -482,6 +482,68 @@ describe("MissionPanel", () => {
   });
 });
 
+describe("a mission past a third body", () => {
+  const planned = parseMission(wire.assist.planned), route = planned.plan!.kind === "assist" ? planned.plan!.route! : null!;
+  const called = (id: string) => ({ "body-earth": "Earth", "body-venus": "Venus", "body-mercury": "Mercury", "body-sun": "Sun", "craft-mariner": "Mariner" })[id] ?? id;
+  const panel = (m: MissionDto, api: SpaceflightApi, nowS: number) =>
+    render(<MissionPanel api={api} bodies={[]} nowS={nowS} bodyName={called} disabled={false} halted={false} onPlay={() => {}} playing={false} onOpenWindows={() => {}} />);
+
+  it("shows the flyby of the plan and what it gives without fuel", () => {
+    panel(planned, fakeApi({ missions: [planned] }), planned.createdAtS);
+    expect(screen.getByTestId("mission-card").textContent).toContain("Mariner → Mercury, past Venus");
+    expect(screen.getByTestId("plan-flyby").textContent).toContain("1,598.3 km up at 18.632 km/s");
+    expect(screen.getByTestId("plan-free").textContent).toContain("4.514 km/s");
+    expect(screen.getByTestId("plan-c3")).toBeTruthy();
+    expect(screen.getByTestId("plan-trim").textContent).toContain("trims its course by itself");
+    expect(screen.getByTestId("mission-plan").textContent).toContain("Flyby of Venus");
+  });
+
+  it("designs the same route again, another one past the same body, or the direct way", async () => {
+    const api = fakeApi({ missions: [planned] });
+    panel(planned, api, planned.createdAtS);
+    const again = () => act(async () => { fireEvent.click(screen.getByRole("button", { name: "Design again" })); });
+    await again();
+    expect(api.planMission).toHaveBeenLastCalledWith("msn-1", { burnMode: "impulsive", viaBodyId: "body-venus", departureS: route.departureS, flybyS: route.flybyS, arrivalS: route.arrivalS });
+    fireEvent.change(screen.getByLabelText("Transfer"), { target: { value: "nextRoute" } });
+    await again();
+    expect(api.planMission).toHaveBeenLastCalledWith("msn-1", { burnMode: "impulsive", viaBodyId: "body-venus" });
+    fireEvent.change(screen.getByLabelText("Transfer"), { target: { value: "minimum" } });
+    await again();
+    expect(api.planMission).toHaveBeenLastCalledWith("msn-1", { burnMode: "impulsive" });
+  });
+
+  it("offers this route no longer once its departure has passed", () => {
+    panel(planned, fakeApi({ missions: [planned] }), route.departureS + 1);
+    const options = [...(screen.getByLabelText("Transfer") as HTMLSelectElement).options].map((o) => o.textContent);
+    expect(options).toEqual(["The cheapest route past Venus", "Direct, the cheapest window", "Direct, fixed flight time"]);
+  });
+
+  it("compares plan and flight at the flyby and before the trim, with the tolerance of each", () => {
+    const flown = parseMission(wire.assist.flown);
+    panel(flown, fakeApi({ missions: [flown] }), flown.updatedAtS);
+    const text = screen.getByTestId("mission-agreement").textContent!;
+    for (const part of ["Before the departure", "At the flyby", "Before the trim", "Before the insertion", "after the flyby 50 km"]) expect(text).toContain(part);
+  });
+
+  it("describes the flyby and the trim as nodes: no burn, and one that is worked out on the way", () => {
+    const nodes = wire.assist.nodes.map(parseManeuver), trim = nodes.find((n) => n.role === "trim")!;
+    const ship = toBodyView(craft({ id: "craft-mariner", spacecraft: spacecraftBlock({ orbit: leoOrbit }) }));
+    const show = (maneuvers: typeof nodes) => {
+      cleanup();
+      render(<ManeuverPanel api={fakeApi({ spacecraft: [ship], maneuvers })} craft={ship} nowS={planned.createdAtS} bodyName={called} disabled={false} halted={false} />);
+      return screen.getAllByTestId("maneuver-node").map((n) => n.textContent!);
+    };
+    const texts = show(nodes);
+    expect(texts.find((t) => t.startsWith("Flyby of Venus"))).toContain("no burn: its gravity turns the flight");
+    expect(texts.find((t) => t.startsWith("Trim after Venus"))).toContain("a small burn, worked out when it is due");
+    expect(show([{ ...trim, status: "executed", deltaVMagnitudeMPerS: 0.0035, frame: "inertial", deliveredDeltaVMPerS: 0.0035, propellantUsedKg: 0.02 }])[0]).toContain("(inertial)");
+    expect(show([{ ...trim, status: "executed", deliveredDeltaVMPerS: 0, propellantUsedKg: 0 }])[0]).toContain("none was needed");
+    const refused = show([{ ...trim, status: "executed", deliveredDeltaVMPerS: 0, propellantUsedKg: 0, failure: "too far from its planned course" }])[0]!;
+    expect(refused).toContain("not made");
+    expect(refused).toContain("too far from its planned course");
+  });
+});
+
 describe("SpacecraftInspector", () => {
   const props = { onUpdate: vi.fn(async () => ({ ok: true as const })), onDelete: vi.fn(async () => ({ ok: true as const })), onSeparate: vi.fn(async () => ({ ok: true as const })), onFocus: vi.fn(), onOpenMissions: vi.fn() };
 

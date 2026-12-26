@@ -53,6 +53,8 @@ import type {
   SurveyTable,
   TransferOpportunityDto,
   TransferWindowsDto,
+  FlybyRouteDto,
+  FlybyRoutesDto,
   SeparationEventDto,
   SpacecraftDto,
   SpaceflightDto,
@@ -393,14 +395,37 @@ function nums<K extends string>(v: unknown, what: string, keys: readonly K[]): R
   return out;
 }
 
-export function parseOpportunity(v: unknown, what = "opportunity"): TransferOpportunityDto {
-  const o = obj(v, what);
+/** What a direct transfer and one past a third body have in common. */
+function parseJourney(o: Record<string, unknown>, what: string) {
   return {
     ...nums(o, what, ["departureS", "arrivalS", "flightTimeS", "c3M2PerS2", "departureExcessSpeedMPerS", "arrivalExcessSpeedMPerS",
-      "departureDeltaVMPerS", "insertionDeltaVMPerS", "totalDeltaVMPerS", "transferAngleDeg"] as const),
-    arcType: o.arcType === "I" || o.arcType === "II" ? o.arcType : bad(`${what}.arcType`),
+      "departureDeltaVMPerS", "insertionDeltaVMPerS", "totalDeltaVMPerS"] as const),
     departureAsymptote: nums(o.departureAsymptote, `${what}.departureAsymptote`, ["longitudeDeg", "latitudeDeg"] as const),
     parkingPlane: nums(o.parkingPlane, `${what}.parkingPlane`, ["inclinationDeg", "raanDeg"] as const),
+  };
+}
+
+export function parseOpportunity(v: unknown, what = "opportunity"): TransferOpportunityDto {
+  const o = obj(v, what);
+  return { ...parseJourney(o, what), transferAngleDeg: num(o.transferAngleDeg, `${what}.transferAngleDeg`), arcType: o.arcType === "I" || o.arcType === "II" ? o.arcType : bad(`${what}.arcType`) };
+}
+
+const FLYBY = ["altitudeM", "periapsisRadiusM", "turnAngleDeg", "excessSpeedMPerS", "velocityChangeMPerS"] as const;
+
+function points(v: unknown, what: string): [number, number, number][] {
+  return Array.isArray(v) && v.length > 1 ? tuples(v, what, v.length) : bad(what);
+}
+
+function arcs(v: unknown, what: string, count: number): Vec3Tuple[][] {
+  const { pathM } = obj(v, what);
+  return Array.isArray(pathM) && pathM.length === count ? pathM.map((leg, i) => points(leg, `${what}.pathM[${i}]`)) : bad(`${what}.pathM`);
+}
+
+function parseFlybyRoute(v: unknown, what: string): FlybyRouteDto {
+  const o = obj(v, what);
+  return {
+    ...parseJourney(o, what), viaBodyId: str(o.viaBodyId, `${what}.viaBodyId`), flybyS: num(o.flybyS, `${what}.flybyS`), savesMPerS: optNum(o.savesMPerS, `${what}.savesMPerS`),
+    flyby: nums(o.flyby, `${what}.flyby`, [...FLYBY, "speedGainMPerS"] as const), pathM: arcs(o, what, 2) as [Vec3Tuple[], Vec3Tuple[]],
   };
 }
 
@@ -474,7 +499,13 @@ function parseMissionPlan(v: unknown): MissionPlanDto {
   }
   return {
     ...common,
-    kind: o.kind === "interplanetary" || o.kind === "return" ? o.kind : "satellite",
+    kind: o.kind === "interplanetary" || o.kind === "return" || o.kind === "assist" ? o.kind : "satellite",
+    flyby: o.kind !== "assist" ? null : {
+      bodyId: str(obj(o.flyby, "plan.flyby").bodyId, "plan.flyby.bodyId"), ...nums(o.flyby, "plan.flyby", [...FLYBY, "epochS", "speedMPerS", "sphereOfInfluenceM"] as const),
+    },
+    route: o.route === null || o.route === undefined ? null : {
+      viaBodyId: str(obj(o.route, "plan.route").viaBodyId, "plan.route.viaBodyId"), ...nums(o.route, "plan.route", ["departureS", "flybyS", "arrivalS", "flightTimeS"] as const),
+    },
     model: { ...flown, periapsisResidualM: num(model.periapsisResidualM, "plan.model.periapsisResidualM") },
     primaryBodyId: optStr(o.primaryBodyId, "plan.primaryBodyId"),
     window: o.window === null || o.window === undefined ? null : parseOpportunity(o.window, "plan.window"),
@@ -595,6 +626,8 @@ export function parseMissionTrajectory(v: unknown): MissionTrajectoryDto {
     spacecraftM: tuples(o.spacecraftM, "trajectory.spacecraftM", timesS.length),
     originM: tuples(o.originM, "trajectory.originM", timesS.length),
     destinationM: tuples(o.destinationM, "trajectory.destinationM", timesS.length),
+    primaryM: o.primaryM === null || o.primaryM === undefined ? null : tuples(o.primaryM, "trajectory.primaryM", timesS.length),
+    viaM: o.viaM === null || o.viaM === undefined ? null : tuples(o.viaM, "trajectory.viaM", timesS.length),
   };
 }
 
@@ -699,6 +732,27 @@ export function parseTransferWindows(v: unknown): TransferWindowsDto {
     parkingRaanDeg: table("parkingRaanDeg"),
     opportunities: (o.opportunities as unknown[]).map((p, i) => parseOpportunity(p, `windows.opportunities[${i}]`)),
     model: { method: str(model.method, "windows.model.method"), ...nums(model, "windows.model", ["bodiesInModel", "computeWallTimeS"] as const) },
+  };
+}
+
+export function parseFlybyRoutes(v: unknown): FlybyRoutesDto {
+  const o = obj(v, "flyby routes");
+  const capture = (["circular", "elliptical", "none"] as const).find((c) => c === o.capture);
+  if (!capture) bad("routes.capture");
+  const model = obj(o.model, "routes.model");
+  return {
+    originBodyId: str(o.originBodyId, "routes.originBodyId"),
+    destinationBodyId: str(o.destinationBodyId, "routes.destinationBodyId"),
+    primaryBodyId: str(o.primaryBodyId, "routes.primaryBodyId"),
+    ...nums(o, "routes", ["analysedAtS", "firstDepartureS", "lastDepartureS", "parkingRadiusM", "periapsisRadiusM"] as const),
+    capture,
+    apoapsisRadiusM: optNum(o.apoapsisRadiusM, "routes.apoapsisRadiusM"),
+    direct: o.direct === null || o.direct === undefined ? null : { ...parseOpportunity(o.direct, "routes.direct"), pathM: arcs(o.direct, "routes.direct", 1) as [Vec3Tuple[]] },
+    routes: list(o.routes, "routes.routes").map((r, i) => parseFlybyRoute(r, `routes.routes[${i}]`)),
+    searchedBodyIds: strArray(o.searchedBodyIds, "routes.searchedBodyIds"),
+    tooFarBodyIds: strArray(o.tooFarBodyIds, "routes.tooFarBodyIds"),
+    orbitsM: Object.fromEntries(Object.entries(obj(o.orbitsM, "routes.orbitsM")).map(([id, p]) => [id, points(p, `routes.orbitsM.${id}`)])),
+    model: { method: str(model.method, "routes.model.method"), ...nums(model, "routes.model", ["bodiesInModel", "computeWallTimeS"] as const) },
   };
 }
 

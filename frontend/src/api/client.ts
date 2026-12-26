@@ -25,6 +25,7 @@ import {
   parseOrbitPreview,
   parseSpacecraftCreated,
   parseTransferWindows,
+  parseFlybyRoutes,
   parsePresetList,
   parseSnapshotList,
   parseSnapshotSummary,
@@ -67,6 +68,8 @@ import type {
   SpacecraftUpdateDto,
   TransferWindowRequestDto,
   TransferWindowsDto,
+  FlybyRouteRequestDto,
+  FlybyRoutesDto,
   PresetSummaryDto,
   SimulationEventDto,
   SimulationStateDto,
@@ -135,6 +138,8 @@ export interface ScopedClient extends SimulationClient {
   correctMission(missionId: string, execute: boolean): Promise<MissionCorrectionDto>;
   /** Launch windows between two bodies that orbit the same body; changes nothing. */
   surveyTransferWindows(request: TransferWindowRequestDto): Promise<TransferWindowsDto>;
+  /** Ways past a third body, next to the direct one; changes nothing. Can take half a minute. */
+  surveyFlybyRoutes(request: FlybyRouteRequestDto): Promise<FlybyRoutesDto>;
   /** Designs (or, with `execute`, schedules) the burns that reach a requested orbit. */
   changeOrbit(spacecraftId: string, request: OrbitChangeRequestDto): Promise<OrbitChangeDto>;
   /** The planned trajectory of a mission (a prediction). */
@@ -362,6 +367,9 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       },
       async surveyTransferWindows(request) {
         return parseTransferWindows(await call("POST", `${root}/transfer-windows`, designTimeoutMs, request));
+      },
+      async surveyFlybyRoutes(request) {
+        return parseFlybyRoutes(await call("POST", `${root}/flyby-routes`, designTimeoutMs, request));
       },
       async changeOrbit(spacecraftId, request) {
         return parseOrbitChange(await call("POST", `${root}/spacecraft/${encodeURIComponent(spacecraftId)}/orbit-change?${epoch}`, designTimeoutMs, request));

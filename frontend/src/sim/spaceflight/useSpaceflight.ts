@@ -4,14 +4,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ScopedClient } from "../../api/client";
 import type {
-  ManeuverCreateDto, ManeuverPreviewDto, MissionCorrectionDto, MissionCreateDto, MissionDto, MissionPlanRequestDto, MissionTrajectoryDto, OrbitChangeDto,
-  OrbitChangeRequestDto, OrbitPreviewDto, OrbitPreviewRequestDto, SpacecraftCreateDto, SpacecraftUpdateDto, TransferWindowRequestDto, TransferWindowsDto,
+  FlybyRouteRequestDto, FlybyRoutesDto, ManeuverCreateDto, ManeuverPreviewDto, MissionCorrectionDto, MissionCreateDto, MissionDto, MissionPlanRequestDto, MissionTrajectoryDto, OrbitChangeDto,
+  OrbitChangeRequestDto, OrbitPreviewDto, OrbitPreviewRequestDto, SpacecraftCreateDto, SpacecraftUpdateDto, TransferPlanDto, TransferWindowRequestDto, TransferWindowsDto,
 } from "../../api/types";
 import type { PlannedTrajectoryInput, RelativePoint, SpaceflightSceneInput, SpacecraftPathInput } from "../../render/contract";
 import type { HistoryCache } from "../history/historyModel";
 import type { ActionResult, SimulationApi } from "../useSimulation";
 import type { BodyView } from "../viewModel";
-import { conicPoints, plannedPaths, relativeRecordedPath } from "./orbitGeometry";
+import { conicPoints, interplanetaryPaths, plannedPaths, relativeRecordedPath } from "./orbitGeometry";
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -87,6 +87,7 @@ export function useSpaceflight(client: ScopedClient, simulation: SimulationApi) 
   // Read-only questions.
   const previewOrbit = useCallback((request: OrbitPreviewRequestDto): Promise<Result<OrbitPreviewDto>> => ask(() => client.previewOrbit(request)), [client]);
   const previewManeuver = useCallback((craftId: string, request: ManeuverCreateDto): Promise<Result<ManeuverPreviewDto>> => ask(() => client.previewManeuver(craftId, request)), [client]);
+  const surveyRoutes = useCallback((request: FlybyRouteRequestDto): Promise<Result<FlybyRoutesDto>> => ask(() => client.surveyFlybyRoutes(request)), [client]);
   const surveyWindows = useCallback((request: TransferWindowRequestDto): Promise<Result<TransferWindowsDto>> => ask(() => client.surveyTransferWindows(request)), [client]);
 
   // Designs made for the present state (like a transfer): the simulation is paused first. With `execute` they schedule burns, so they wait their turn.
@@ -102,7 +103,7 @@ export function useSpaceflight(client: ScopedClient, simulation: SimulationApi) 
   return {
     spacecraft, maneuvers, missions, trajectories, planning,
     createSpacecraft, updateSpacecraft, separateStage, addManeuver, deleteManeuver, createMission, planMission, commitMission, abortMission, deleteMission,
-    previewOrbit, previewManeuver, surveyWindows, changeOrbit, correctMission,
+    previewOrbit, previewManeuver, surveyWindows, surveyRoutes, changeOrbit, correctMission,
   };
 }
 
@@ -111,6 +112,38 @@ export type SpaceflightApi = ReturnType<typeof useSpaceflight>;
 /** Missions whose planned line is worth drawing: a current plan that has not been flown to its end. */
 function showsPlan(m: MissionDto): boolean {
   return m.plan !== null && (m.status === "planned" || m.status === "in_progress");
+}
+
+type PlannedNode = PlannedTrajectoryInput["nodes"][number];
+
+/** The pieces that are long enough to be lines. */
+function legs(...pieces: [frameBodyId: string, points: RelativePoint[]][]): PlannedTrajectoryInput["legs"] {
+  return pieces.filter(([, points]) => points.length > 1).map(([frameBodyId, points]) => ({ frameBodyId, points }));
+}
+
+/** Between planets the long arcs are drawn about the body both circle: about a planet that moves on they would be loops nobody could read. */
+function interplanetaryPlan(
+  m: MissionDto, plan: TransferPlanDto, primaryId: string, t: MissionTrajectoryDto & { primaryM: RelativePoint[] }, fromS: number, nowS: number, name: (id: string) => string,
+): PlannedTrajectoryInput {
+  const { flyby, departure, arrival, insertion, originBodyId: origin, destinationBodyId: destination } = plan;
+  const paths = interplanetaryPaths(t as Parameters<typeof interplanetaryPaths>[0], {
+    departureS: departure.epochS, arrivalS: arrival.epochS, originSphereM: departure.sphereOfInfluenceM ?? 0, destinationSphereM: arrival.sphereOfInfluenceM ?? 0,
+    flyby: flyby && { epochS: flyby.epochS, sphereM: flyby.sphereOfInfluenceM },
+  }, fromS);
+  const nodes: PlannedNode[] = [], places: PlannedTrajectoryInput["places"][number][] = [];
+  if (departure.epochS >= nowS) nodes.push({ label: "Departure burn", frameBodyId: origin, position: paths.at(departure.epochS).aboutOrigin });
+  if (flyby && flyby.epochS >= nowS) {
+    nodes.push({ label: "Closest approach", frameBodyId: flyby.bodyId, position: paths.at(flyby.epochS).aboutVia });
+    if (paths.viaAtFlyby) places.push({ when: "flyby", label: `${name(flyby.bodyId)} at the flyby`, frameBodyId: primaryId, position: paths.viaAtFlyby });
+  }
+  const end = insertion?.epochS ?? arrival.epochS;
+  if (end >= nowS) nodes.push({ label: insertion ? "Insertion burn" : "Closest approach", frameBodyId: destination, position: paths.at(end).aboutDestination });
+  if (arrival.epochS >= nowS && paths.destinationAtArrival) places.push({ when: "arrival", label: `${name(destination)} at arrival`, frameBodyId: primaryId, position: paths.destinationAtArrival });
+  return {
+    key: `${m.id}:${m.planRevision}`, places, nodes, committed: m.committed,
+    legs: legs([origin, paths.aboutOrigin], ...paths.aboutPrimary.map((piece): [string, RelativePoint[]] => [primaryId, piece]), ...(flyby ? [[flyby.bodyId, paths.aboutVia] as [string, RelativePoint[]]] : []),
+      [destination, paths.aboutDestination]),
+  };
 }
 
 /**
@@ -149,29 +182,34 @@ export function buildSpaceflightScene(
     const t = trajectories[`${m.id}:${m.planRevision}`];
     if (!showsPlan(m) || !m.plan || !t || !names.has(m.plan.originBodyId) || !names.has(m.plan.destinationBodyId)) continue;
     const plan = m.plan;
+    const name = (id: string) => names.get(id) ?? id;
+    const from = m.committed ? nowS : -Infinity;
+    if ((plan.kind === "interplanetary" || plan.kind === "assist") && plan.primaryBodyId && names.has(plan.primaryBodyId) && t.primaryM) {
+      plans.push(interplanetaryPlan(m, plan, plan.primaryBodyId, { ...t, primaryM: t.primaryM }, from, nowS, name));
+      continue;
+    }
     const meeting = plan.kind === "rendezvous";
     const nodeTimes = [plan.departure.epochS, ...(plan.insertion ? [plan.insertion.epochS] : [plan.arrival.epochS])];
     // what lies behind the present time has been flown (or not): only the part still ahead is a plan
     // On the way to another spacecraft many revolutions lie on top of one another: the last one before the arrival shows them all.
-    const from = meeting ? Math.max(plan.departure.epochS, plan.arrival.epochS - plan.parkingOrbit.periodS) : -Infinity;
+    const start = meeting ? Math.max(plan.departure.epochS, plan.arrival.epochS - plan.parkingOrbit.periodS) : -Infinity;
     const home = plan.kind === "return" ? { leavesS: plan.departure.epochS, reachM: 0.5 * (plan.departure.sphereOfInfluenceM ?? Infinity) } : null;
     const paths = plannedPaths(t, plan.arrival.epochS, plan.kind === "rendezvous" ? -1 : 0.5 * (plan.arrival.sphereOfInfluenceM ?? Infinity), nodeTimes,
-      Math.max(from, m.committed ? nowS : -Infinity), home);
-    const destinationName = names.get(plan.destinationBodyId) ?? plan.destinationBodyId;
-    const nodes: { label: string; frameBodyId: string; position: RelativePoint }[] = [];
+      Math.max(start, from), home);
+    const nodes: PlannedNode[] = [];
     if (paths.nodes[0] && plan.departure.epochS >= nowS) nodes.push({ label: "Departure burn", frameBodyId: plan.originBodyId, position: paths.nodes[0].aboutOrigin });
     if (paths.nodes[1] && nodeTimes[1]! >= nowS) {
-      if (meeting) nodes.push({ label: `Arrival burn at ${destinationName}`, frameBodyId: plan.originBodyId, position: paths.nodes[1].aboutOrigin });
+      if (meeting) nodes.push({ label: `Arrival burn at ${name(plan.destinationBodyId)}`, frameBodyId: plan.originBodyId, position: paths.nodes[1].aboutOrigin });
       else nodes.push({ label: plan.insertion ? "Insertion burn" : "Closest approach", frameBodyId: plan.destinationBodyId, position: paths.nodes[1].aboutDestination });
     }
+    const places: PlannedTrajectoryInput["places"][number][] = [];
+    if (!meeting && !home && plan.arrival.epochS >= nowS && paths.destinationAtArrival) places.push({ when: "arrival", label: `${name(plan.destinationBodyId)} at arrival`, frameBodyId: plan.originBodyId, position: paths.destinationAtArrival });
+    if (home && paths.nodes[0] && plan.departure.epochS >= nowS) {
+      places.push({ when: "departure", label: `${name(plan.originBodyId)} at departure`, frameBodyId: plan.destinationBodyId, position: paths.nodes[0].aboutDestination.map((x, k) => x - paths.nodes[0]!.aboutOrigin[k]!) as unknown as RelativePoint });
+    }
     plans.push({
-      key: `${m.id}:${m.planRevision}`, originBodyId: plan.originBodyId, destinationBodyId: plan.destinationBodyId,
-      aboutOrigin: paths.aboutOrigin, aboutDestination: paths.aboutDestination,
-      destinationAtArrival: !meeting && !home && plan.arrival.epochS >= nowS ? paths.destinationAtArrival : null, destinationName, nodes, committed: m.committed,
-      originAtDeparture: home && paths.nodes[0] && plan.departure.epochS >= nowS ? {
-        name: names.get(plan.originBodyId) ?? plan.originBodyId,
-        position: paths.nodes[0].aboutDestination.map((x, k) => x - paths.nodes[0]!.aboutOrigin[k]!) as unknown as RelativePoint,
-      } : null,
+      key: `${m.id}:${m.planRevision}`, places, nodes, committed: m.committed,
+      legs: legs([plan.originBodyId, paths.aboutOrigin], [plan.destinationBodyId, paths.aboutDestination]),
     });
   }
   if (proposal && names.has(proposal.referenceBodyId)) {
@@ -180,7 +218,7 @@ export function buildSpaceflightScene(
       const about = orbit.referenceBodyId;
       const points = conicPoints(orbit, 180, orbit.sphereOfInfluenceM ?? (orbit.periapsisRadiusM !== null ? orbit.periapsisRadiusM * 40 : undefined));
       // the final orbit is drawn clearly, the ones on the way to it faintly
-      if (names.has(about)) plans.push({ key: `orbit-change:${i}`, originBodyId: about, destinationBodyId: about, aboutOrigin: points, aboutDestination: [], destinationAtArrival: null, originAtDeparture: null, destinationName: names.get(about)!, nodes: [], committed: last });
+      if (names.has(about)) plans.push({ key: `orbit-change:${i}`, legs: legs([about, points]), places: [], nodes: [], committed: last });
     });
   }
   return craft.length || plans.length ? { craft, plans } : undefined;

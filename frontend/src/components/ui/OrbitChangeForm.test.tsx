@@ -98,8 +98,8 @@ describe("OrbitChangeForm", () => {
 describe("a proposed orbit change in the scene", () => {
   it("is drawn as planned lines about the body, the final orbit clearly and the way there faintly", () => {
     const scene = buildSpaceflightScene(bodies, [], {}, null, false, now, { ...real, referenceBodyId: earth.id, burns: real.burns.map((b) => ({ ...b, after: { ...b.after, referenceBodyId: earth.id } })) })!;
-    expect(scene.plans.map((p) => [p.originBodyId, p.committed, p.aboutDestination.length])).toEqual([[earth.id, false, 0], [earth.id, true, 0]]);
-    const radii = scene.plans[1]!.aboutOrigin.map((p) => Math.hypot(...p));
+    expect(scene.plans.map((p) => [p.legs.map((l) => l.frameBodyId), p.committed, p.places.length])).toEqual([[[earth.id], false, 0], [[earth.id], true, 0]]);
+    const radii = scene.plans[1]!.legs[0]!.points.map((p) => Math.hypot(...p));
     expect(Math.min(...radii)).toBeCloseTo(real.after.periapsisRadiusM!, -1);
     expect(Math.max(...radii)).toBeCloseTo(real.after.apoapsisRadiusM!, -1);
     expect(buildSpaceflightScene(bodies, [], {}, null, false, now, null)!.plans).toEqual([]);
