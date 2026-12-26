@@ -126,3 +126,23 @@ The branch is pull request #29, stacked on #28. Its checks passed on GitHub (bac
   The tests that count check the shells, the disturbance, the sensitivity and the time separately; breaking any of them on purpose now fails one test.
 - In a crowd of rocks the new search first cost seven times as much, because it worked out a safe time for pairs that a crossing pair had already overruled. It asks for the hard
   limits first now.
+
+## 2026-12-26 — Past a third body (D-079), and disruptions that merged (D-080)
+
+- Routes past another planet or moon: a survey that compares them with the direct way, the design with every body's gravity, the flight with a trim behind the flyby. In the interface:
+  a choice of route in the launch-window explorer, a picture of the way seen from above, the flyby in the mission card and among the nodes.
+- Planned paths between planets are drawn about the Sun now. Before, only the ends near the planets were visible.
+- `npm run e2e:gravity-assist`: Earth, Venus, Mercury through the interface.
+
+*Went wrong:*
+- With 21 bodies the first flight to Mercury failed although plan and flight agreed to a millimetre at the departure: 112 km apart at the arrival. No tolerance would have been
+  honest; the plan has a trim now.
+- Saturn and Uranus failed by billions of kilometres. To save time every moon was merged into its planet, ours too. Then Uranus failed again, because the response to a shift of
+  one metre was measured where the round-off is a kilometre.
+- A picture of the finished journey showed 389 km where 400 were asked for: inside the tolerance, so every check was green. The first explanation, a search that stops too early, was
+  wrong; undoing it changed nothing. The flight that becomes the plan stops for its samples, and the flyby made ten kilometres of that.
+- Two collision tests failed in one full run and passed alone. One had only run out of time on a busy machine. The other had found a fault as old as the fragments: one head-on
+  hit in a few hundred ended as a merge. Its ids are random, so it had never failed twice.
+
+*Learnt:*
+- A test that fails once and passes twice is a measurement of how rare something is, not of whether it is there.

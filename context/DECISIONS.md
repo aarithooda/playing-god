@@ -791,3 +791,21 @@ Extends D-070, whose planner knew one geometry (a planet to its own moon).
 - **Only in universes with a spacecraft.** Without one the chunks, and with them the trajectories, stay as validated to the last bit. Such a year still takes 40 s.
 - **Price:** where the argument buys nothing, looking for it still costs: a low orbit about Europa takes 20 % longer than before, a crowd of 40 crossing rocks with a
   spacecraft 40 to 80 % longer.
+
+## D-079 — Flights past a third body (2026-12-26)
+
+- **The flyby makes no burn.** Real missions seldom burn there, and without one the arrival date follows from the other two: a search over two dates, not three.
+- **Every survey shows the direct way too.** For Mars, Venus and Jupiter nothing beats it, and the answer says so. Past Venus, Mercury costs 1.8 km/s less.
+- **The plan contains a trim it does not size.** A flyby turns the clock's last digit into a hundred kilometres. The alternatives were a mission that fails
+  now and then for no reason the user could see, or looser tolerances for all. The engine works the trim out from the actual state, at most 5 m/s; beyond that it leaves
+  the course alone and says so. It is the only burn in the application whose size is not known beforehand.
+- **The plan corrects itself at the same place.** The flight that becomes the plan stops at other times than the ones that aimed, and missed the altitude by up to 10 km for it.
+- **Moons are followed where they matter**: those of the body left from the start, all of them near the flyby, the destination's after it. Merging the Moon into Earth for the whole flight,
+  tried first, put the spacecraft 414 km off at the departure and a billion kilometres off at Saturn.
+
+## D-080 — A lopsided ring of fragments is drawn again (2026-12-26)
+
+- One disruption in a few hundred ended as a perfect merge. The fragments start in random directions; when they came out so lopsided that closing the momentum would
+  have thrown the remnant out faster than its escape speed, the result was rejected and the documented fallback for failures, a merge, took its place.
+- Now the ring is drawn again from the same generator, up to 50 times. A replay draws the same rings. A collision whose first ring was accepted, which is nearly all of them, is unchanged.
+- The rejection stays for what no draw can balance: one product heavier than all the rest.

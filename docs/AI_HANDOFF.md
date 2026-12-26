@@ -55,6 +55,7 @@ Standing requirements from the owner that apply to all future work:
 | Orbit changes by goal (apsides, plane, inclination, escape); real vehicles | Implemented and verified against closed forms and published figures |
 | Rendezvous with another spacecraft | Implemented (D-075); no docking |
 | The way back from a satellite to the body it orbits | Implemented (D-076); no atmosphere on arrival |
+| Flights past a third body: routes compared with the direct way, design, trim behind the flyby | Implemented and verified (D-079; backend tests; `npm run e2e:gravity-assist`) |
 | Vehicles in up to four stages, one after another | Implemented and verified against closed forms (D-077); a dropped stage is not followed |
 | Gravity assists, landing, docking, boosters, low thrust, atmosphere, J2 | Not implemented; refused with a reason |
 | Tidal deformation, crater shapes | Not implemented |
@@ -268,7 +269,7 @@ time_budget_s, clock, names)` → `PlanResult(status ∈ ok | unsupported | no_s
 **Supported geometry, checked first:** a near-circular (`e < 0.02`), prograde parking orbit about a body P, well inside
 (`r < 0.5 d`) the orbit of the destination D, where D's parent is P. In short: **planet → one of its moons**. Anything else returns
 `unsupported` with a sentence saying why (eccentric parking orbit, pending nodes, no propellant). Two bodies that circle the
-same primary go to `interplanetary.py` (SPACE_MISSION_DESIGN.md §5.9), the way back from a satellite to `homeward.py` (§5.14): the same entry
+same primary go to `interplanetary.py` (SPACE_MISSION_DESIGN.md §5.9), the way past a third body to `gravity_assist.py` (§5.17), the way back from a satellite to `homeward.py` (§5.14): the same entry
 (`interplanetary.design`), result type and burn code, another method.
 
 Steps:
@@ -308,7 +309,7 @@ Authoritative: `context/API_CONTRACT.md`; models in `backend/models.py`, `backen
 | Snapshots | `GET, POST …/snapshots`, `POST …/snapshots/{sid}/restore`, `DELETE …/snapshots/{sid}` | same |
 | Spacecraft | `POST …/spacecraft`, `POST …/spacecraft/orbit-preview`, `PATCH …/spacecraft/{craftId}`, `POST …/spacecraft/{craftId}/orbit-change` | `backend/api_spaceflight.py` |
 | Manoeuvres | `POST …/spacecraft/{craftId}/maneuvers`, `POST …/maneuvers/preview` (under the craft), `DELETE …/maneuvers/{id}` | same |
-| Missions | `POST …/missions`, `POST …/missions/{id}/plan`, `/commit`, `/abort`, `DELETE …/missions/{id}`, `GET …/missions/{id}/trajectory`, `POST …/missions/{id}/correction`, `POST …/transfer-windows` | same |
+| Missions | `POST …/missions`, `POST …/missions/{id}/plan`, `/commit`, `/abort`, `DELETE …/missions/{id}`, `GET …/missions/{id}/trajectory`, `POST …/missions/{id}/correction`, `POST …/transfer-windows`, `POST …/flyby-routes` | same |
 | Presets, catalogue | `GET /api/v1/presets`, `GET /api/v1/presets/{id}`, `GET /api/v1/catalogue`, `GET /api/v1/catalogue/vehicles` | `api_presets.py`, `api_catalogue.py` |
 | Orbit Lab | `/api/v1/orbit-lab/systems`, `/experiments…` | `api_orbit_lab.py` |
 | Collision records | `GET /api/v1/materials`, `…/bodies/{id}/surface`, `…/collisions…` | `api_collisions.py` |
@@ -401,6 +402,8 @@ Full log: `context/DECISIONS.md` (append-only; D-001 … D-072). The ones to kno
 | D-053 | The canvas boundary: typed display inputs only (`render/contract.ts`, `canvasBoundary.test.ts`) |
 | D-063 | Collision detection chunks steps by a curvature criterion |
 | D-078 | In universes with a spacecraft, closed orbits that cannot touch no longer shorten the chunks |
+| D-079 | Flights past a third body: no burn there, a trim behind it that the engine sizes from the actual state (at most 5 m/s) |
+| D-080 | A ring of fragments too lopsided to close the momentum is drawn again instead of ending as a merge |
 | D-068 | Smooth playback: look-ahead steps drawn through an interpolating motion buffer |
 | D-069 | The collision-engine repair checkpoint; collision physics paused |
 | **D-070** | **Space Mission Design.** Spacecraft are particles of the universe's own simulation; a `SpaceflightBook` of immutable records copied with every checkpoint; impulsive burns at exact integration targets and finite burns as `additional_forces` with analytic mass; PRS23 for universes with a spacecraft; planner = patched-conic first guess + N-body shooting on a private copy, deliberately narrow; missions judged on the actual state; no integrator in the browser |
@@ -434,6 +437,7 @@ npm run e2e:interplanetary                           # real backend :8015 + Vite
 npm run e2e:rendezvous                               # real backend :8016 + Vite :5188: meet another spacecraft
 npm run e2e:homeward                                 # real backend :8017 + Vite :5189: from a polar lunar orbit to Earth
 npm run e2e:apollo                                   # real backend :8018 + Vite :5190: a vehicle in stages to the Moon and back
+npm run e2e:gravity-assist                           # real backend :8019 + Vite :5191: Earth to Mercury past Venus
 npm run e2e:collision                                # real backend :8012 + Vite :5184: a collision stops the simulation
 npm run e2e                                          # Experiment 01 journey
 ```
@@ -479,6 +483,7 @@ the commands one by one (they pass on Node 22).
 | Regression tests for the defects an independent review found | `tests/spaceflight/test_review_fixes.py` (91) |
 | Step-collapse guard | `tests/spaceflight/test_step_collapse.py` (8) |
 | Lambert, launch windows, transfers between planets, corrections | `tests/spaceflight/test_lambert.py`, `test_windows.py`, `test_interplanetary.py`; against JPL: `tests/validation/test_launch_windows.py` |
+| Flights past a third body | `tests/spaceflight/test_gravity_assist_survey.py`, `test_gravity_assist_mission.py`; against flown missions: `tests/validation/test_historical_flybys.py` |
 | Rendezvous; the way back from a satellite, finite burns into orbit | `tests/spaceflight/test_rendezvous.py`, `test_homeward.py` |
 | Vehicles in stages | `tests/spaceflight/test_drive.py`, `test_stages.py` |
 | Orbit changes by goal; vehicles | `tests/spaceflight/test_assist.py`, `test_api_design.py`, `test_vehicles.py` |
@@ -549,7 +554,7 @@ An agent continuing before step 1 is done should branch from the newest branch o
 the checkpoint nor the mission-design work.
 
 **Stacked on #27 since then:** pull request #28 (collision outcomes everywhere, persistence; D-072; tip `6d060b1`), and on top of it the
-branch `feature/space-mission-design` (D-073 to D-078), pull request #29. What each commit did: [DEVLOG.md](DEVLOG.md).
+branch `feature/space-mission-design` (D-073 to D-080), pull request #29. What each commit did: [DEVLOG.md](DEVLOG.md).
 
 ## 20. Before you modify a subsystem
 

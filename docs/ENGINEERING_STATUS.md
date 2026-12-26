@@ -435,3 +435,20 @@ Decision D-078, reference in SPACE_MISSION_DESIGN.md §5.8. Same machine as §17
 | Half a day of a spacecraft among 40 crossing rocks (two runs) | 1.2 and 1.4 s before; 1.8 and 2.4 s now |
 
 The frontend is unchanged, so its own suites were not run again.
+
+## 22. Flights past a third body; disruptions that merged (2026-12-26)
+
+Decisions D-079 and D-080, reference in SPACE_MISSION_DESIGN.md §5.17. Same machine as §17.
+
+| Check | Result |
+|---|---|
+| Backend suite (six parts at once), then the three timing tests | 2053 passed; 3 passed, trajectory baseline included. One test was made stricter afterwards; its file was run again: 25 passed |
+| `tsc`, Vitest (85 files), build | clean; 884 passed; OK |
+| Playwright, stubbed API, one worker | 21 passed |
+| `npm run e2e:gravity-assist` (new, graphics card) | passed: past Venus at 1,718.7 km as planned, orbit about Mercury 399.7 × 400.4 km. An earlier run was marked failed because the page could not load its font from the network |
+| `e2e:interplanetary`, `e2e:homeward`, `e2e:rendezvous`, `e2e:mission`, `e2e:apollo`, `e2e:collision`, `e2e` | passed |
+| Among 21 bodies, by script: Mercury past Venus, Saturn and Uranus past Jupiter | all three arrive; designed in 1.4, 13.7 and 25.0 s alone, in 4.4, 49.7 and 59.6 s with four other jobs running |
+| The altitude test without the plan's own trim | fails: 385.3 km instead of 400 |
+| Head-on collisions of equal bodies at 10 km/s with random ids | 4 merged by mistake of about 1,815 before the fix; none of 1,359 after it. The pair whose ids are in the test merged every time and does no longer |
+
+The first full run of this work had two failures. One was a step that ran into its ten seconds of wall-clock time while other scripts were running. The other was the fault of D-080.

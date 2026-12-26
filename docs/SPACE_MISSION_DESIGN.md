@@ -5,12 +5,12 @@ from classical elements, manoeuvres that change the simulated state, and mission
 judged on what the simulation actually did.
 
 This document is the reference for the feature: how to use it, how it is built, the physics and its assumptions, what was verified
-and to what tolerance, and what is not implemented. Decision records: D-070 and D-073 to D-078 in [`context/DECISIONS.md`](../context/DECISIONS.md).
+and to what tolerance, and what is not implemented. Decision records: D-070 and D-073 to D-080 in [`context/DECISIONS.md`](../context/DECISIONS.md).
 Endpoint contract: the "Space Mission Design" section of [`context/API_CONTRACT.md`](../context/API_CONTRACT.md).
 
-**Maturity.** Implemented and verified for the cases listed in section 7. Two transfer geometries are supported (a planet to its own
-moon, section 5.6, and between two bodies that circle the same primary, section 5.9); everything outside them is refused with a
-reason rather than approximated. The simulation is point-mass
+**Maturity.** Implemented and verified for the cases listed in section 7. Supported are flights from a planet to its own
+moon (section 5.6) and back (5.14), and between two bodies that circle the same primary, directly (5.9) or past a third one (5.17);
+everything else is refused with a reason rather than approximated. The simulation is point-mass
 Newtonian gravity: no atmosphere, no oblateness (J2), no solar radiation pressure, no attitude dynamics.
 
 ## 1. Using it
@@ -43,6 +43,8 @@ Open the **Missions** tool in the left rail. It has three sections: Spacecraft, 
    **Between planets** the time of departure decides the cost. "Find launch windows…" surveys it: departure date across, flight time up,
    colour for the cost, the best opportunities numbered. Choose one, "Advance to the window", create a spacecraft in the plane the
    departure needs, and design the transfer (sections 5.9 and 5.10).
+   **Past a third body:** set "Route" to "With a flyby", or press "Look for a flyby on the way". The routes are listed with the direct way beside them and drawn
+   from above. The three steps after that are the same (section 5.17).
    **Home again:** from an orbit about the Moon, Earth is offered as the destination. The plan may wait some days for the right moment and says why
    (section 5.14).
    **To another spacecraft** the objective is "Meet a spacecraft": say how far from it to stay, and by when to arrive. More time costs less
@@ -151,6 +153,7 @@ Routes (all under `/api/v1/universes/{id}`; mutations take the usual `?activatio
 | `POST /spacecraft/{craftId}/orbit-change` | the burns for a goal; schedules them only with `execute` |
 | `DELETE /maneuvers/{id}` | remove a pending node |
 | `POST /transfer-windows` | launch-window survey; changes nothing |
+| `POST /flyby-routes` | ways past a third body, compared with the best direct one; changes nothing |
 | `POST /missions` · `POST /missions/{id}/plan` · `/commit` · `/abort` · `DELETE /missions/{id}` | mission workflow |
 | `POST /missions/{id}/correction` | how far the flight passes from its aim point, and the burn that corrects it; schedules it only with `execute` |
 | `GET /missions/{id}/trajectory` | the planned path (samples relative to origin and destination) |
@@ -381,6 +384,25 @@ A stage with propellant left can be separated by hand, after a burn (`separateAf
 stage that began the burn is dropped: if the burn has emptied it, the next one stays. Its velocity is the spacecraft's, so the flight goes on unchanged. The
 stage itself is not followed any further. The plan lists what is dropped, where, and with how much propellant.
 
+### 5.17 Past a third body (`gravity_assist.py`)
+**Survey.** Two Lambert arcs meet at the body flown past. Without a burn there the spacecraft must leave as fast as it came, seen from that body; this fixes the
+arrival once departure and flyby are chosen. The angle between the two excess velocities gives the closest approach,
+`sin(turn/2) = 1 / (1 + r_p v² / mu)`; a route is kept only if that stays above the surface (and the air, where the body has some). The two free dates are then
+refined to the least delta-v. The direct way of the same period is always worked out with it, so the saving is a comparison and not a claim.
+Bodies past which the flight would take many times as long as the direct one are left out, and named.
+
+**Design.** The two-body route is flown with the gravity of every body, on two levels. The first aims at a point beside the flyby body, like any transfer. The
+second moves that point until the destination is met. The arrival time follows from the flight.
+
+**The trim.** A flyby magnifies whatever is wrong before it, a thousand times and more. The clock's last digit at the departure is a millimetre in a low orbit; it
+became 112 km at Mercury. So every such plan has a node some way behind the flyby without a burn of its own. When it is due, the engine compares the actual state
+with the planned one and makes the small burn that leads back (`lambert.steer`). In the flights tried it stayed below 0.03 m/s. Above 5 m/s it does nothing and says that
+the course has to be checked: then something else is wrong, and it is for the user to decide.
+
+**Moons on long flights.** Following Io for fourteen years is what takes long. The flight begins with the moons elsewhere merged into their planets, but keeps
+those of the body it leaves: without the Moon, Earth is 4,700 km away from where it is. Near the flyby it goes on among all moons, whose motion was computed once.
+Behind it, only the destination's are followed. A moon that circles too often even for that is merged, and the plan names it.
+
 ## 6. Collision policy
 
 A contact that involves a **spacecraft** stops the simulation, in every universe: **stop, report, keep a consistent state.** All other
@@ -441,6 +463,9 @@ results, a separate Kepler propagator, and a fixed-step RK4 integrator that shar
 | V28 | A stage without dry mass and with the same engine | a spacecraft with the propellant of both | the same flight | 1e-9 |
 | V29 | Apollo spacecraft on an S-IVB from 185 km to lunar orbit at 110 km, finite burns, stage dropped after the departure; and home, past Earth at 120 km | rocket equation from the published figures; positions from state vectors | 3,154 m/s in 327 s and 819 m/s in 239 s, propellant and duration as the equation says; 110.0 km above the Moon; home with 799 of the 2,060 m/s left, 120.0 km above Earth at 10.99 km/s | 1e-6; 20 km; 5 km |
 | V30 | A departure that empties the first stage and ends on the second; a stage that is kept and brakes first; a correction, a rendezvous and an orbit change on stages | the plan; orbit from state vectors | as planned | 2 km for the orbits; 1 m impulsive and 50 m finite against the plan |
+| V31 | Three flybys that took place, found from their dates alone | distance from the centre at the closest approach: Mariner 10 at Venus 11,820 km (5,768 km above the surface); Voyager 1 and 2 at Jupiter 348,890 and about 722,000 km | 11,791 km; 338,756 and 694,801 km | 1 %; 5 % |
+| V32 | Earth → Venus → Mercury, flown by the simulation | state vectors at Venus and in the final orbit | Venus at 1,718.7 km, as planned; perihelion 0.629 AU before it and 0.408 AU behind it; trim 0.026 m/s; orbit 399.7 × 400.4 km. The survey has it 1.811 km/s cheaper than the direct way | 2 km at Venus; 50 km in orbit |
+| V33 | Among 21 bodies: Earth → Jupiter → Saturn (14 years) and → Uranus (20 years) | the plan | both arrive; 6.6 and 4.7 km from the plan at the closest approach; trims below 0.001 m/s | reported (script); the suite flies the first until behind Jupiter |
 
 Reading these honestly:
 - V1–V4 and V6 show the propagation and the burn arithmetic agree with independent calculations to far better than any user-visible
@@ -452,7 +477,9 @@ Reading these honestly:
   `solar-system-moons-j2000` preset, the same mission also completes (script check, not in the test suite and not through the UI:
   plan 1.2 s, departure 3115.40 m/s, insertion 817.40 m/s, orbit 99.98 × 100.09 km).
 - V9–V11 compare with an independent publication: the positions of the planets, the Lambert solver and the search together reproduce
-  JPL's tables. They say nothing about flights with gravity assists or low thrust, which are not modelled.
+  JPL's tables. They say nothing about low thrust, which is not modelled.
+- V31 compares two-body arcs between dates with what was flown. It shows that the geometry is right, not that a mission could be flown from it: the real
+  flights were steered, and Voyager's dates were chosen for the moons.
 - V16 is loose because the published figures do not state the same residuals and payload.
 - The published figures for real lunar missions (translunar injection about 3.1 km/s, lunar orbit insertion about 0.8–0.9 km/s,
   three to four days) are consistent with V5; that is a plausibility check, not a validation against flight data.
@@ -465,8 +492,8 @@ the whole workflow of section 1, recomputing the final lunar orbit from the stat
 into the Earth and checks the halt. `frontend/e2e/interplanetary.real-backend.e2e.mjs` (`npm run e2e:interplanetary`) flies V13 and V14
 through the interface, from the launch-window chart to an orbit change about Mars, and `frontend/e2e/rendezvous.real-backend.e2e.mjs`
 (`npm run e2e:rendezvous`) flies V17 with a push off course and its correction; `frontend/e2e/homeward.real-backend.e2e.mjs` (`npm run e2e:homeward`)
-flies home from a polar lunar orbit; `frontend/e2e/apollo.real-backend.e2e.mjs` (`npm run e2e:apollo`) flies V29. Counts and results of the last full
-run are in `docs/ENGINEERING_STATUS.md` §20.
+flies home from a polar lunar orbit; `frontend/e2e/apollo.real-backend.e2e.mjs` (`npm run e2e:apollo`) flies V29; `frontend/e2e/gravity-assist.real-backend.e2e.mjs`
+(`npm run e2e:gravity-assist`) flies V32. Counts and results of the last full run are in `docs/ENGINEERING_STATUS.md` §22.
 
 ## 8. Assumptions and limitations
 
@@ -480,10 +507,12 @@ run are in `docs/ENGINEERING_STATUS.md` §20.
   ullage or boil-off, one engine per stage. Impulsive burns ignore thrust.
 - **Stages** (section 5.16) burn one after another without a pause. A dropped stage is not a body of the universe: it can neither be tracked nor hit
   anything, and it takes no push from the separation. No boosters that burn side by side, no propellant moved between stages.
-- **Transfer planner:** only the geometries of sections 5.6, 5.9 and 5.14; one departure burn and one insertion burn. To a moon there is no plane
+- **Transfer planner:** only the geometries of sections 5.6, 5.9, 5.14 and 5.17; one departure burn and one insertion burn. To a moon there is no plane
   change (the parking orbit should be in or near the destination's orbit plane: "match the plane of" does this; an inclined one is
-  handled only as far as a solution exists within the scan). Between planets there are no gravity assists,
+  handled only as far as a solution exists within the scan). Between planets there are
   no deep-space manoeuvres and no transfers of more than one revolution. No free-return or low-energy transfers; no launch from the surface; no landing.
+- **Flybys** (section 5.17): one per flight, without a burn at the closest approach. No tours, and no second pass by the same body. The search takes from some seconds to half a minute. Designing the way to
+  Saturn or Uranus among 21 bodies takes 14 and 25 s on an idle machine and up to 60 s on a busy one, which is the time limit; flying it takes more than a minute.
 - **Rendezvous** (section 5.13): two burns and corrections, no attitude, no relative navigation, no docking. The target must coast.
 - **A long wait in the parking orbit** is flown, not skipped: the other bodies turn its plane, and it takes time to compute. Design a transfer
   between planets close to its window. In the 21-body preset a year of
@@ -518,7 +547,7 @@ all were reachable through the API.
 
 ## 9. Not implemented
 
-Gravity assists and other transfer geometries; atmospheric flight, aerobraking and re-entry; J2 and other perturbation models;
+More than one flyby, burns at a flyby, and other transfer geometries; atmospheric flight, aerobraking and re-entry; J2 and other perturbation models;
 low-thrust (spiral) trajectory design; attitude dynamics; boosters and other engines that burn side by side; launch; constellation tools; landing and surface
-operations; docking; corrections made without being asked for. Asking for any transfer outside the
+operations; docking; corrections made without being asked for (but for the trim behind a flyby, section 5.17). Asking for any transfer outside the
 supported geometry returns `unsupported`; none of these is approximated silently.
