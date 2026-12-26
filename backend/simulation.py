@@ -42,6 +42,7 @@ import json
 import logging
 import math
 import os
+import re
 import tempfile
 import threading
 import time
@@ -78,6 +79,7 @@ logger = logging.getLogger(__name__)
 
 G_SI = 6.67430e-11  # m^3 kg^-1 s^-2
 RAND_SEED = 12345
+_EVENT_ID = re.compile(r"(?:col|evt)-(\d+)")  # the numbered events (SimulationService._event_seq)
 CURVATURE_FRACTION = 0.01  # max chord deviation per chunk as a fraction of the contact distance
 MAX_CHUNKS_PER_STEP = 2000  # bounds wall time; if reached, chunks are longer than the 1% criterion asks
 MAX_EVENTS_KEPT = 1000
@@ -590,6 +592,9 @@ class SimulationService(SpaceflightMixin):
             engine._sites = dict(snap.sites)
             engine._escaped = _copy_escaped(snap.escaped)
             engine._flight = snap.flight.copy()
+            # go on numbering after the events the copy knows: an id used twice would give a fragment the wrong event
+            used = (_EVENT_ID.fullmatch(i) for i in (*(e.id for e in snap.events), *(r.event_id for r in snap.records)))
+            engine._event_seq = max((int(m[1]) for m in used if m), default=0)
             sim = _copy_sim(snap.sim)
             if transform is not None:
                 transform(sim)
