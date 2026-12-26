@@ -707,3 +707,35 @@ Supersedes D-071 (stop on contact in every universe) and the material part (M1) 
   orbits were a few pixels. This was the cause of the failing Experiment 01 journey (`npm run e2e`), which passes now.
 - **Reconnect.** When the backend answers again, the page re-reads the universes, so the first Play after a restart works.
 - **Not done.** Tidal deformation and craters (offered, not chosen). The outcome models remain provisional and unreviewed.
+
+## D-073 — Missions between planets: surveyed as two-body arcs, designed and flown as N-body (2026-12-25)
+
+Extends D-070, whose planner knew one geometry (a planet to its own moon).
+
+- **Two models, each for what it is good at.** A launch-window survey is 3,456 Lambert arcs between N-body positions of the bodies (0.7 s with
+  the integration). The chosen window is then designed by shooting with every body's gravity on a private copy. The survey is labelled a
+  survey; a mission is judged on the simulated state only, as before.
+- **Checked against a publication.** The survey reproduces five minimum launch energies of JPL Publication 82-43 to 0.074 %. Nothing was
+  tuned to them.
+- **Windows a flight can hold.** Near half a revolution the two-body cost is low but depends violently on the date. Such points are left out of
+  the recommended windows by their sensitivity, and can still be asked for: the plan then says what they really cost.
+- **Targets.** Three burn components against the two B-plane coordinates and the arrival time. A periapsis radius alone, the target of the
+  lunar planner, leaves the approach plane and the date open.
+- **Corrections are asked for, never automatic.** The user sees the miss first. A correction becomes part of the plan, so the flight is compared
+  with what was last intended.
+- **Planning budget** raised from 25 s to 60 s; typical Mars designs take 2 to 5 s.
+- **Not done:** gravity assists, deep-space manoeuvres, more than one revolution, low thrust.
+
+## D-074 — Spacecraft and manoeuvres by intent; vehicles with sources; what the picture may do (2026-12-25)
+
+- **Orbit changes by goal.** Theory chooses the burns; flying them on a copy sets the numbers. The assistant uses the engine's own burn code,
+  so the orbit it promises is the one the simulation gives. A proposal is drawn dashed, like a mission's.
+- **Vehicles.** A figure enters the list only with its source, printed number and unit. A vehicle whose specific impulse is not stated is left
+  out rather than guessed.
+- **Performance comes from the backend** (`orbit-preview`), so that the interface holds no rocket equation.
+- **Advancing to a time** runs the ordinary step queue in bounded steps: burns, collisions and missions on the way happen as in Play.
+- **A pause freezes the picture; an arrival does not.** The display runs a step behind the committed state. Pause must stop what the eye sees.
+  When an advance arrives or a contact stops the run, the picture runs on to that state, or it would show another moment than the clock.
+- **The camera's near plane follows the displayed positions**, not the committed ones: they can differ by millions of kilometres.
+- **Trails keep the points their shape needs** (a turn of 0.05 rad), not every sample: 200,000 line segments per frame held the scene at 4.5
+  frames per second on an integrated GPU.

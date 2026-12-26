@@ -5,18 +5,21 @@ from classical elements, manoeuvres that change the simulated state, and mission
 judged on what the simulation actually did.
 
 This document is the reference for the feature: how to use it, how it is built, the physics and its assumptions, what was verified
-and to what tolerance, and what is not implemented. Decision record: D-070 in [`context/DECISIONS.md`](../context/DECISIONS.md).
+and to what tolerance, and what is not implemented. Decision records: D-070, D-073 and D-074 in [`context/DECISIONS.md`](../context/DECISIONS.md).
 Endpoint contract: the "Space Mission Design" section of [`context/API_CONTRACT.md`](../context/API_CONTRACT.md).
 
-**Maturity.** Implemented and verified for the cases listed in section 7. The supported mission is deliberately narrow (one
-transfer geometry, section 5.6); everything outside it is refused with a reason rather than approximated. The simulation is point-mass
+**Maturity.** Implemented and verified for the cases listed in section 7. Two transfer geometries are supported (a planet to its own
+moon, section 5.6, and between two bodies that circle the same primary, section 5.9); everything outside them is refused with a
+reason rather than approximated. The simulation is point-mass
 Newtonian gravity: no atmosphere, no oblateness (J2), no solar radiation pressure, no attitude dynamics.
 
 ## 1. Using it
 
 Open the **Missions** tool in the left rail. It has three sections: Spacecraft, Manoeuvres and Missions.
 
-1. **Create a spacecraft.** "New spacecraft…" asks for a name, dry mass, propellant, thrust and specific impulse, and an orbit about a
+1. **Create a spacecraft.** "New spacecraft…" starts from a real vehicle (Apollo CSM, Orion, Cassini, Centaur III, S-IVB; every figure
+   with its source) or from your own dry mass, propellant, thrust and specific impulse, and says at once what they can do: delta-v,
+   burn time, thrust to weight, and the propellant a chosen transfer needs. It is placed by position and velocity, or by an orbit about a
    body of the universe: periapsis altitude (or semi-major axis), eccentricity, inclination, longitude of the ascending node,
    argument of periapsis and true anomaly, or "match the plane of" another body (useful for a lunar transfer: the parking orbit is
    placed in the Moon's orbit plane). The form shows a **preview computed by the backend** (speed, period, periapsis and apoapsis
@@ -24,7 +27,9 @@ Open the **Missions** tool in the left rail. It has three sections: Spacecraft, 
 2. **Inspect it.** Selecting a spacecraft opens the Spacecraft Inspector: the body it is orbiting now, altitude, speed, the osculating
    elements about that body, masses, propellant gauge, remaining delta-v, and its manoeuvre nodes. In the scene a spacecraft is a
    diamond marker with a label (never a sphere), with its present orbit drawn about the body it is orbiting.
-3. **Plan a manoeuvre.** Choose when (now, after a delay, at the next periapsis or apoapsis, or at a time), the components
+3. **Change the orbit.** Say what it should become (circular, another apsis, another orbit, another inclination, the plane of a body, or
+   escape). "Work out the burns" shows the burns, their cost and the orbit they lead to, dashed in the scene; nothing is scheduled
+   until you ask for it (section 5.11). Or burn by hand: choose when (now, after a delay, at the next periapsis or apoapsis, or at a time), the components
    (prograde / normal / radial-out, in m/s; negative values are retrograde / anti-normal / radial-in), and the mode: **impulsive** or
    **finite** (constant thrust for the duration the rocket equation gives). The panel previews the orbit after the burn, the
    propellant it needs and whether the craft has it. "Burn now" / "Add node" schedules it; the simulation executes it when its time
@@ -33,13 +38,18 @@ Open the **Missions** tool in the left rail. It has three sections: Spacecraft, 
    apoapsis altitude, prograde or retrograde, or a flyby at a given altitude). "Design transfer" asks the backend for a plan. The
    result is a **proposal**: delta-v per burn, propellant, flight time, the predicted orbit, and a dashed violet path in the scene.
    Nothing is scheduled and the simulation is untouched.
+   **Between planets** the time of departure decides the cost. "Find launch windows…" surveys it: departure date across, flight time up,
+   colour for the cost, the best opportunities numbered. Choose one, "Advance to the window", create a spacecraft in the plane the
+   departure needs, and design the transfer (sections 5.9 and 5.10).
 5. **Fly it.** "Commit plan" schedules the plan's burns as ordinary manoeuvre nodes. Press Play (or "Run the simulation"). The
    mission status moves through *Planned · scheduled*, *In progress* (departure burn, coasting, insertion burn, in the destination's
    orbit), and ends *Completed* or *Failed*, with the list of conditions that were checked on the actual state and the measured
-   difference between the plan and the simulation at each burn.
+   difference between the plan and the simulation at each burn. The card shows the course in dates and what comes next; "Advance to the
+   insertion burn" runs the simulation there. Between planets, "Check the course" says how far the flight will pass from its aim
+   point, and schedules a correction if one is needed.
 
 The preset **Earth and Moon: mission design** (Universes drawer) is the reference scenario: Earth and the Moon at J2000.0 from
-archived JPL Horizons data. Like every universe it stops at any collision (section 6).
+archived JPL Horizons data. As in every universe, a collision of a spacecraft stops it (section 6).
 
 Screenshots of this journey, taken by the automated browser test against the real backend, are in
 [`docs/evidence/space-mission-design/`](evidence/space-mission-design/).
@@ -53,6 +63,11 @@ backend/spaceflight/
   craft.py        the records: Spacecraft, Maneuver, Mission, Halt, and SpaceflightBook (one per universe)
   dynamics.py     burns on a REBOUND simulation (impulse arithmetic, the finite-thrust force), body hierarchy and spheres of influence
   planner.py      transfer design: patched-conic first guess, then N-body shooting on a private copy of the universe
+  lambert.py      Lambert's problem: the orbit between two positions in a given time
+  windows.py      launch-window survey: a grid of Lambert arcs between N-body positions, and its best opportunities
+  interplanetary.py  transfer between two bodies of one primary (N-body shooting on the B-plane) and mid-course corrections
+  assist.py       orbit changes by goal: the burns that lead to a requested orbit
+  vehicles.py     real vehicles with sourced figures (vehicles_data.json)
   missions.py     mission state machine: judges a mission on the actual simulated state
   engine.py       SpaceflightMixin: the part of SimulationService that owns spacecraft, nodes, missions and the collision halt
   schemas.py requests.py   response and request models
@@ -85,9 +100,9 @@ ignition to cut-off (section 5.4); both ends are integration targets, so a burn 
 it continues across steps. A zero delta-v node is an observation: the engine lands on it and records the state.
 
 **Planning does not block the simulation.** `plan_mission` copies the REBOUND simulation under the engine lock, releases the lock,
-designs the transfer on the copy (bounded by `PG_PLAN_TIME_LIMIT_S`, default 25 s), then stores the plan only if the universe has not
+designs the transfer on the copy (bounded by `PG_PLAN_TIME_LIMIT_S`, default 60 s), then stores the plan only if the universe has not
 changed in the meantime (otherwise 409 `plan_outdated`). One design runs at a time per universe (409 `plan_in_progress`), and a
-departure may be asked for at most two revolutions of the destination ahead, so no request can occupy a worker for long.
+departure to a moon may be asked for at most two revolutions of the destination ahead, so no request can occupy a worker for long.
 
 **Frontend.** The frontend still has no integrator. Orbits are drawn as conics from the elements the backend reports; the flown path
 is the recorded positions; the planned path is the planner's samples (`GET .../missions/{id}/trajectory`). All three are drawn
@@ -118,12 +133,16 @@ Routes (all under `/api/v1/universes/{id}`; mutations take the usual `?activatio
 | Route | Purpose |
 |---|---|
 | `POST /spacecraft` | create (orbit from elements, or a state vector) → 201 `{body, warnings}` |
-| `POST /spacecraft/orbit-preview` | what an orbit request would give; creates nothing |
+| `POST /spacecraft/orbit-preview` | what an orbit or a state vector would give, and what the propulsion can do; creates nothing |
+| `GET /api/v1/catalogue/vehicles` (not under a universe) | real vehicles with sources |
 | `PATCH /spacecraft/{craftId}` | dry mass, propellant, thrust, specific impulse |
 | `POST /spacecraft/{craftId}/maneuvers` | schedule a manoeuvre node → 201 |
 | `POST /spacecraft/{craftId}/maneuvers/preview` | the orbit after a manoeuvre (two-body about the reference body); changes nothing |
+| `POST /spacecraft/{craftId}/orbit-change` | the burns for a goal; schedules them only with `execute` |
 | `DELETE /maneuvers/{id}` | remove a pending node |
+| `POST /transfer-windows` | launch-window survey; changes nothing |
 | `POST /missions` · `POST /missions/{id}/plan` · `/commit` · `/abort` · `DELETE /missions/{id}` | mission workflow |
+| `POST /missions/{id}/correction` | how far the flight passes from its aim point, and the burn that corrects it; schedules it only with `execute` |
 | `GET /missions/{id}/trajectory` | the planned path (samples relative to origin and destination) |
 
 `SimulationState` gains two optional keys, absent when there is nothing to say: `spaceflight` (`maneuvers`, `missions`) and `halt`.
@@ -172,11 +191,11 @@ although the Sun pulls harder on it); failing that, the heavier body that attrac
 body an orbit is reported about, when a mission is "in the destination's sphere of influence", and the first guess of the planner.
 They never switch gravity on or off.
 
-### 5.6 Transfer design (`planner.py`)
+### 5.6 Transfer to a moon (`planner.py`)
 Supported geometry, checked before any computation: the craft is in a near-circular (`e < 0.02`), prograde parking orbit about a
 body P, well inside (`r < 0.5 d`) the orbit of the destination D, and D's parent is P. In short: **planet → its moon** (Earth →
-Moon; Jupiter → Ganymede; ...). Anything else (interplanetary, moon → planet, between moons, from an eccentric orbit, to the body
-already being orbited) returns `unsupported` with the reason.
+Moon; Jupiter → Ganymede; ...). Two bodies that circle the same primary go to section 5.9. Anything else (moon → planet, to the body
+already being orbited, ...) returns `unsupported` with the reason.
 
 1. **Patched-conic estimate** (labelled as an estimate in the plan). A transfer ellipse from the parking radius whose apoapsis lies
    beyond the destination's distance by twice the wanted hyperbolic impact parameter (so the craft passes on the side that gives the
@@ -244,6 +263,42 @@ step is at least 250 times larger. What this does and does not change:
   worker thread.
 - The step time limit and its rollback are unchanged and remain the last line of defence for a stall nothing cures.
 
+### 5.9 Transfer between two bodies of one primary (`interplanetary.py`)
+Earth to Mars, or Io to Europa. The craft circles the origin on any bound orbit with `e < 0.9`.
+
+1. **Window.** Departure and arrival times come from the request (a chosen window) or from the cheapest opportunity of section 5.10.
+2. **Departure.** The copy is flown to the last parking revolution. For each of 240 points on it, the velocity on the hyperbola whose
+   outgoing excess velocity is the wanted *vector* has a closed form (Battin), so the cheapest burn is a one-dimensional search. If the
+   parking plane does not contain the departure direction, the burn contains the plane change and the plan says what it costs.
+3. **N-body shooting.** Newton iterations correct the three components of the burn until the flight, integrated with every body's
+   gravity, meets three targets: the two coordinates of the aim point in the destination's B-plane, and the arrival time.
+   The Jacobian comes from flights without other planets' moons; the last iterations use the whole universe. Converged means 5 m.
+4. **Arrival.** A retrograde burn at the predicted periapsis (circular or elliptical orbit), or none for a flyby. The plan is flown once
+   more to predict the orbit and to sample the path, from the last parking revolution on.
+
+**Mid-course correction.** The same shooting starts from wherever the craft is. `POST .../correction` reports the miss without a burn and
+the burn that removes it; below 1 mm/s it says that none is needed.
+
+### 5.10 Launch windows (`windows.py`, `lambert.py`)
+A survey, not a plan. The universe is copied, satellites are merged into their planets, and the copy is integrated over the period; the
+positions are interpolated. Each point of the grid (72 departures by 48 flight times by default) is one Lambert arc about the primary, less
+than one revolution, in the sense of the origin's motion. The excess speeds at both ends become burns at the parking and capture
+periapsides (patched conics), and `parkingPlane` names the plane that contains the departure direction.
+
+Opportunities are local minima that a real flight can hold. Near half a revolution the plane of the arc is fixed by the small tilt between
+the orbits: the two-body cost is low on paper but changes violently with the date. Such points are excluded by their sensitivity
+(`MAX_FRAGILITY`), not by hand.
+
+### 5.11 Orbit changes by goal (`assist.py`)
+Two-body theory says which burn is needed (at an apsis, or at the node where the craft is slower for a plane change; of the four orders for
+two apsides the cheapest). The numbers come from flying: each burn is designed on a copy at the place the perturbed craft really reaches,
+and the next one starts from the result. A finite burn is retuned until the flown orbit is the requested one, so its gravity loss is
+included. A change that the propellant does not cover is shown but not scheduled.
+
+### 5.12 Vehicles (`vehicles_data.json`)
+Each figure stores the number and unit printed in its source, the conversion, the citation and the date it was read. A vehicle without a
+stated specific impulse is left out (Mars Reconnaissance Orbiter), as is a low-thrust one (Dawn): this model would misrepresent it.
+
 ## 6. Collision policy
 
 A contact that involves a **spacecraft** stops the simulation, in every universe: **stop, report, keep a consistent state.** All other
@@ -282,6 +337,15 @@ results, a separate Kepler propagator, and a fixed-step RK4 integrator that shar
 | V7 | Plan vs simulation, and the outcome | the plan's predicted states; orbit recomputed from state vectors | departure 3.4e-9 m / 3.7e-12 m/s; insertion 3.0e-5 m / 1.8e-8 m/s; actual lunar orbit 99.992 × 100.087 km, e = 2.6e-5, period 7067.7 s; five more revolutions stay within 99.996–100.081 km | test: 1e-2 m and 1e-5 m/s at each node, altitudes ±500 m, later revolutions 99–101 km; product tolerance: 1 km, 1 m/s, ±50 km |
 | V8 | The same departure flown with the Sun present | – | closest approach 2155 km from the Moon's centre instead of 1837 km | reported, not a pass/fail on accuracy |
 
+| V9 | Launch energy C3 of five Earth–Mars opportunities, 2001–2005 | JPL Publication 82-43, energy-minima tables | within 0.074 % (worst: 7.8596 against 7.8538 km²/s², 2001 type II) | 0.2 % |
+| V10 | Arrival speed at Mars, three opportunities | JPL Publication 82-43 | within 0.005 % | 0.5 % |
+| V11 | The search finds the 2003 window by itself | JPL: 7 June 2003, C3 8.8102 km²/s² | same date and energy | 2 days; 0.2 % |
+| V12 | Lambert solver | textbook case (Vallado); propagation by an independent method; parabola and Hohmann limits | agree | 1e-4 km/s; 1e-10 for the parabola |
+| V13 | Earth → Mars plan flown by the simulation, 199 days | the plan; orbit recomputed from state vectors | 23 m and 0.015 m/s from the plan at the insertion; orbit 400.0 × 400.0 km | ±2 km |
+| V14 | The same flight pushed off course by 3.6 m/s, 20 days after departure | state vectors | would pass 70,477 km from its aim point; corrected with 3.589 m/s; orbit 400.0 × 400.0 km. Uncorrected, the mission fails | ±2 km (backend test), ±50 km (browser journey) |
+| V15 | Orbit changes: Hohmann, bi-apsis, plane, escape | closed forms | cost within 1e-6; altitudes within 10 m | as stated |
+| V16 | Published delta-v of the Apollo CSM and Cassini | 9,200 ft/s; 2,352 m/s | the listed figures give it within 6 % (2,879 against 2,804 m/s for the CSM) | 6 % |
+
 Reading these honestly:
 - V1–V4 and V6 show the propagation and the burn arithmetic agree with independent calculations to far better than any user-visible
   quantity. They validate **this code**, not the fidelity of the model to the real Solar System.
@@ -291,6 +355,9 @@ Reading these honestly:
   designed in the Earth-Moon preset is not a plan for the full Solar System. Planned **in** the 21-body
   `solar-system-moons-j2000` preset, the same mission also completes (script check, not in the test suite and not through the UI:
   plan 1.2 s, departure 3115.40 m/s, insertion 817.40 m/s, orbit 99.98 × 100.09 km).
+- V9–V11 compare with an independent publication: the positions of the planets, the Lambert solver and the search together reproduce
+  JPL's tables. They say nothing about flights with gravity assists or low thrust, which are not modelled.
+- V16 is loose because the published figures do not state the same residuals and payload.
 - The published figures for real lunar missions (translunar injection about 3.1 km/s, lunar orbit insertion about 0.8–0.9 km/s,
   three to four days) are consistent with V5; that is a plausibility check, not a validation against flight data.
 
@@ -299,7 +366,8 @@ suites (`frontend/src/sim/spaceflight/*.test.ts`, `src/api/parse.spaceflight.tes
 `src/sim/useSimulation.halt.test.tsx`, `e2e/mission-design.spec.ts`). The end-to-end journey
 `frontend/e2e/mission.real-backend.e2e.mjs` (`npm run e2e:mission`) starts the real backend and the real UI in a browser and performs
 the whole workflow of section 1, recomputing the final lunar orbit from the state vectors the API returns; it then sends a spacecraft
-into the Earth and checks the halt. Counts and results of the last full run are in `docs/ENGINEERING_STATUS.md` §15.
+into the Earth and checks the halt. `frontend/e2e/interplanetary.real-backend.e2e.mjs` (`npm run e2e:interplanetary`) flies V13 and V14
+through the interface, from the launch-window chart to an orbit change about Mars. Counts and results of the last full run are in `docs/ENGINEERING_STATUS.md` §17.
 
 ## 8. Assumptions and limitations
 
@@ -311,11 +379,13 @@ into the Earth and checks the halt. Counts and results of the last full run are 
   spacecraft has a nominal radius of 5 m.
 - **Engine model:** constant thrust and specific impulse, instant start and stop, perfect pointing, no throttling, no staging, no
   ullage or boil-off, one engine. Impulsive burns ignore thrust.
-- **Transfer planner:** only the geometry of section 5.6; one departure burn and one insertion burn; no plane change (the parking
-  orbit should be in or near the destination's orbit plane: "match the plane of" does this; an inclined parking orbit is handled by
-  the N-body targeting only as far as a solution exists within the scan); no mid-course corrections; no free-return, low-energy or
-  multi-revolution transfers; no launch from the surface; no landing; no rendezvous or docking; no return leg.
-- **Planning time** is bounded (25 s by default); a plan that cannot be found in time returns `no_solution` with the reason. Transfers
+- **Transfer planner:** only the geometries of sections 5.6 and 5.9; one departure burn and one insertion burn. To a moon there is no plane
+  change (the parking orbit should be in or near the destination's orbit plane: "match the plane of" does this; an inclined one is
+  handled only as far as a solution exists within the scan) and no mid-course correction. Between planets there are no gravity assists,
+  no deep-space manoeuvres and no transfers of more than one revolution. No free-return or low-energy transfers; no launch from the surface; no landing; no rendezvous or docking; no return leg.
+- **A long wait in the parking orbit** is flown, not skipped: the other bodies turn its plane, and it takes time to compute. Design a transfer
+  between planets close to its window. In the 21-body preset the simulation needs about 45 s for a year without a spacecraft.
+- **Planning time** is bounded (60 s by default); a plan that cannot be found in time returns `no_solution` with the reason. Transfers
   faster than the fastest ellipse from the parking orbit (about two days to the Moon from low Earth orbit) would need a hyperbolic
   departure and are refused. A requested flight time is the two-body time to the destination's distance; the planned flight is a few
   per cent shorter because the destination's gravity speeds up the last leg.
@@ -327,9 +397,8 @@ into the Earth and checks the halt. Counts and results of the last full run are 
 - **Manoeuvre preview** in the Manoeuvre panel is two-body about the reference body (labelled so); the mission plan is N-body.
 - **Spheres of influence** use the present distance instead of the semi-major axis, and are descriptive only.
 - **Limits:** 32 spacecraft, 64 pending nodes and 16 missions per universe.
-- **Persistence:** as for the rest of the application, state lives in backend memory and is lost on restart.
-- **Collision policy:** every collision stops the simulation (section 6). The simulator therefore cannot show what a collision
-  does; the user resolves the contact and continues.
+- **Persistence:** spacecraft, nodes and missions are saved with their universe every 3 s (D-072).
+- **Collision policy:** a collision of a spacecraft stops the simulation (section 6); what it does to the spacecraft is not modelled.
 
 ## 8a. Independent review
 
@@ -346,7 +415,7 @@ all were reachable through the API.
 
 ## 9. Not implemented
 
-Interplanetary and other transfer geometries; atmospheric flight, aerobraking and re-entry; J2 and other perturbation models;
-low-thrust (spiral) trajectory design; attitude dynamics; multiple stages or engines; constellation tools; launch windows and
-porkchop plots; landing and surface operations; rendezvous; automatic trajectory correction. Asking for any transfer outside the
+Gravity assists and other transfer geometries; atmospheric flight, aerobraking and re-entry; J2 and other perturbation models;
+low-thrust (spiral) trajectory design; attitude dynamics; multiple stages or engines; constellation tools; landing and surface
+operations; rendezvous and docking; corrections made without being asked for. Asking for any transfer outside the
 supported geometry returns `unsupported`; none of these is approximated silently.
