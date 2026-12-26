@@ -117,6 +117,8 @@ export interface ScopedClient extends SimulationClient {
   // ---- Space Mission Design: spacecraft are bodies (state, step, delete as usual); these add what is specific to them ----
   createSpacecraft(request: SpacecraftCreateDto): Promise<{ body: BodyDto; warnings: string[] }>;
   updateSpacecraft(id: string, patch: SpacecraftUpdateDto): Promise<BodyDto>;
+  /** Drops the stage that would burn next, with whatever is left in it. */
+  separateStage(id: string): Promise<BodyDto>;
   /** What an orbit request would give; creates nothing. */
   previewOrbit(request: OrbitPreviewRequestDto): Promise<OrbitPreviewDto>;
   createManeuver(spacecraftId: string, request: ManeuverCreateDto): Promise<ManeuverDto>;
@@ -327,6 +329,9 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       },
       async updateSpacecraft(id, patch) {
         return parseBodyDto(await call("PATCH", `${root}/spacecraft/${encodeURIComponent(id)}?${epoch}`, writeTimeoutMs, patch));
+      },
+      async separateStage(id) {
+        return parseBodyDto(await call("POST", `${root}/spacecraft/${encodeURIComponent(id)}/separate?${epoch}`, writeTimeoutMs));
       },
       async previewOrbit(request) {
         return parseOrbitPreview(await call("POST", `${root}/spacecraft/orbit-preview`, writeTimeoutMs, request));

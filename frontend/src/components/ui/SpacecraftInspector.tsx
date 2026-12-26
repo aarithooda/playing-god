@@ -5,6 +5,7 @@ import type { ActionResult } from '../../sim/useSimulation';
 import type { BodyView } from '../../sim/viewModel';
 import { CraftGlyph, ErrorText, Fact, Facts, MissionStatusBadge, NumberField, grid2 } from './flightUi';
 import { Icon } from './Icon';
+import { StageStack, Tank } from './StageStack';
 import { btnStyle, noteTextStyle, primaryBtnStyle } from './styles';
 import { theme } from './theme';
 
@@ -18,6 +19,8 @@ interface SpacecraftInspectorProps {
   editBlockedReason?: string;
   onUpdate: (id: string, patch: SpacecraftUpdateDto) => Promise<ActionResult>;
   onDelete: (id: string) => Promise<ActionResult>;
+  /** Drops the stage that burns next. */
+  onSeparate: (id: string) => Promise<ActionResult>;
   onFocus: (id: string) => void;
   onOpenMissions: () => void;
   onClose?: () => void;
@@ -40,7 +43,7 @@ const Readout: React.FC<{ label: string; value: string; testId?: string }> = ({ 
  * The inspector of a spacecraft. Everything shown is the backend's: the propulsion state and the osculating orbit about the body
  * whose sphere of influence the spacecraft is in (an instantaneous two-body description, recomputed for every state).
  */
-export const SpacecraftInspector: React.FC<SpacecraftInspectorProps> = ({ craft, mission, focused = false, editBlockedReason, onUpdate, onDelete, onFocus, onOpenMissions, onClose }) => {
+export const SpacecraftInspector: React.FC<SpacecraftInspectorProps> = ({ craft, mission, focused = false, editBlockedReason, onUpdate, onDelete, onSeparate, onFocus, onOpenMissions, onClose }) => {
   const sc = craft.spacecraft!;
   const orbit = sc.orbit;
   const [draft, setDraft] = useState({ dryMassKg: '', propellantKg: '', thrustN: '', ispS: '' });
@@ -76,7 +79,16 @@ export const SpacecraftInspector: React.FC<SpacecraftInspectorProps> = ({ craft,
     setBusy(false);
     if (!result.ok) setError(result.error);
   };
-  const fill = sc.propellantCapacityKg > 0 ? Math.min(1, Math.max(0, sc.propellantKg / sc.propellantCapacityKg)) : 0;
+  const staged = sc.stages.length > 0;
+
+  const engine = (
+    <Facts label="Engine">
+      <Fact label="Dry mass" value={formatMass(sc.dryMassKg)} />
+      <Fact label="Thrust" value={sc.thrustN > 0 ? `${sc.thrustN.toLocaleString('en-US')} N` : 'no engine'} />
+      <Fact label="Specific impulse" value={sc.ispS > 0 ? `${sc.ispS} s` : '—'} />
+      <Fact label="Mass flow at full thrust" value={sc.massFlowKgPerS > 0 ? `${Number(sc.massFlowKgPerS.toPrecision(4))} kg/s` : '—'} />
+    </Facts>
+  );
 
   return (
     <>
@@ -142,26 +154,15 @@ export const SpacecraftInspector: React.FC<SpacecraftInspectorProps> = ({ craft,
             <Readout label="Delta-v remaining" value={formatSpeed(sc.deltaVRemainingMPerS)} testId="readout-delta-v" />
             <Readout label="Mass" value={formatMass(craft.massKg)} testId="readout-mass" />
           </dl>
-          <div style={{ marginTop: 10 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: theme.textMuted, marginBottom: 3 }}>
-              <span>Propellant</span>
-              <span data-testid="readout-propellant" style={{ fontVariantNumeric: 'tabular-nums' }}>{formatMass(sc.propellantKg)} of {formatMass(sc.propellantCapacityKg)}</span>
-            </div>
-            <div role="meter" aria-label="Propellant" aria-valuemin={0} aria-valuemax={sc.propellantCapacityKg} aria-valuenow={sc.propellantKg}
-              style={{ height: 6, borderRadius: 3, background: 'var(--well)', overflow: 'hidden' }}>
-              <div style={{ width: `${fill * 100}%`, height: '100%', background: fill < 0.1 ? theme.danger : theme.accent, transition: 'width 0.2s' }} />
-            </div>
-          </div>
-          {!editing ? (
-            <div style={{ marginTop: 10 }}>
-              <Facts label="Engine">
-                <Fact label="Dry mass" value={formatMass(sc.dryMassKg)} />
-                <Fact label="Thrust" value={sc.thrustN > 0 ? `${sc.thrustN.toLocaleString('en-US')} N` : 'no engine'} />
-                <Fact label="Specific impulse" value={sc.ispS > 0 ? `${sc.ispS} s` : '—'} />
-                <Fact label="Mass flow at full thrust" value={sc.massFlowKgPerS > 0 ? `${Number(sc.massFlowKgPerS.toPrecision(4))} kg/s` : '—'} />
-              </Facts>
-            </div>
-          ) : (
+          {staged
+            ? <StageStack name={craft.name} spacecraft={sc} onSeparate={() => onSeparate(craft.id)} onError={setError} disabled={!!editBlockedReason} />
+            : <div style={{ marginTop: 10 }}><Tank label="Propellant" propellantKg={sc.propellantKg} capacityKg={sc.propellantCapacityKg} testId="readout-propellant" /></div>}
+          {staged && !editing ? (
+            <details style={{ marginTop: 10 }}>
+              <summary style={{ cursor: 'pointer', fontSize: 12, color: theme.textMuted }}>The spacecraft&apos;s own engine</summary>
+              <div style={{ marginTop: 6 }}>{engine}</div>
+            </details>
+          ) : !editing ? <div style={{ marginTop: 10 }}>{engine}</div> : (
             <form aria-label="Edit propulsion" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }} style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={grid2}>
                 <NumberField id="sc-dry" label="Dry mass" unit="kg" value={draft.dryMassKg} onChange={(x) => setDraft((d) => ({ ...d, dryMassKg: x }))} invalid={!(parsed.dryMassKg !== null && parsed.dryMassKg > 0)} />

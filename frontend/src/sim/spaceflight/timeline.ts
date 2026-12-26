@@ -30,7 +30,7 @@ export function milestones(missions: readonly MissionDto[], maneuvers: readonly 
     if (!m.committed || m.plan === null || (m.status !== "planned" && m.status !== "in_progress")) continue;
     const place = bodyName(m.destinationBodyId);
     if (m.objective.type === "flyby") out.push({ key: `arrival:${m.id}`, label: `the closest approach to ${place}`, shortLabel: "the closest approach", timeS: m.plan.arrival.epochS, missionId: m.id });
-    out.push({ key: `end:${m.id}`, label: `the outcome of ${m.name}`, shortLabel: "the outcome", timeS: m.plan.trajectoryEndS, missionId: m.id });
+    else out.push({ key: `end:${m.id}`, label: `the outcome of ${m.name}`, shortLabel: "the outcome", timeS: m.plan.trajectoryEndS, missionId: m.id });
   }
   return out.filter((t) => t.timeS > nowS + 1).sort((a, b) => a.timeS - b.timeS);
 }
@@ -50,7 +50,7 @@ export function missionStops(mission: MissionDto, nowS: number): MissionStop[] {
     { key: "departure", label: "Departure burn", timeS: plan.departure.ignitionS },
     ...plan.corrections.map((c, i) => ({ key: `correction:${i}`, label: "Course correction", timeS: c.epochS })),
     plan.insertion ? { key: "arrival", label: plan.kind === "rendezvous" ? "Arrival burn" : "Insertion burn", timeS: plan.insertion.ignitionS } : { key: "arrival", label: "Closest approach", timeS: plan.arrival.epochS },
-    { key: "end", label: "Outcome checked", timeS: plan.trajectoryEndS },
+    ...(mission.objective.type === "flyby" ? [] : [{ key: "end", label: "Outcome checked", timeS: plan.trajectoryEndS }]), // a flyby is judged at the closest approach
   ];
   stops.sort((a, b) => a.timeS - b.timeS);
   const over = mission.status === "completed" || mission.status === "failed";

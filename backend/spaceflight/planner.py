@@ -49,6 +49,7 @@ DEFAULT_TIME_BUDGET_S = 25.0
 MAX_DEPARTURE_WAIT_REVOLUTIONS = 2.0  # of the destination about the origin: how far ahead a departure may be asked for
 TRAJECTORY_POINTS_COAST = 240
 TRAJECTORY_POINTS_PER_REV = 48
+TRAJECTORY_TURN = 0.1  # of its distance from a body: the most a coasting spacecraft moves between two samples of the planned path
 VERIFY_REVOLUTIONS = 2.0
 
 
@@ -894,6 +895,16 @@ def _final_flight(full, flyer: _Flyer, craft: Spacecraft, craft_id: str, origin_
             _integrate(s, start + (until - start) * k / points)
             sample()
 
+    def transfer(until: float, points: int) -> None:
+        """A coast between two bodies: evenly, and closer together where the path bends, near either of them."""
+        even = (until - s.t) / points
+        while s.t < until:
+            check_budget()
+            turning = min(orbits.norm(r) / max(orbits.norm(v), 1.0e-6) for r, v in (relative_state(s.particles[ci], s.particles[k]) for k in (oi, di)))
+            step = min(even, TRAJECTORY_TURN * turning)
+            _integrate(s, until if s.t + 1.5 * step >= until else s.t + step)
+            sample()
+
     propellant = craft.total_propellant_kg
     pre_states, windows, used, feasible = [], [], [], []
     sample()
@@ -903,7 +914,7 @@ def _final_flight(full, flyer: _Flyer, craft: Spacecraft, craft_id: str, origin_
         dv = orbits.norm(turn)
         if dv == 0.0:  # observation
             lead_points = TRAJECTORY_POINTS_COAST
-            coast(node["epochS"], lead_points)
+            transfer(node["epochS"], lead_points)
             pre_states.append(relative_state(s.particles[ci], s.particles[particle_index(s, ref)]))
             windows.append((node["epochS"], node["epochS"]))
             used.append(0.0)
@@ -913,7 +924,7 @@ def _final_flight(full, flyer: _Flyer, craft: Spacecraft, craft_id: str, origin_
                   else None)
         ignition = node["epochS"] if window is None else window.start_s
         if ignition > s.t:
-            # the wait in the parking orbit is sampled per revolution, the long coast evenly
+            # the wait in the parking orbit is sampled per revolution
             span = ignition - s.t
             r, v = relative_state(s.particles[ci], s.particles[oi])
             try:
@@ -921,7 +932,7 @@ def _final_flight(full, flyer: _Flyer, craft: Spacecraft, craft_id: str, origin_
             except orbits.OrbitError:
                 period = span
             points = TRAJECTORY_POINTS_COAST if span > 3.0 * period else max(8, int(TRAJECTORY_POINTS_PER_REV * span / period))
-            coast(ignition, min(points, 600))
+            (coast if node["role"] == "departure" else transfer)(ignition, min(points, 600))
         before = propellant
         propellant, pre, win, delivered = flyer.burn(s, propellant, node["epochS"], node["mode"], ref, turn)
         pre_states.append(pre)
@@ -957,6 +968,6 @@ def _final_flight(full, flyer: _Flyer, craft: Spacecraft, craft_id: str, origin_
                  "note": "osculating elements about the destination right after the insertion burn; min/max radius over the following "
                          "revolutions flown on the N-body copy"}
     else:
-        coast(s.t + 0.15 * tof, 40)
+        transfer(s.t + 0.15 * tof, 40)
     return {"trajectory": trajectory, "preStates": pre_states, "windows": windows, "propellantUsedKg": used, "feasible": feasible,
             "propellantLeftKg": propellant, "orbit": orbit, "endS": s.t}

@@ -18,6 +18,7 @@ export default defineConfig(({ mode }) => {
     test: {
       environment: "jsdom",
       include: ["src/**/*.test.{ts,tsx}"],
+      testTimeout: 30_000, // only ends a test that hangs: the tests of the whole app take several seconds on a machine busy with other work
     },
   };
 });

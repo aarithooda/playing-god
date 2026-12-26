@@ -182,6 +182,7 @@ def test_a_burn_can_end_with_the_separation(mode):
     assert c.massKg == pytest.approx(20_000.0, rel=1e-12) and c.velocityMPerS.x == pytest.approx(1_000.0, rel=1e-11)
     event, = separations(svc)
     assert event.reason == "asked" and event.propellantLeftKg == pytest.approx(60_000.0 - used, rel=1e-9)
+    assert [e.phase if e.type == "maneuver" else e.type for e in svc.events()] == (["ignition"] if mode == "finite" else []) + ["cutoff" if mode == "finite" else "impulse", "separation"]
     assert svc.snapshot().spaceflight.maneuvers[0].propellantUsedKg == pytest.approx(used, rel=1e-9)  # burned, not thrown away
 
 

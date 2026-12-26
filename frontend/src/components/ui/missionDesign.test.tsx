@@ -2,8 +2,8 @@
 // for, and that a plan, a flight and an outcome can never be mistaken for one another.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { parseMission, parseMissionCorrection, parseVehicles } from "../../api/parse";
-import type { MissionDto, OrbitPreviewDto, TransferPlanDto } from "../../api/types";
+import { parseBodyDto, parseEventDto, parseManeuver, parseMission, parseMissionCorrection, parseOrbitPreview, parseVehicles } from "../../api/parse";
+import type { MissionDto, OrbitPreviewDto, SeparationEventDto, TransferPlanDto } from "../../api/types";
 import { calendarFor } from "../../sim/calendar";
 import type { SpaceflightApi } from "../../sim/spaceflight/useSpaceflight";
 import { toBodyView } from "../../sim/viewModel";
@@ -15,6 +15,7 @@ import { ManeuverPanel } from "./ManeuverPanel";
 import { MissionPanel } from "./MissionPanel";
 import { SpacecraftInspector } from "./SpacecraftInspector";
 import { SpacecraftPanel, orbitSummary } from "./SpacecraftPanel";
+import { stageRequest } from "./StageFields";
 
 afterEach(() => {
   cleanup();
@@ -25,7 +26,7 @@ const moon = { ...earth, id: "body-moon", name: "Moon", bodyType: "moon" as cons
 /** 4.5 km/s short of what is asked for below; the numbers are the backend's (closed form: 450 * 9.80665 * ln 5 = 7102.4 m/s). */
 const orbitPreview: OrbitPreviewDto = {
   orbit: leoOrbit, warnings: [], relativePositionM: { x: 0, y: 6_771_000, z: 0 }, relativeVelocityMPerS: { x: -7672.6, y: 0, z: 0 },
-  performance: { deltaVMPerS: 7102.4, massFlowKgPerS: 11.33, burnTimeS: 1059.1, accelerationMPerS2: 3.333, thrustToWeight: 0.3835, propellantForRequiredKg: 15_384.2 },
+  performance: { deltaVMPerS: 7102.4, massFlowKgPerS: 11.33, burnTimeS: 1059.1, accelerationMPerS2: 3.333, thrustToWeight: 0.3835, propellantForRequiredKg: 15_384.2, stageDeltaVMPerS: [7102.4] },
 };
 const ok = async () => ({ ok: true as const, value: undefined as never });
 
@@ -482,7 +483,7 @@ describe("MissionPanel", () => {
 });
 
 describe("SpacecraftInspector", () => {
-  const props = { onUpdate: vi.fn(async () => ({ ok: true as const })), onDelete: vi.fn(async () => ({ ok: true as const })), onFocus: vi.fn(), onOpenMissions: vi.fn() };
+  const props = { onUpdate: vi.fn(async () => ({ ok: true as const })), onDelete: vi.fn(async () => ({ ok: true as const })), onSeparate: vi.fn(async () => ({ ok: true as const })), onFocus: vi.fn(), onOpenMissions: vi.fn() };
 
   it("shows the orbit and propulsion the backend reported, and that this is a spacecraft", () => {
     render(<SpacecraftInspector craft={toBodyView(craft())} {...props} />);
@@ -529,7 +530,171 @@ describe("SpacecraftInspector", () => {
   });
 });
 
+describe("a vehicle in stages", () => {
+  const recorded = wire.stages;
+  const apollo = toBodyView(parseBodyDto(recorded.created.body));
+  const bodies = [toBodyView(earth), toBodyView(moon), apollo];
+  const label = (id: string) => (id === "craft-apollo" ? "Apollo" : name(id));
+
+  it("is put together on the form from the spacecraft down, and asked for in the order it burns", async () => {
+    vi.useFakeTimers();
+    const api = fakeApi({ previewOrbit: vi.fn(async () => ({ ok: true as const, value: parseOrbitPreview(recorded.preview) })) });
+    render(<SpacecraftPanel api={api} bodies={[toBodyView(earth), toBodyView(moon)]} onSelect={() => {}} onCreated={() => {}} disabled={false} vehicles={vehicles} />);
+    fireEvent.click(screen.getByRole("button", { name: "New spacecraft…" }));
+    fireEvent.change(screen.getByLabelText("Vehicle"), { target: { value: "apollo-csm" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add a stage" }));
+    fireEvent.change(screen.getByLabelText("Stage from"), { target: { value: "s-ivb" } });
+    await settle();
+    const own = { dryMassKg: 11929, propellantKg: 18411, thrustN: 91190, ispS: 314.5 };
+    const sivb = { name: "S-IVB", dryMassKg: 13472, propellantKg: 109452, thrustN: 1033099, ispS: 421 };
+    expect(api.previewOrbit).toHaveBeenLastCalledWith(expect.objectContaining({ propulsion: { ...own, stages: [sivb] } }));
+    expect(screen.getByTestId("stage-share").textContent).toBe("adds 5.170 km/s"); // the backend's share of this stage
+    expect(screen.getByTestId("performance-delta-v").textContent).toBe("8.049 km/s");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add another stage below" }));
+    const lower = screen.getAllByTestId("stage-field")[1]!;
+    fireEvent.change(within(lower).getByLabelText("Stage from"), { target: { value: "" } });
+    fireEvent.change(within(lower).getByLabelText("Stage name"), { target: { value: "Booster" } });
+    expect(screen.getAllByTestId("stage-field").map((f) => f.firstElementChild!.firstElementChild!.textContent)).toEqual(["S-IVB, burns last of these", "Booster, burns first"]);
+    await settle();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create spacecraft" })); });
+    expect(api.createSpacecraft).toHaveBeenCalledWith(expect.objectContaining({ ...own, stages: [{ name: "Booster", dryMassKg: 2000, propellantKg: 20000, thrustN: 100000, ispS: 450 }, sivb] }));
+  });
+
+  it("cannot be created while a stage is incomplete, and is a single vehicle again when the stage is removed", async () => {
+    vi.useFakeTimers();
+    const api = fakeApi();
+    render(<SpacecraftPanel api={api} bodies={[toBodyView(earth)]} onSelect={() => {}} onCreated={() => {}} disabled={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "New spacecraft…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a stage" }));
+    fireEvent.change(screen.getByLabelText(/Stage thrust/), { target: { value: "0" } });
+    expect(screen.getByText("Every figure of a stage must be more than zero")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Create spacecraft" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Stage 1" }));
+    await settle();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create spacecraft" })); });
+    expect("stages" in (api.createSpacecraft as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toBe(false);
+  });
+
+  it("offers no more stages than the backend takes", () => {
+    render(<SpacecraftPanel api={fakeApi()} bodies={[toBodyView(earth)]} onSelect={() => {}} onCreated={() => {}} disabled={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "New spacecraft…" }));
+    for (let i = 0; i < 4; i++) fireEvent.click(screen.getByRole("button", { name: /^Add a/ }));
+    expect(screen.getAllByTestId("stage-field")).toHaveLength(4);
+    expect(screen.queryByRole("button", { name: /^Add a/ })).toBeNull();
+    expect(stageRequest([])).toEqual([]);
+  });
+
+  it("suggests a stage, not a tank, when no tank is large enough, and says what to change when there already is one", async () => {
+    vi.useFakeTimers();
+    const short = { ...orbitPreview.performance!, propellantForRequiredKg: null };
+    const api = fakeApi({ previewOrbit: vi.fn(async () => ({ ok: true as const, value: { ...orbitPreview, performance: short } })) });
+    const prefill = { centralBodyId: earth.id, altitudeKm: "300", inclinationDeg: "33.5", raanDeg: "336", requiredDeltaVMPerS: 90_000, nonce: 1 };
+    render(<SpacecraftPanel api={api} bodies={[toBodyView(earth)]} onSelect={() => {}} onCreated={() => {}} disabled={false} prefill={prefill} />);
+    await settle();
+    expect(screen.getByTestId("performance").textContent).toContain("choose a higher specific impulse, or add a stage");
+    fireEvent.click(screen.getByRole("button", { name: "Add a stage" }));
+    await settle();
+    expect(screen.getByTestId("performance").textContent).toContain("Give a stage more propellant, or add another stage.");
+    expect(screen.queryByRole("button", { name: "Fill the tanks for it" })).toBeNull();
+  });
+
+  const inspect = (o: Partial<Parameters<typeof SpacecraftInspector>[0]> = {}) => {
+    const onSeparate = vi.fn(async () => ({ ok: true as const }));
+    render(<SpacecraftInspector craft={apollo} onUpdate={vi.fn()} onDelete={vi.fn()} onSeparate={onSeparate} onFocus={() => {}} onOpenMissions={() => {}} {...o} />);
+    return onSeparate;
+  };
+
+  it("stands in the inspector as it is built: the spacecraft on top, the stage that burns next at the bottom", () => {
+    inspect();
+    const parts = within(screen.getByTestId("stage-stack")).getAllByRole("listitem");
+    expect(parts.map((p) => p.textContent)).toEqual([
+      "Apollo, the spacecraft itself18,411 kg of 18,411 kg", "S-IVB, adds 5.170 km/s109,452 kg of 109,452 kg",
+    ]);
+    expect(screen.getByTestId("readout-delta-v").textContent).toBe("8.049 km/s"); // of the whole vehicle
+    expect(screen.getByTestId("stage-next").textContent).toBe("S-IVB");
+    expect(screen.getByRole("meter", { name: "Propellant of S-IVB" }).getAttribute("aria-valuenow")).toBe("109452");
+  });
+
+  it("separates a stage only after saying what goes with it", async () => {
+    const onSeparate = inspect();
+    fireEvent.click(screen.getByRole("button", { name: "Separate S-IVB…" }));
+    const question = screen.getByRole("group", { name: "Separate S-IVB?" });
+    expect(question.textContent).toContain("leaves with 109,452 kg of propellant and cannot be attached again");
+    expect(onSeparate).not.toHaveBeenCalled();
+    fireEvent.click(within(question).getByRole("button", { name: "Keep it" }));
+    fireEvent.click(screen.getByRole("button", { name: "Separate S-IVB…" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Separate S-IVB" })); });
+    expect(onSeparate).toHaveBeenCalledWith("craft-apollo");
+    cleanup();
+    inspect({ craft: toBodyView(parseBodyDto(recorded.separated)) });
+    expect(screen.queryByTestId("stage-stack")).toBeNull();
+    expect(screen.getByTestId("readout-propellant").textContent).toBe("18,411 kg of 18,411 kg");
+  });
+
+  it("does not come apart while it burns or while editing is blocked, and shows a refusal", async () => {
+    inspect({ craft: { ...apollo, spacecraft: { ...apollo.spacecraft!, thrusting: true } } });
+    expect((screen.getByRole("button", { name: "Separate S-IVB…" }) as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+    inspect({ editBlockedReason: "Pause to edit" });
+    expect((screen.getByRole("button", { name: "Separate S-IVB…" }) as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+    inspect({ onSeparate: vi.fn(async () => ({ ok: false as const, error: "the spacecraft is burning" })) });
+    fireEvent.click(screen.getByRole("button", { name: "Separate S-IVB…" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Separate S-IVB" })); });
+    expect(screen.getByRole("alert").textContent).toBe("the spacecraft is burning");
+  });
+
+  it("burns by hand on its stage even when the spacecraft itself has no engine, and drops the stage only when asked to", async () => {
+    vi.useFakeTimers();
+    const api = fakeApi();
+    const probe = { ...apollo, spacecraft: { ...apollo.spacecraft!, ispS: 0, thrustN: 0, propellantKg: 0 } };
+    render(<ManeuverPanel api={api} craft={probe} nowS={0} bodyName={label} disabled={false} halted={false} />);
+    fireEvent.change(screen.getByLabelText(/Prograde/), { target: { value: "100" } });
+    await settle();
+    expect(api.previewManeuver).toHaveBeenLastCalledWith("craft-apollo", { at: "now", mode: "impulsive", progradeMPerS: 100, normalMPerS: 0, radialMPerS: 0 });
+    fireEvent.click(screen.getByLabelText(/Drop S-IVB after this burn/));
+    await settle();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Burn now" })); });
+    expect(api.addManeuver).toHaveBeenCalledWith("craft-apollo", expect.objectContaining({ separateAfter: true }));
+  });
+
+  it("a node says that it ends with the separation, until it has", () => {
+    const node = parseManeuver(recorded.node);
+    const list = (status: "planned" | "executed") => {
+      const { unmount } = render(<ManeuverPanel api={fakeApi({ maneuvers: [{ ...node, status }] })} craft={apollo} nowS={0} bodyName={label} disabled={false} halted={false} />);
+      const text = screen.getByTestId("maneuver-node").textContent;
+      unmount();
+      return text;
+    };
+    expect(list("planned")).toContain("finite, then the stage is dropped");
+    expect(list("executed")).not.toContain("dropped");
+  });
+
+  it("a mission can drop the stage after its departure, and the plan says what is dropped where", async () => {
+    const planned = parseMission(recorded.planned);
+    const api = fakeApi({ spacecraft: [apollo], missions: [planned] });
+    render(<MissionPanel api={api} bodies={bodies} nowS={0} bodyName={label} disabled={false} halted={false} onPlay={() => {}} playing={false} onOpenWindows={() => {}} />);
+    expect(screen.getAllByTestId("plan-drops").map((d) => d.parentElement!.textContent)).toEqual(["Drops S-IVBafter the departure burn, 27,579 kg unused"]);
+    fireEvent.click(screen.getByLabelText(/Drop S-IVB after the departure burn/));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Design again" })); });
+    expect(api.planMission).toHaveBeenLastCalledWith("msn-1", { burnMode: "impulsive", separateAfterDeparture: true });
+    cleanup();
+    const inBurn = { ...planned, plan: { ...planned.plan!, departure: { ...planned.plan!.departure, stagesDropped: [{ name: "S-IVB", propellantLeftKg: 0 }] } } as TransferPlanDto };
+    render(<MissionPanel api={fakeApi({ spacecraft: [toBodyView(craft({ id: "craft-apollo" }))], missions: [inBurn] })} bodies={bodies} nowS={0} bodyName={label} disabled={false} halted={false} onPlay={() => {}} playing={false} onOpenWindows={() => {}} />);
+    expect(screen.getByTestId("plan-drops").textContent).toBe("in the departure burn, once empty");
+    expect(screen.queryByLabelText(/Drop S-IVB/)).toBeNull(); // nothing below it any more
+  });
+});
+
 describe("event descriptions", () => {
+  it("a separation says whether the stage was empty or asked to go", () => {
+    const asked = parseEventDto(wire.stages.event) as SeparationEventDto;
+    const label = (id: string) => (id === "craft-apollo" ? "Apollo" : id);
+    expect(describeEvent(asked, label)).toBe("Apollo separated from S-IVB, which had 109,452 kg of propellant left");
+    expect(describeEvent({ ...asked, reason: "empty", propellantLeftKg: 0 }, label)).toBe("Apollo used up S-IVB and dropped it");
+  });
+
   it("a burn and a contact are described from the backend's fields", () => {
     const burn = { id: "burn-1", type: "maneuver" as const, simulationTimeS: 10, bodyIds: ["craft-111111111111"], maneuverId: "mnv-1", phase: "impulse" as const, mode: "impulsive" as const,
       referenceBodyId: earth.id, commandedDeltaVMPerS: 150, deliveredDeltaVMPerS: 150, propellantUsedKg: 501, missionId: null, label: "raise" };

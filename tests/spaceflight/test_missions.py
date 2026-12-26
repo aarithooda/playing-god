@@ -57,6 +57,21 @@ def test_a_new_mission_is_a_draft_and_planning_it_proposes_without_touching_the_
     assert trajectory.timesS == sorted(trajectory.timesS) and trajectory.timesS[-1] == pytest.approx(plan["trajectoryEndS"])
 
 
+@pytest.mark.parametrize("kind", ["orbit", "flyby"])
+def test_the_planned_path_is_sampled_where_it_bends(kind):
+    """No corner in the drawn line: seen from the body it passes, the craft moves on by less than 8 degrees between two samples (48 of them to a
+    parking orbit are 7.5 degrees), also right after the departure at 11 km/s and at the periapsis over the Moon."""
+    svc, craft = lunar_setup()
+    mission = new_mission(svc, craft, type=kind)
+    svc.plan_mission(mission.id, MissionPlanRequest())
+    path = svc.mission_trajectory(mission.id)
+    seen = [(c, *(o.sub(c, body) for body in (e, m))) for c, e, m in zip(path.spacecraftM, path.originM, path.destinationM)]
+    for near in (1, 2):
+        turns = [math.acos(min(1.0, o.dot(o.unit(a[near]), o.unit(b[near])))) for a, b in zip(seen, seen[1:]) if min(o.norm(a[near]), o.norm(b[near])) < 6.0e7]
+        assert len(turns) > 60 and max(turns) < math.radians(8.0)
+    assert len(path.timesS) < 900  # and no more than a line needs
+
+
 def test_the_plan_is_close_to_the_patched_conic_estimate_and_states_the_difference():
     """Circular coplanar Earth-Moon model: the N-body departure delta-v must agree with the two-body estimate to a fraction of a
     percent; the transfer is SHORTER than the two-body time because the Moon's gravity pulls the craft in (so the estimate is

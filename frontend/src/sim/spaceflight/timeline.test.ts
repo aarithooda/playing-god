@@ -29,9 +29,10 @@ describe("milestones", () => {
     expect(milestones([flying], [seen], name, 0).map((m) => m.label)).toEqual(["the outcome of Explorer 1 to Moon"]);
   });
 
-  it("a flyby has a closest approach instead of an insertion", () => {
+  it("a flyby has a closest approach instead of an insertion, and is judged there", () => {
     const flyby = { ...flying, objective: { type: "flyby" as const, periapsisAltitudeM: 100e3, apoapsisAltitudeM: null, direction: "prograde" as const, toleranceM: 50e3 } };
-    expect(milestones([flyby], [], name, 0)[0]).toMatchObject({ label: "the closest approach to Moon", timeS: plan.arrival.epochS });
+    expect(milestones([flyby], [], name, 0)).toEqual([expect.objectContaining({ label: "the closest approach to Moon", timeS: plan.arrival.epochS })]);
+    expect(missionStops({ ...flyby, plan: { ...plan, insertion: null } }, plan.arrival.epochS + 1).map((s) => `${s.label}: ${s.state}`)).toEqual(["Departure burn: done", "Closest approach: done"]);
   });
 });
 

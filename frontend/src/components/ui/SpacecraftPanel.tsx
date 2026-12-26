@@ -6,6 +6,7 @@ import type { BodyView } from '../../sim/viewModel';
 import type { CraftPrefill } from './WindowExplorer';
 import { NO_VEHICLES } from '../../sim/useVehicles';
 import { PropulsionFields, SPARE, vehicleText } from './PropulsionFields';
+import { StageFields, type StageText, stageRequest } from './StageFields';
 import { CraftGlyph, ErrorText, Fact, Facts, NumberField, SelectField, grid2 } from './flightUi';
 import { btnStyle, drawerSectionStyle, noteTextStyle, primaryBtnStyle, sectionTitleStyle } from './styles';
 import { theme } from './theme';
@@ -60,6 +61,7 @@ export const SpacecraftPanel: React.FC<SpacecraftPanelProps> = ({ api, bodies, s
   const [error, setError] = useState<string | null>(null);
   const [by, setBy] = useState<'orbit' | 'state'>('orbit');
   const [vehicleId, setVehicleId] = useState('');
+  const [stages, setStages] = useState<StageText[]>([]);
   const [preview, setPreview] = useState<OrbitPreviewDto | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
@@ -95,7 +97,8 @@ export const SpacecraftPanel: React.FC<SpacecraftPanelProps> = ({ api, bodies, s
   const engineKeys = ['dryMassKg', 'propellantKg', 'thrustN', 'ispS', 'radiusM'] as const;
   const n = Object.fromEntries([...orbitKeys, ...stateKeys, ...engineKeys].map((k) => [k, parseNumber(v[k])])) as Record<typeof orbitKeys[number] | typeof stateKeys[number] | typeof engineKeys[number], number | null>;
   const placementKeys: readonly (keyof typeof n)[] = by === 'orbit' ? orbitKeys : stateKeys;
-  const propulsion = engineKeys.every((k) => n[k] !== null) ? { dryMassKg: n.dryMassKg!, propellantKg: n.propellantKg!, thrustN: n.thrustN!, ispS: n.ispS! } : null;
+  const below = stageRequest(stages);
+  const propulsion = engineKeys.every((k) => n[k] !== null) && below ? { dryMassKg: n.dryMassKg!, propellantKg: n.propellantKg!, thrustN: n.thrustN!, ispS: n.ispS!, ...(below.length ? { stages: below } : {}) } : null;
   const placed = central !== '' && placementKeys.every((k) => n[k] !== null);
   const complete = placed && propulsion !== null && n.radiusM! > 0 && v.name.trim() !== '';
   const placement: Pick<OrbitPreviewRequestDto, 'orbit' | 'state'> | null = !placed ? null : by === 'orbit' ? { orbit: {
@@ -163,6 +166,7 @@ export const SpacecraftPanel: React.FC<SpacecraftPanelProps> = ({ api, bodies, s
       setNeed(null);
       setBy('orbit');
       setVehicleId('');
+      setStages([]);
       setV((old) => ({ ...DEFAULTS, name: nextName(old.name) }));
       onCreated(result.value.body.id);
     } else setError(result.error);
@@ -258,7 +262,8 @@ export const SpacecraftPanel: React.FC<SpacecraftPanelProps> = ({ api, bodies, s
           )}
           <PropulsionFields vehicles={vehicles} vehicleId={vehicleId} onVehicle={chooseVehicle} values={v} onChange={(key, value) => set(key)(value)}
             invalid={{ dryMassKg: n.dryMassKg === null, propellantKg: n.propellantKg === null, thrustN: n.thrustN === null, ispS: n.ispS === null }}
-            performance={preview?.performance ?? null} needMPerS={need} />
+            performance={preview?.performance ?? null} needMPerS={need} staged={stages.length > 0}
+            stages={<StageFields stages={stages} onChange={setStages} vehicles={vehicles} shares={preview?.performance?.stageDeltaVMPerS ?? []} />} />
           <details>
             <summary style={{ ...noteTextStyle, cursor: 'pointer' }}>Size and colour</summary>
             <div style={{ ...grid2, marginTop: 6 }}>

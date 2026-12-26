@@ -3,7 +3,7 @@ import type { ManeuverCreateDto, ManeuverDto, ManeuverPreviewDto, OrbitChangeDto
 import { formatCountdown, formatLength, formatMass, formatSpan, formatSpeed, parseNumber } from '../../sim/spaceflight/format';
 import type { SpaceflightApi } from '../../sim/spaceflight/useSpaceflight';
 import type { BodyView } from '../../sim/viewModel';
-import { ErrorText, Fact, Facts, NumberField, SelectField, grid2 } from './flightUi';
+import { DropStage, ErrorText, Fact, Facts, NumberField, SelectField, grid2 } from './flightUi';
 import { OrbitChangeForm } from './OrbitChangeForm';
 import { btnStyle, drawerSectionStyle, noteTextStyle, primaryBtnStyle, sectionTitleStyle } from './styles';
 import { theme } from './theme';
@@ -53,18 +53,20 @@ export const ManeuverPanel: React.FC<ManeuverPanelProps> = ({ api, craft, nowS, 
   const [normal, setNormal] = useState('0');
   const [radial, setRadial] = useState('0');
   const [mode, setMode] = useState<'impulsive' | 'finite'>('impulsive');
+  const [drop, setDrop] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<ManeuverPreviewDto | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
   const craftId = craft?.id;
+  const stage = craft?.spacecraft?.stages[0];
   const p = parseNumber(prograde), n = parseNumber(normal), r = parseNumber(radial), d = parseNumber(delay);
   const valid = p !== null && n !== null && r !== null && (when !== 'delay' || (d !== null && d >= 0));
   const nonZero = valid && (p !== 0 || n !== 0 || r !== 0);
   const request: ManeuverCreateDto | null = craftId && nonZero ? {
     at: when === 'delay' ? 'now' : when, ...(when === 'delay' ? { delayS: d! } : {}), mode,
-    progradeMPerS: p!, normalMPerS: n!, radialMPerS: r!,
+    progradeMPerS: p!, normalMPerS: n!, radialMPerS: r!, ...(stage && drop ? { separateAfter: true } : {}),
   } : null;
   // the orbit the node starts from changes as the craft moves; re-preview when its orbit changes materially, not every frame
   const orbitKey = craft?.spacecraft?.orbit ? `${craft.spacecraft.orbit.referenceBodyId}:${craft.spacecraft.orbit.semiMajorAxisM?.toPrecision(6)}:${craft.spacecraft.orbit.eccentricity?.toFixed(5)}` : '';
@@ -105,7 +107,7 @@ export const ManeuverPanel: React.FC<ManeuverPanelProps> = ({ api, craft, nowS, 
   }
 
   const nodes = api.maneuvers.filter((m) => m.spacecraftId === craft.id);
-  const noEngine = craft.spacecraft.ispS <= 0;
+  const noEngine = craft.spacecraft.ispS <= 0 && !stage;
   const immediate = when === 'now' && mode === 'impulsive';
   const submit = async () => {
     if (!request || busy) return;
@@ -150,6 +152,8 @@ export const ManeuverPanel: React.FC<ManeuverPanelProps> = ({ api, craft, nowS, 
             Components are in the spacecraft&apos;s orbit frame about {craft.spacecraft.orbit?.referenceBodyName ?? 'its reference body'}: along the velocity, along the orbit normal, and perpendicular to both.
           </p>
 
+          {stage && <DropStage name={stage.name} after="this burn" checked={drop} onChange={setDrop} />}
+
           {preview && (
             <div data-testid="maneuver-preview" style={{ padding: 9, borderRadius: 8, background: theme.tint }}>
               <Facts label="Predicted result">
@@ -187,7 +191,7 @@ export const ManeuverPanel: React.FC<ManeuverPanelProps> = ({ api, craft, nowS, 
                 <strong style={{ fontWeight: 600 }}>{m.label || 'Manoeuvre'}</strong>
                 <span style={{ color: NODE_STATUS[m.status].color }}>{NODE_STATUS[m.status].label}</span>
               </div>
-              <div>{describeNode(m)}{m.referenceBodyId ? ` · about ${bodyName(m.referenceBodyId)}` : ''} · {m.mode}</div>
+              <div>{describeNode(m)}{m.referenceBodyId ? ` · about ${bodyName(m.referenceBodyId)}` : ''} · {m.mode}{m.separateAfter && m.status !== 'executed' ? ', then the stage is dropped' : ''}</div>
               <div style={{ color: theme.textMuted }}>
                 {m.status === 'planned' && `${formatCountdown(m.startS, nowS)}${m.endS > m.startS ? ` · burn ${formatSpan(m.endS - m.startS)}` : ''} · ${formatMass(m.plannedPropellantKg)} propellant`}
                 {m.status === 'executing' && `cutoff in ${formatSpan(m.endS - nowS)}`}

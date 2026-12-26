@@ -32,6 +32,7 @@ import type {
   PresetSummaryDto,
   CollisionEventDto,
   ContactEventDto,
+  DroppedStageDto,
   HaltDto,
   ManeuverDto,
   ManeuverEventDto,
@@ -52,8 +53,10 @@ import type {
   SurveyTable,
   TransferOpportunityDto,
   TransferWindowsDto,
+  SeparationEventDto,
   SpacecraftDto,
   SpaceflightDto,
+  StageDto,
   SimulationEventDto,
   SimulationStateDto,
   SnapshotSummaryDto,
@@ -309,6 +312,23 @@ export function parseOrbit(v: unknown, what = "orbit"): OrbitDto {
   };
 }
 
+/** A list the backend may leave out when it is empty. */
+function list(v: unknown, what: string): unknown[] {
+  if (v === undefined) return [];
+  return Array.isArray(v) ? (v as unknown[]) : bad(what);
+}
+
+function parseStage(v: unknown): StageDto {
+  const what = "spacecraft.stages[]";
+  const o = obj(v, what);
+  return { name: str(o.name, `${what}.name`), ...nums(o, what, ["dryMassKg", "propellantKg", "propellantCapacityKg", "thrustN", "ispS", "deltaVMPerS"] as const) };
+}
+
+const parseDropped = (v: unknown, what: string): DroppedStageDto[] => list(v, what).map((x) => {
+  const o = obj(x, `${what}[]`);
+  return { name: str(o.name, `${what}[].name`), propellantLeftKg: num(o.propellantLeftKg, `${what}[].propellantLeftKg`) };
+});
+
 function parseSpacecraft(v: unknown): SpacecraftDto {
   const o = obj(v, "body.spacecraft");
   return {
@@ -318,6 +338,8 @@ function parseSpacecraft(v: unknown): SpacecraftDto {
     thrustN: num(o.thrustN, "spacecraft.thrustN"),
     ispS: num(o.ispS, "spacecraft.ispS"),
     massFlowKgPerS: num(o.massFlowKgPerS, "spacecraft.massFlowKgPerS"),
+    stages: list(o.stages, "spacecraft.stages").map(parseStage),
+    totalPropellantKg: num(o.totalPropellantKg, "spacecraft.totalPropellantKg"),
     deltaVRemainingMPerS: num(o.deltaVRemainingMPerS, "spacecraft.deltaVRemainingMPerS"),
     thrusting: bool(o.thrusting, "spacecraft.thrusting"),
     homeBodyId: optStr(o.homeBodyId, "spacecraft.homeBodyId"),
@@ -347,6 +369,7 @@ export function parseManeuver(v: unknown): ManeuverDto {
     deltaVMagnitudeMPerS: num(o.deltaVMagnitudeMPerS, "maneuver.deltaVMagnitudeMPerS"),
     label: str(o.label, "maneuver.label"),
     centered: bool(o.centered, "maneuver.centered"),
+    separateAfter: bool(o.separateAfter, "maneuver.separateAfter"),
     missionId: optStr(o.missionId, "maneuver.missionId"),
     role: optStr(o.role, "maneuver.role"),
     status,
@@ -391,7 +414,7 @@ function parseMissionPlan(v: unknown): MissionPlanDto {
   let insertion: MissionInsertionDto | null = null;
   if (o.insertion !== null && o.insertion !== undefined) {
     const i = obj(o.insertion, "plan.insertion");
-    insertion = { ...nums(i, "plan.insertion", ["epochS", "deltaVMPerS", "ignitionS", "cutoffS", "propellantKg"] as const), mode: str(i.mode, "plan.insertion.mode") };
+    insertion = { ...nums(i, "plan.insertion", ["epochS", "deltaVMPerS", "ignitionS", "cutoffS", "propellantKg"] as const), mode: str(i.mode, "plan.insertion.mode"), stagesDropped: parseDropped(i.stagesDropped, "plan.insertion.stagesDropped") };
   }
   let predictedOrbit: MissionPlanDto["predictedOrbit"] = null;
   if (o.predictedOrbit !== null && o.predictedOrbit !== undefined) {
@@ -426,6 +449,7 @@ function parseMissionPlan(v: unknown): MissionPlanDto {
     },
     departure: {
       ...nums(dep, "plan.departure", ["epochS", "ignitionS", "cutoffS", "deltaVMPerS", "propellantKg"] as const), mode: str(dep.mode, "plan.departure.mode"),
+      stagesDropped: parseDropped(dep.stagesDropped, "plan.departure.stagesDropped"),
       c3M2PerS2: optNum(dep.c3M2PerS2, "plan.departure.c3M2PerS2"),
       sphereOfInfluenceM: optNum(dep.sphereOfInfluenceM, "plan.departure.sphereOfInfluenceM"),
     },
@@ -583,6 +607,7 @@ export function parseOrbitPreview(v: unknown): OrbitPreviewDto {
     performance: p && {
       ...nums(p, "performance", ["deltaVMPerS", "massFlowKgPerS", "accelerationMPerS2", "thrustToWeight"] as const),
       burnTimeS: numOrNull(p.burnTimeS, "performance.burnTimeS"), propellantForRequiredKg: numOrNull(p.propellantForRequiredKg, "performance.propellantForRequiredKg"),
+      stageDeltaVMPerS: list(p.stageDeltaVMPerS, "performance.stageDeltaVMPerS").map((x) => num(x, "performance.stageDeltaVMPerS[]")),
     },
   };
 }
@@ -737,6 +762,18 @@ function parseManeuverEvent(o: Record<string, unknown>): ManeuverEventDto {
   };
 }
 
+function parseSeparationEvent(o: Record<string, unknown>): SeparationEventDto {
+  return {
+    id: str(o.id, "event.id"),
+    type: "separation",
+    bodyIds: strArray(o.bodyIds, "event.bodyIds"),
+    stageName: str(o.stageName, "event.stageName"),
+    ...nums(o, "event", ["simulationTimeS", "stageMassKg", "propellantLeftKg"] as const),
+    reason: o.reason === "empty" || o.reason === "asked" ? o.reason : bad("event.reason"),
+    maneuverId: optStr(o.maneuverId, "event.maneuverId"),
+  };
+}
+
 function parseContactEvent(o: Record<string, unknown>): ContactEventDto {
   return {
     id: str(o.id, "event.id"),
@@ -794,6 +831,7 @@ export function parseEventDto(v: unknown): SimulationEventDto {
   if (o.type === "collision") return parseCollisionEvent(o);
   if (o.type === "maneuver") return parseManeuverEvent(o);
   if (o.type === "contact") return parseContactEvent(o);
+  if (o.type === "separation") return parseSeparationEvent(o);
   if (o.type !== "merger") bad(`event.type (${String(o.type)})`);
   if (!Array.isArray(o.bodyIds)) bad("event.bodyIds");
   return {

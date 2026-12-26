@@ -6,7 +6,7 @@ import { canCorrect, milestones, missionStops } from '../../sim/spaceflight/time
 import type { SpaceflightApi } from '../../sim/spaceflight/useSpaceflight';
 import type { BodyView } from '../../sim/viewModel';
 import { MissionTimeline } from './MissionTimeline';
-import { ErrorText, Fact, Facts, MissionStatusBadge, NumberField, SelectField, grid2 } from './flightUi';
+import { DropStage, ErrorText, Fact, Facts, MissionStatusBadge, NumberField, SelectField, grid2 } from './flightUi';
 import { btnStyle, drawerSectionStyle, noteTextStyle, primaryBtnStyle, sectionTitleStyle } from './styles';
 import { theme } from './theme';
 
@@ -57,6 +57,8 @@ const MissionCard: React.FC<{
   const [hours, setHours] = useState('');
   const [course, setCourse] = useState<MissionCorrectionDto | null>(null);
   const [burnMode, setBurnMode] = useState<'impulsive' | 'finite'>('impulsive');
+  const [drop, setDrop] = useState(false);
+  const stage = api.spacecraft.find((c) => c.id === mission.spacecraftId)?.spacecraft?.stages[0];
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const over = mission.status === 'completed' || mission.status === 'failed';
@@ -73,7 +75,7 @@ const MissionCard: React.FC<{
     if (!result.ok) setError(result.error);
   };
   const design = () => {
-    const request: MissionPlanRequestDto = { burnMode };
+    const request: MissionPlanRequestDto = { burnMode, ...(stage && drop ? { separateAfterDeparture: true } : {}) };
     if (meeting) {
       if (within) request.withinS = within * 3600;
     } else if (transfer === 'fixed' && fixedDays !== null) request.transferTimeS = fixedDays * 86400;
@@ -132,6 +134,7 @@ const MissionCard: React.FC<{
               {burns}
             </div>
           )}
+          {stage && <DropStage name={stage.name} after="the departure burn" checked={drop} onChange={setDrop} />}
           <div>
             <button key={plan ? 'again' : 'first'} type="button" style={plan ? btnStyle : primaryBtnStyle} disabled={disabled || halted || busy !== null || !timeValid} onClick={() => void design()}>
               {busy === 'design' ? `Designing the ${meeting ? 'rendezvous' : 'transfer'}…` : plan ? 'Design again' : meeting ? 'Design rendezvous' : 'Design transfer'}
@@ -159,6 +162,10 @@ const MissionCard: React.FC<{
             <Fact label={plan.corrections.length > 0 ? 'Total delta-v as designed' : 'Total delta-v'} value={`${formatSpeed(plan.totals.deltaVMPerS)} of ${formatSpeed(plan.totals.deltaVAvailableMPerS)}`}
               tone={plan.totals.feasible ? undefined : 'danger'} testId="plan-total" />
             <Fact label="Propellant" value={`${formatMass(plan.totals.propellantRequiredKg)} of ${formatMass(plan.totals.propellantAvailableKg)}`} tone={plan.totals.feasible ? undefined : 'danger'} />
+            {([['departure', plan.departure], [meetingPlan ? 'arrival' : 'insertion', plan.insertion]] as const).flatMap(([burn, b]) => (b?.stagesDropped ?? []).map((s, i) => (
+              <Fact key={`${burn}-${i}`} label={`Drops ${s.name}`} testId="plan-drops"
+                value={s.propellantLeftKg > 0 ? `after the ${burn} burn, ${formatMass(s.propellantLeftKg)} unused` : `in the ${burn} burn, once empty`} />
+            )))}
             {meetingPlan && <Fact label="Arrives" value={`${formatLength(meetingPlan.rendezvous.distanceM)} ${meetingPlan.rendezvous.side === 'ahead' ? 'ahead of it' : 'behind it'}`} testId="plan-stay" />}
             {meetingPlan && <Fact label="Distance over the next revolution" testId="plan-hold"
               value={formatLength(meetingPlan.rendezvous.holdMinM) === formatLength(meetingPlan.rendezvous.holdMaxM) ? formatLength(meetingPlan.rendezvous.holdMaxM)

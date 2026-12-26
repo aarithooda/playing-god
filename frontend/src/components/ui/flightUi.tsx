@@ -27,6 +27,14 @@ export const SelectField: React.FC<{
   </div>
 );
 
+/** Asks for the stage that begins a burn to be dropped when the burn is over, even if it is not empty. */
+export const DropStage: React.FC<{ name: string; after: string; checked: boolean; onChange: (checked: boolean) => void }> = ({ name, after, checked, onChange }) => (
+  <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 12, lineHeight: 1.45 }}>
+    <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} style={{ marginTop: 2 }} />
+    <span>Drop {name} after {after}, even with propellant left <span style={{ color: theme.textMuted }}>(it is always dropped once empty)</span></span>
+  </label>
+);
+
 export const grid2: React.CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 10px' };
 
 /** A label / value row of a fact list. */

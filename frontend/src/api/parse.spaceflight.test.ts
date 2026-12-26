@@ -43,6 +43,25 @@ describe("spacecraft bodies", () => {
   });
 });
 
+describe("a vehicle in stages", () => {
+  it("carries its stages, the propellant of all of them and what each still adds", () => {
+    const s = parseSpacecraftCreated(real.stages.created).body.spacecraft!;
+    expect(s.stages).toEqual(real.stages.created.body.spacecraft.stages);
+    expect(s.totalPropellantKg).toBe(18_411 + 109_452);
+    expect(parseOrbitPreview(real.stages.preview).performance!.stageDeltaVMPerS).toEqual(real.stages.preview.performance.stageDeltaVMPerS);
+    expect(parseManeuver(real.stages.node).separateAfter).toBe(true);
+    expect(parseMission(real.stages.planned).plan!.departure.stagesDropped).toEqual([{ name: "S-IVB", propellantLeftKg: real.stages.planned.plan.departure.stagesDropped[0]!.propellantLeftKg }]);
+  });
+
+  it("a separation is an event of its own; a malformed one or a malformed stage is refused", () => {
+    expect(parseEventDto(real.stages.event)).toEqual(real.stages.event);
+    expect(() => parseEventDto({ ...real.stages.event, reason: "bored" })).toThrow(/reason/);
+    const body = real.stages.created.body;
+    expect(() => parseBodyDto({ ...body, spacecraft: { ...body.spacecraft, stages: [{ name: "S-IVB" }] } })).toThrow(/stages/);
+    expect(() => parseBodyDto({ ...body, spacecraft: { ...body.spacecraft, stages: "two" } })).toThrow(/stages/);
+  });
+});
+
 describe("state: manoeuvre nodes, missions and the collision halt", () => {
   it("a state without them parses as before, with no extra keys", () => {
     const parsed = parseStateDto(wire([earth]));

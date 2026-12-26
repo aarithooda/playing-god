@@ -80,6 +80,8 @@ describe("motion feed with spacecraft", () => {
       referenceBodyId: earth.id, commandedDeltaVMPerS: 150, deliveredDeltaVMPerS: 150, propellantUsedKg: 501, missionId: null, label: "" };
     expect([...cutIdsOf([burn])]).toEqual(["craft-111111111111"]); // the reference body keeps its smooth motion
     const contact = { id: "halt-2", type: "contact" as const, simulationTimeS: 99, estimatedContactTimeS: 99, bodyIds: ["craft-111111111111", earth.id], relativeSpeedMPerS: 7933, refined: true, involvesSpacecraft: true };
+    const separation = { id: "stage-1", type: "separation" as const, simulationTimeS: 5, bodyIds: ["craft-111111111111"], stageName: "S-IVB", stageMassKg: 41_000, propellantLeftKg: 27_500, reason: "asked" as const, maneuverId: null };
+    expect([...cutIdsOf([separation])]).toEqual([]); // the spacecraft flies on with the velocity it had
     expect([...cutIdsOf([contact])]).toEqual([]); // the state is the contact itself, on the path it was flying (D-072)
   });
 

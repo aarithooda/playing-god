@@ -67,6 +67,7 @@ export function useSpaceflight(client: ScopedClient, simulation: SimulationApi) 
 
   const createSpacecraft = useCallback((request: SpacecraftCreateDto) => run(() => client.createSpacecraft(request)), [client, run]);
   const updateSpacecraft = useCallback((id: string, patch: SpacecraftUpdateDto) => run(() => client.updateSpacecraft(id, patch)), [client, run]);
+  const separateStage = useCallback((id: string) => run(() => client.separateStage(id)), [client, run]);
   const addManeuver = useCallback((craftId: string, request: ManeuverCreateDto) => run(() => client.createManeuver(craftId, request)), [client, run]);
   const deleteManeuver = useCallback((id: string) => run(() => client.deleteManeuver(id)), [client, run]);
   const createMission = useCallback((request: MissionCreateDto) => run(() => client.createMission(request)), [client, run]);
@@ -100,7 +101,7 @@ export function useSpaceflight(client: ScopedClient, simulation: SimulationApi) 
 
   return {
     spacecraft, maneuvers, missions, trajectories, planning,
-    createSpacecraft, updateSpacecraft, addManeuver, deleteManeuver, createMission, planMission, commitMission, abortMission, deleteMission,
+    createSpacecraft, updateSpacecraft, separateStage, addManeuver, deleteManeuver, createMission, planMission, commitMission, abortMission, deleteMission,
     previewOrbit, previewManeuver, surveyWindows, changeOrbit, correctMission,
   };
 }

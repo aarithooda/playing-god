@@ -232,6 +232,11 @@ export function smoothTimedPolyline(line: TrajectoryPolyline, turnRad?: number):
   return { points: smoothPoints, simulationTimesS: smoothTimes };
 }
 
+/** `smoothTimedPolyline` for a path whose times nobody asks for: the line bends through its points instead of cutting the corners. */
+export function smoothPath(points: ScenePosition[]): ScenePosition[] {
+  return smoothTimedPolyline({ points, simulationTimesS: points.map((_, k) => k) }, SMOOTH_TURN_RAD).points;
+}
+
 /**
  * The recorded samples at or before `cutS`. Live playback draws the active trail from these plus a per-frame head that ends at the
  * drawn body (TrajectoryLayer); samples after the cut are committed history that is ahead of what the screen shows and must not be drawn.

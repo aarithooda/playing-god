@@ -751,7 +751,7 @@ class SpaceflightMixin:
             return
         p.vx, p.vy, p.vz = p.vx + impulse.delta_v[0], p.vy + impulse.delta_v[1], p.vz + impulse.delta_v[2]
         node = book.amend(node, ignition_stages=len(craft.stages))
-        self._flight_separate_after(node, self._flight_spend(craft, craft.total_propellant_kg - impulse.propellant_used_kg, node))
+        craft = self._flight_spend(craft, craft.total_propellant_kg - impulse.propellant_used_kg, node)
         after = None if node.reference_body_id is None else relative_state(p, self._particle(node.reference_body_id))
         short = impulse.shortfall > node.dv_magnitude * mission_rules.SHORTFALL_REL
         book.amend(node, status="executed", started_at_s=t, ended_at_s=t, actual_state=state, actual_state_after=after,
@@ -759,6 +759,7 @@ class SpaceflightMixin:
                    failure=f"the propellant ran out: {impulse.delivered:.3f} of {node.dv_magnitude:.3f} m/s delivered" if short else None)
         select_ias15(self._sim)  # the velocity jumped: IAS15's predictor is stale
         self._flight_emit(node, "impulse", impulse.delivered, impulse.propellant_used_kg)
+        self._flight_separate_after(node, craft)
 
     def _flight_ignite(self, node: Maneuver) -> None:
         book, t = self._flight, self._sim.t
@@ -826,8 +827,6 @@ class SpaceflightMixin:
         craft = book.craft[node.craft_id]
         used, delivered = self._flight_burn_progress(node, burned_until)
         craft = self._flight_spend(craft, node.ignition_propellant_kg - used, node)
-        if failure is None:
-            self._flight_separate_after(node, craft)
         p = self._particle(node.craft_id)
         after = None
         if node.reference_body_id is not None and any(q.name == node.reference_body_id for q in self._sim.particles):
@@ -841,6 +840,8 @@ class SpaceflightMixin:
                        failure=f"the propellant ran out: {delivered:.3f} of {node.dv_magnitude:.3f} m/s delivered" if short else None)
         select_ias15(self._sim)
         self._flight_emit(node, "cutoff", delivered, used)
+        if failure is None:
+            self._flight_separate_after(node, craft)
 
     def _flight_check_burns(self, lost: Optional[dict] = None) -> None:
         """A VNB burn whose reference body no longer exists (merged away) has no frame to point in: the engine is shut down and the

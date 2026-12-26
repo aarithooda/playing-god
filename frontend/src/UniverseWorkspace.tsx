@@ -830,6 +830,10 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
               return result.ok ? { ok: true } : result;
             }}
             onDelete={deleteWithFeedback}
+            onSeparate={async (id) => {
+              const result = await flight.separateStage(id);
+              return result.ok ? { ok: true } : result;
+            }}
             onFocus={focusBody}
             onOpenMissions={() => openTool("missions")}
             onClose={closeInspector}

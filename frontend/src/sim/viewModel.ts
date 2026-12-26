@@ -232,10 +232,23 @@ export interface ContactEventView {
   involvesSpacecraft: boolean;
 }
 
-export type EventView = MergerEventView | CollisionEventView | ManeuverEventView | ContactEventView;
+/** A stage left a spacecraft; it is not followed any further. */
+export interface SeparationEventView {
+  id: string;
+  type: "separation";
+  simulationTimeS: number;
+  bodyIds: string[];
+  stageName: string;
+  stageMassKg: number;
+  propellantLeftKg: number;
+  reason: "empty" | "asked";
+  maneuverId: string | null;
+}
+
+export type EventView = MergerEventView | CollisionEventView | ManeuverEventView | ContactEventView | SeparationEventView;
 
 /** The body to highlight for an event, if any: a merger's survivor, a collision's first surviving or created body, the spacecraft
- *  of a burn, the first body of a contact. */
+ *  of a burn or a separation, the first body of a contact. */
 export function eventFocusBodyId(event: EventView): string | undefined {
   if (event.type === "merger") return event.resultBodyId;
   if (event.type === "collision") return event.survivingBodyIds[0] ?? event.createdBodyIds[0];
@@ -243,7 +256,7 @@ export function eventFocusBodyId(event: EventView): string | undefined {
 }
 
 export function toEventView(dto: SimulationEventDto): EventView {
-  if (dto.type === "maneuver" || dto.type === "contact") return { ...dto, bodyIds: [...dto.bodyIds] };
+  if (dto.type === "maneuver" || dto.type === "contact" || dto.type === "separation") return { ...dto, bodyIds: [...dto.bodyIds] };
   if (dto.type === "collision") {
     return {
       id: dto.id, type: "collision", outcome: dto.outcome, simulationTimeS: dto.simulationTimeS,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PositionSample } from "../render/contract";
 import { toScenePosition } from "./renderTransform";
-import { buildPolylines, buildTimedPolylines, clipSamplesTo, decimate, latestPoints, simplifyByTurn, SMOOTH_TURN_RAD, smoothTimedPolyline, spatialTrailProgress, toSceneSamples } from "./trajectory";
+import { buildPolylines, buildTimedPolylines, clipSamplesTo, decimate, latestPoints, simplifyByTurn, smoothPath, SMOOTH_TURN_RAD, smoothTimedPolyline, spatialTrailProgress, toSceneSamples } from "./trajectory";
 
 const sample = (i: number, segment = 0, x = i): PositionSample => ({ simulationTimeS: i * 100, positionM: { x: x * 1e9, y: 2e9, z: 3e9 }, segment });
 const run = (n: number, segmentAt: number[] = []): PositionSample[] =>
@@ -115,6 +115,17 @@ describe("trajectory.ts", () => {
     expect(s.simulationTimesS[s.simulationTimesS.length - 1]).toBe(5);
     expect(s.simulationTimesS).toHaveLength(s.points.length);
     expect(simplifyByTurn({ points: [[0, 0, 0], [1, 1, 1]], simulationTimesS: [0, 1] }).points).toHaveLength(2);
+  });
+
+  it("a low orbit recorded every 33 degrees is drawn round, not as chords through the planet, and passes through every recorded point", () => {
+    const recorded = Array.from({ length: 12 }, (_, i): [number, number, number] => [Math.cos((i * 33 * Math.PI) / 180), Math.sin((i * 33 * Math.PI) / 180), 0]);
+    const lowest = (line: [number, number, number][]) => Math.min(...line.slice(1).map((b, i) => Math.hypot((line[i]![0] + b[0]) / 2, (line[i]![1] + b[1]) / 2)));
+    const surface = 6371 / (6371 + 185); // seen from the centre, for an orbit at 185 km
+    expect(lowest(recorded)).toBeLessThan(surface);
+    const drawn = smoothPath(recorded);
+    expect(lowest(drawn.slice(8, -8))).toBeGreaterThan(0.5 * (1 + surface)); // the two end stretches have a neighbour on one side only
+    expect(lowest(drawn)).toBeGreaterThan(surface);
+    for (const p of recorded) expect(Math.min(...drawn.map((q) => Math.hypot(q[0] - p[0], q[1] - p[1])))).toBeLessThan(1e-12);
   });
 
   it("a long live trail keeps its newest part", () => {

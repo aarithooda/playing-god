@@ -174,6 +174,7 @@ def build_stages(args) -> list:
                    Stage("browser: real-backend Earth to Mars journey", "e2e", _cmd([npm, "run", "e2e:interplanetary"], FRONTEND, env)),
                    Stage("browser: real-backend rendezvous journey", "e2e", _cmd([npm, "run", "e2e:rendezvous"], FRONTEND, env)),
                    Stage("browser: real-backend journey home from the Moon", "e2e", _cmd([npm, "run", "e2e:homeward"], FRONTEND, env)),
+                   Stage("browser: real-backend Apollo journey on two stages", "e2e", _cmd([npm, "run", "e2e:apollo"], FRONTEND, env)),
                    Stage("browser: Experiment 01 journey", "e2e", _cmd([npm, "run", "e2e"], FRONTEND, env))]
     stages.append(Stage("no tracked file modified by the run", "setup", _tracked_clean_stage(before)))
     if args.only:

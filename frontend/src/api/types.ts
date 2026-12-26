@@ -373,7 +373,22 @@ export interface ContactEventDto {
   involvesSpacecraft: boolean;
 }
 
-export type SimulationEventDto = MergerEventDto | CollisionEventDto | ManeuverEventDto | ContactEventDto;
+/** A stage left a spacecraft, because it was empty or because it was asked for. It is not followed any further. */
+export interface SeparationEventDto {
+  id: string;
+  type: "separation";
+  simulationTimeS: number;
+  bodyIds: string[]; // [spacecraft]
+  stageName: string;
+  /** With the propellant left in it. */
+  stageMassKg: number;
+  propellantLeftKg: number;
+  reason: "empty" | "asked";
+  /** The burn it happened in or after. */
+  maneuverId: string | null;
+}
+
+export type SimulationEventDto = MergerEventDto | CollisionEventDto | ManeuverEventDto | ContactEventDto | SeparationEventDto;
 
 export interface StepResponseDto extends SimulationStateDto {
   advancedS: number;
@@ -695,6 +710,22 @@ export interface OrbitDto {
   gravitationalParameterM3PerS2: number;
 }
 
+/** A propulsion stage as it is asked for: full, and dropped when it is empty. */
+export interface StageSpecDto {
+  name: string;
+  dryMassKg: number;
+  propellantKg: number;
+  thrustN: number;
+  ispS: number;
+}
+
+export interface StageDto extends StageSpecDto {
+  propellantCapacityKg: number;
+  /** What this stage still adds, pushing everything above it. */
+  deltaVMPerS: number;
+}
+
+/** Masses and engine are those of the spacecraft itself; `stages` are attached below it, in the order they burn. */
 export interface SpacecraftDto {
   dryMassKg: number;
   propellantKg: number;
@@ -702,6 +733,10 @@ export interface SpacecraftDto {
   thrustN: number;
   ispS: number;
   massFlowKgPerS: number;
+  stages: StageDto[];
+  /** With the stages. */
+  totalPropellantKg: number;
+  /** Of the whole vehicle, stage after stage. */
   deltaVRemainingMPerS: number;
   thrusting: boolean;
   homeBodyId: string | null;
@@ -724,6 +759,8 @@ export interface ManeuverDto {
   deltaVMagnitudeMPerS: number;
   label: string;
   centered: boolean;
+  /** The stage that began the burn is dropped when the burn is over. */
+  separateAfter: boolean;
   missionId: string | null;
   role: string | null;
   status: ManeuverStatus;
@@ -794,7 +831,10 @@ export interface MissionCorrectionRecordDto {
   propellantKg: number;
 }
 
-export interface MissionInsertionDto { epochS: number; deltaVMPerS: number; mode: string; ignitionS: number; cutoffS: number; propellantKg: number }
+/** A stage that leaves the vehicle in or right after a burn of the plan. */
+export interface DroppedStageDto { name: string; propellantLeftKg: number }
+
+export interface MissionInsertionDto { epochS: number; deltaVMPerS: number; mode: string; ignitionS: number; cutoffS: number; propellantKg: number; stagesDropped: DroppedStageDto[] }
 
 interface PlanModelDto { method: string; bodiesInFinalFlight: number; reducedModelForBracketing: boolean; burnModel: string; trialFlights: number; planningWallTimeS: number }
 
@@ -813,7 +853,7 @@ interface MissionPlanBase {
     insertionDeltaVMPerS: number | null;
   };
   departure: {
-    epochS: number; ignitionS: number; cutoffS: number; deltaVMPerS: number; mode: string; propellantKg: number; c3M2PerS2: number | null;
+    epochS: number; ignitionS: number; cutoffS: number; deltaVMPerS: number; mode: string; propellantKg: number; stagesDropped: DroppedStageDto[]; c3M2PerS2: number | null;
     /** Of the origin body; null where the planner does not say (a satellite transfer, a rendezvous). */
     sphereOfInfluenceM: number | null;
   };
@@ -926,6 +966,8 @@ export interface SpacecraftCreateDto {
   propellantKg?: number;
   thrustN?: number;
   ispS?: number;
+  /** Below the spacecraft, in the order they burn. */
+  stages?: StageSpecDto[];
   /** Exactly one of `orbit` and `state`. */
   orbit?: OrbitSpecDto;
   state?: StateSpecDto;
@@ -944,8 +986,8 @@ export type SpacecraftUpdateDto = Partial<Pick<SpacecraftDto, "dryMassKg" | "pro
 export interface OrbitPreviewRequestDto {
   orbit?: OrbitSpecDto;
   state?: StateSpecDto;
-  propulsion?: { dryMassKg: number; propellantKg: number; thrustN: number; ispS: number };
-  /** Asks for the propellant the same dry mass needs for this delta-v. */
+  propulsion?: { dryMassKg: number; propellantKg: number; thrustN: number; ispS: number; stages?: StageSpecDto[] };
+  /** Asks for the propellant the same dry mass needs for this delta-v (not answered for a vehicle in stages). */
   requiredDeltaVMPerS?: number;
 }
 
@@ -957,6 +999,8 @@ export interface PerformanceDto {
   accelerationMPerS2: number;
   thrustToWeight: number;
   propellantForRequiredKg: number | null;
+  /** What each part adds, in the order they burn; the last is the spacecraft itself. */
+  stageDeltaVMPerS: number[];
 }
 
 export interface OrbitPreviewDto {
@@ -1002,6 +1046,8 @@ export interface ManeuverCreateDto {
   normalMPerS?: number;
   radialMPerS?: number;
   label?: string;
+  /** Drop the stage that began the burn when the burn is over. */
+  separateAfter?: boolean;
 }
 
 export interface ManeuverPreviewDto {
@@ -1034,6 +1080,8 @@ export interface MissionPlanRequestDto {
   arrivalS?: number;
   /** A rendezvous takes this and none of the times above: arrive at most this long from now (absent: eight revolutions of the target). */
   withinS?: number;
+  /** Drop the stage that began the departure burn when that burn is over. */
+  separateAfterDeparture?: boolean;
 }
 
 export interface TransferWindowRequestDto {
