@@ -722,6 +722,7 @@ class Correction:
     nodes: tuple  # correction + insertion / observation, to replace the mission's pending nodes
     plan: dict  # the changed parts of the mission's plan
     trajectory: tuple
+    needed: bool = True  # False: the present course is good enough as it is
 
 
 def design_correction(sim, craft_id: str, craft: Spacecraft, craft_ids: set, plan: dict, objective: dict, *, lead_s: float = MIN_CORRECTION_LEAD_S,

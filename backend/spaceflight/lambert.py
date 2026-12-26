@@ -165,12 +165,12 @@ def _minimum_time(lam: float, n: int) -> tuple[float, float]:
     return x, t
 
 
-def solve_all(r1: Vec, r2: Vec, tof: float, mu: float, normal: Vec, max_revolutions: int = 0) -> list[Arc]:
-    """Every arc with at most `max_revolutions` complete revolutions: one without, and a pair for each number that fits in `tof`."""
+def solve_all(r1: Vec, r2: Vec, tof: float, mu: float, normal: Vec, max_revolutions: int = 0, min_revolutions: int = 0) -> list[Arc]:
+    """Every arc with `min_revolutions` to `max_revolutions` complete revolutions: one without any, and a pair for each number that fits in `tof`."""
     geo = _geometry(r1, r2, tof, mu, normal)
     lam, t = geo[7], geo[8]
-    arcs = [Arc(*_velocities(_single(geo), geo, mu), 0)]
-    for n in range(1, min(max_revolutions, int(t / math.pi)) + 1):
+    arcs = [Arc(*_velocities(_single(geo), geo, mu), 0)] if min_revolutions <= 0 else []
+    for n in range(max(1, min_revolutions), min(max_revolutions, int(t / math.pi)) + 1):
         if t < _minimum_time(lam, n)[1]:
             break
         left = ((n * math.pi + math.pi) / (8.0 * t)) ** (2.0 / 3.0)

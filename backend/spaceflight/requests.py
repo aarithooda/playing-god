@@ -10,6 +10,7 @@ MAX_THRUST_N = 1.0e12
 MAX_ISP_S = 1.0e6
 MAX_CRAFT_RADIUS_M = 1.0e5
 MAX_TIME_S = 1.0e15
+MIN_RENDEZVOUS_M, MAX_RENDEZVOUS_M = 50.0, 1.0e5
 
 
 class OrbitSpec(BaseModel):
@@ -153,23 +154,42 @@ class MissionObjective(BaseModel):
     """What the mission must achieve at the destination, judged on the ACTUAL simulated state.
     orbit: a bound orbit whose periapsis and apoapsis altitudes are within `toleranceM` of the targets (apoapsis = periapsis when
     `apoapsisAltitudeM` is omitted: a circular orbit), kept for one full revolution. flyby: a closest approach within `toleranceM`
-    of `periapsisAltitudeM`."""
+    of `periapsisAltitudeM`. rendezvous (the destination is another spacecraft): `distanceM` from the target on its own path (behind
+    or ahead of it: the side it comes from), within `toleranceM` at the arrival and still so one revolution later."""
 
     model_config = ConfigDict(extra="forbid")
 
-    type: Literal["orbit", "flyby"] = "orbit"
-    periapsisAltitudeM: float = Field(gt=0, le=MAX_POSITION_M, allow_inf_nan=False)
+    type: Literal["orbit", "flyby", "rendezvous"] = "orbit"
+    periapsisAltitudeM: Optional[float] = Field(default=None, gt=0, le=MAX_POSITION_M, allow_inf_nan=False)  # orbit and flyby: required
     apoapsisAltitudeM: Optional[float] = Field(default=None, gt=0, le=MAX_POSITION_M, allow_inf_nan=False)
     direction: Literal["prograde", "retrograde"] = "prograde"
-    toleranceM: float = Field(default=50_000.0, gt=0, le=MAX_POSITION_M, allow_inf_nan=False)
+    distanceM: Optional[float] = Field(default=None, ge=MIN_RENDEZVOUS_M, le=MAX_RENDEZVOUS_M, allow_inf_nan=False)  # rendezvous only; default 1 km
+    toleranceM: Optional[float] = Field(default=None, gt=0, le=MAX_POSITION_M, allow_inf_nan=False)  # default 50 km; a rendezvous: a fifth of the distance
 
     @model_validator(mode="after")
-    def _apsides(self) -> "MissionObjective":
+    def _by_type(self) -> "MissionObjective":
+        if self.type == "rendezvous":
+            if self.periapsisAltitudeM is not None or self.apoapsisAltitudeM is not None or self.direction != "prograde":
+                raise ValueError("a rendezvous has a distance from its target, not an altitude or a direction")
+            self.distanceM = 1000.0 if self.distanceM is None else self.distanceM
+            self.toleranceM = 0.2 * self.distanceM if self.toleranceM is None else self.toleranceM
+            if self.toleranceM >= self.distanceM:
+                raise ValueError("toleranceM must be less than distanceM")
+            return self
+        if self.distanceM is not None:
+            raise ValueError("distanceM belongs to a rendezvous")
+        if self.periapsisAltitudeM is None:
+            raise ValueError("periapsisAltitudeM is required")
+        self.toleranceM = 50_000.0 if self.toleranceM is None else self.toleranceM
         if self.apoapsisAltitudeM is not None and self.apoapsisAltitudeM < self.periapsisAltitudeM:
             raise ValueError("apoapsisAltitudeM must not be below periapsisAltitudeM")
         if self.type == "flyby" and self.apoapsisAltitudeM is not None:
             raise ValueError("a flyby has no apoapsis altitude")
         return self
+
+    def record(self) -> dict:
+        """The objective as it is stored and reported: only what belongs to its type."""
+        return self.model_dump(include={"type", "distanceM", "toleranceM"}) if self.type == "rendezvous" else self.model_dump(exclude={"distanceM"})
 
 
 class MissionCreate(BaseModel):
@@ -191,6 +211,8 @@ class MissionPlanRequest(BaseModel):
     # the next synodic period is used.
     departureS: Optional[float] = Field(default=None, ge=-MAX_TIME_S, le=MAX_TIME_S, allow_inf_nan=False)
     arrivalS: Optional[float] = Field(default=None, ge=-MAX_TIME_S, le=MAX_TIME_S, allow_inf_nan=False)
+    # Rendezvous only, and the only one of these times it takes: arrive at most this long from now (default: eight revolutions of the target).
+    withinS: Optional[float] = Field(default=None, gt=0, le=MAX_TIME_S, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def _window(self) -> "MissionPlanRequest":

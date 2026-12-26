@@ -25,7 +25,7 @@ from typing import Optional
 from backend.collisions import SPACECRAFT_NAME_PREFIX, add_named_particle, contact_time_estimate, select_ias15
 from backend.models import MAX_BODIES, Body, Position3
 from backend.spaceflight import missions as mission_rules
-from backend.spaceflight import assist, interplanetary, orbits, windows
+from backend.spaceflight import assist, interplanetary, orbits, rendezvous, windows
 from backend.spaceflight.craft import Halt, Maneuver, Mission, Spacecraft
 from backend.spaceflight.dynamics import (ActiveBurn, Hierarchy, build_hierarchy, burn_vector, burn_window, gravitators, plan_impulse,
                                           relative_state)
@@ -1011,6 +1011,11 @@ class SpaceflightMixin:
             updated = mission_rules.evaluate(mission, book, self._sim.t, hierarchy, state, self._sim.G, names)
             if updated is not mission:
                 book.put(updated)
+                if updated.status == "failed":  # nothing is left to observe (burns stay in the list, for the user to keep or remove)
+                    for i in mission.maneuver_ids:
+                        node = book.maneuvers.get(i)
+                        if node is not None and node.status == "planned" and node.is_observation:
+                            del book.maneuvers[i]
 
     def _flight_mission(self, mission_id: str) -> Mission:
         mission = self._flight.missions.get(mission_id)
@@ -1028,14 +1033,20 @@ class SpaceflightMixin:
     def create_mission(self, data: MissionCreate, guard=None) -> MissionOut:
         with self._mutation(guard):
             self._flight_craft(data.spacecraftId)
-            self._flight_body_particle(data.destinationBodyId, "the destination")
+            if data.objective.type == "rendezvous":
+                if data.destinationBodyId not in self._meta:
+                    raise self._flight_refuse(f"the target {data.destinationBodyId} does not exist", "body_not_found", 404)
+                if data.destinationBodyId not in self._flight.craft or data.destinationBodyId == data.spacecraftId:
+                    raise self._flight_refuse("a rendezvous needs another spacecraft as its target", "rendezvous_target", 422)
+            else:
+                self._flight_body_particle(data.destinationBodyId, "the destination")
             if len(self._flight.missions) >= MAX_MISSIONS:
                 raise self._flight_refuse(f"mission limit reached ({MAX_MISSIONS}); delete one first", "mission_limit")
             if any(m.craft_id == data.spacecraftId and m.status in ("draft", "planned", "in_progress") for m in self._flight.missions.values()):
                 raise self._flight_refuse("this spacecraft already has an open mission; finish, abort or delete it first", "mission_conflict")
             t = self._sim.t
             mission = Mission(id=self._flight.next_id("msn"), name=data.name, craft_id=data.spacecraftId,
-                              destination_body_id=data.destinationBodyId, objective=data.objective.model_dump(), created_at_s=t, updated_at_s=t)
+                              destination_body_id=data.destinationBodyId, objective=data.objective.record(), created_at_s=t, updated_at_s=t)
             self._flight.put(mission)
             out = self._flight_mission_now(mission.id)
         return out
@@ -1060,22 +1071,34 @@ class SpaceflightMixin:
             if mission.status in ("completed", "failed") and mission.committed:
                 raise self._flight_refuse("this mission is over; create a new mission", "mission_over")
             craft = self._flight_craft(mission.craft_id)
-            sim = self._flight_design_copy(mission.craft_id)
+            objective = mission.objective
+            meeting = objective["type"] == "rendezvous"
+            times = (request.transferTimeS, request.earliestDepartureS, request.departureS, request.arrivalS)
+            if (any(x is not None for x in times) if meeting else request.withinS is not None):
+                raise self._flight_refuse("a rendezvous takes withinS and no other time" if meeting else "withinS belongs to a rendezvous", "invalid_request", 422)
+            if meeting and mission.destination_body_id not in self._flight.craft:
+                raise self._flight_refuse("the target spacecraft no longer exists", "rendezvous_target")
+            sim = self._flight_design_copy(mission.craft_id, keep=mission.destination_body_id if meeting else None)
             craft_ids = set(self._flight.craft)
             pending = len(self._flight.pending_maneuvers(mission.craft_id))
-            objective = mission.objective
+            target_pending = sum(not m.is_observation for m in self._flight.pending_maneuvers(mission.destination_body_id)) if meeting else 0
             stamp = (mission_rules.fingerprint(self._flight, self._flight_hierarchy()), craft, mission.plan_revision)
             names = self._flight_names()
             halted = self._flight.halt is not None
         if halted:
             raise self._flight_refuse("the simulation is stopped at a collision", "simulation_halted")
-        transfer = TransferRequest(
-            destination_id=mission.destination_body_id, periapsis_altitude_m=objective["periapsisAltitudeM"],
-            capture="none" if objective["type"] == "flyby" else ("elliptical" if objective.get("apoapsisAltitudeM") else "circular"),
-            apoapsis_altitude_m=objective.get("apoapsisAltitudeM"), direction=objective["direction"], transfer_time_s=request.transferTimeS,
-            burn_mode=request.burnMode, earliest_departure_s=request.earliestDepartureS, departure_s=request.departureS, arrival_s=request.arrivalS)
-        result = design_transfer(sim, mission.craft_id, craft, craft_ids, transfer, pending_nodes=pending, time_budget_s=self.plan_time_limit_s,
-                                 names=names)
+        if meeting:
+            result = rendezvous.design(sim, mission.craft_id, craft, craft_ids, rendezvous.RendezvousRequest(
+                mission.destination_body_id, objective["distanceM"], request.withinS, request.burnMode), pending_nodes=pending,
+                target_pending=target_pending, time_budget_s=self.plan_time_limit_s, names=names)
+        else:
+            transfer = TransferRequest(
+                destination_id=mission.destination_body_id, periapsis_altitude_m=objective["periapsisAltitudeM"],
+                capture="none" if objective["type"] == "flyby" else ("elliptical" if objective.get("apoapsisAltitudeM") else "circular"),
+                apoapsis_altitude_m=objective.get("apoapsisAltitudeM"), direction=objective["direction"], transfer_time_s=request.transferTimeS,
+                burn_mode=request.burnMode, earliest_departure_s=request.earliestDepartureS, departure_s=request.departureS, arrival_s=request.arrivalS)
+            result = design_transfer(sim, mission.craft_id, craft, craft_ids, transfer, pending_nodes=pending, time_budget_s=self.plan_time_limit_s,
+                                     names=names)
         with self._mutation(guard):
             mission = self._flight_mission(mission_id)
             now = (mission_rules.fingerprint(self._flight, self._flight_hierarchy()), self._flight.craft.get(mission.craft_id), mission.plan_revision)
@@ -1092,8 +1115,9 @@ class SpaceflightMixin:
                     raise self._flight_refuse("the simulation advanced past the planned departure while the transfer was being designed; "
                                               "pause and design it again", "plan_outdated")
                 plan = {**result.plan, "nodes": [{k: v for k, v in n.items() if k != "predictedState"} for n in result.nodes],
-                        "request": {"transferTimeS": request.transferTimeS, "burnMode": request.burnMode, "departureS": request.departureS,
-                                    "arrivalS": request.arrivalS}}
+                        "request": {"withinS": request.withinS, "burnMode": request.burnMode} if meeting else {
+                            "transferTimeS": request.transferTimeS, "burnMode": request.burnMode, "departureS": request.departureS,
+                            "arrivalS": request.arrivalS}}
                 self._flight.put(replace(
                     mission, status="planned", phase="proposed (not committed)", reasons=result.reasons, plan=plan,
                     plan_revision=mission.plan_revision + 1, plan_fingerprint=stamp[0], trajectory=result.trajectory,
@@ -1189,16 +1213,21 @@ class SpaceflightMixin:
             if any(m.mission_id != mission.id for m in self._flight.pending_maneuvers(mission.craft_id)):
                 raise self._flight_refuse("the spacecraft has other pending manoeuvre nodes: remove them first", "maneuver_conflict")
             craft = self._flight_craft(mission.craft_id)
-            sim, craft_ids, names = self._flight_design_copy(mission.craft_id), set(self._flight.craft), self._flight_names()
+            meeting = mission.objective["type"] == "rendezvous"
+            if meeting and any(not m.is_observation for m in self._flight.pending_maneuvers(mission.destination_body_id)):
+                raise self._flight_refuse("the target has burns ahead of it, so where it will be is not known yet", "no_correction")
+            sim = self._flight_design_copy(mission.craft_id, keep=mission.destination_body_id if meeting else None)
+            craft_ids, names = set(self._flight.craft), self._flight_names()
             stamp = (self._flight.physics_epoch, craft, mission.maneuver_ids)
         try:
-            found = interplanetary.design_correction(sim, mission.craft_id, craft, craft_ids, mission.plan, mission.objective,
-                                                     lead_s=self.CORRECTION_LEAD_S, time_budget_s=self.plan_time_limit_s, names=names)
+            solve = rendezvous.correct if meeting else interplanetary.design_correction
+            found = solve(sim, mission.craft_id, craft, craft_ids, mission.plan, mission.objective, lead_s=self.CORRECTION_LEAD_S,
+                          time_budget_s=self.plan_time_limit_s, names=names)
         except (interplanetary.NoSolution, orbits.OrbitError) as exc:
             raise self._flight_refuse(f"no correction was found: {exc}", "no_correction") from exc
         except interplanetary.PlannerTimeout as exc:
             raise self._flight_refuse("the correction took too long to compute", "no_correction") from exc
-        needed = found.delta_v >= self.NEGLIGIBLE_CORRECTION_M_PER_S
+        needed = found.needed and found.delta_v >= self.NEGLIGIBLE_CORRECTION_M_PER_S
         capacity = delta_v_capacity(craft.dry_mass_kg, craft.propellant_kg, craft.isp_s)
         miss = f"{found.miss_m:.0f} m" if found.miss_m < 1.0e4 else f"{found.miss_m / 1e3:,.0f} km"
         text = (f"Without a correction the spacecraft passes {miss} from its aim point; "

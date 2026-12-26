@@ -56,7 +56,7 @@ class Maneuver:
     label: str = ""
     centered: bool = True
     mission_id: Optional[str] = None
-    role: Optional[str] = None  # "departure" | "insertion" | "observation" for mission nodes
+    role: Optional[str] = None  # "departure" | "insertion" | "arrival" | "correction" | "observation" for mission nodes
     status: str = "planned"
     # schedule of a finite burn, from the mass predicted at ignition (recomputed whenever the craft's node list changes)
     start_s: float = 0.0
@@ -96,7 +96,7 @@ class Mission:
     name: str
     craft_id: str
     destination_body_id: str
-    objective: dict  # {"type": "orbit" | "flyby", "periapsisAltitudeM": .., "apoapsisAltitudeM": .. | None, "direction": ..}
+    objective: dict  # {"type": "orbit" | "flyby", "periapsisAltitudeM", "apoapsisAltitudeM", "direction", "toleranceM"}, or {"type": "rendezvous", "distanceM", "toleranceM"}
     status: str = "draft"
     phase: str = "not designed"
     reasons: tuple = ()  # why it is unsupported / failed / flagged (plain sentences)

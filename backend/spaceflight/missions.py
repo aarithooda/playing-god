@@ -11,7 +11,8 @@ A mission is a spacecraft, a destination and an objective. Its status says exact
 
 Reaching the destination is not success. For an "orbit" objective the spacecraft's ACTUAL osculating orbit about the destination must
 be bound, clear of the surface, inside the sphere of influence and within the tolerance of the requested apsides, and must stay so
-for one full revolution; a flyby must pass at the requested altitude. `agreement` compares the plan with the simulation at each
+for one full revolution; a flyby must pass at the requested altitude; a rendezvous must be at the requested distance from the other
+spacecraft when it arrives and again one revolution later (two observations made by the engine). `agreement` compares the plan with the simulation at each
 node (same instant): the state just before the burn as predicted on the planner's copy against the state the engine was in.
 """
 import math
@@ -84,6 +85,37 @@ def _orbit_outcome(el, mu: float, body_radius: float, t: float) -> dict:
             "bound": bound}
 
 
+def _length(x: float) -> str:
+    return f"{x:.0f} m" if x < 1.0e4 else f"{x / 1e3:,.1f} km"
+
+
+def _rendezvous(mission: Mission, t: float, nodes: list, agreement: tuple, notes: tuple, target: str) -> Optional[Mission]:
+    """The verdict on a rendezvous from its two observations relative to the target; None before the first of them."""
+    seen = [n for n in nodes if n.role == "observation"]
+    if not seen or seen[0].actual_state is None:
+        return None
+    wanted, tolerance = mission.objective["distanceM"], mission.objective["toleranceM"]
+    distances = [None if n.actual_state is None else orbits.norm(n.actual_state[0]) for n in seen]
+    r, v = seen[0].actual_state
+    checks = tuple({"id": i, "label": label, "ok": abs(d - wanted) <= tolerance, "actual": d, "target": wanted, "tolerance": tolerance, "unit": "m"}
+                   for i, label, d in zip(("distance", "stays"), ("Distance from the target at arrival, within tolerance",
+                                                                 "Distance one revolution later, within tolerance"), distances) if d is not None)
+    outcome = {"evaluatedAtS": seen[len(checks) - 1].started_at_s, "distanceM": distances[0],
+               "closingSpeedMPerS": -orbits.dot(r, v) / distances[0] if distances[0] > 0.0 else 0.0,
+               "distanceAfterRevolutionM": distances[1] if len(distances) > 1 else None}
+    if not checks[0]["ok"]:
+        why = f"the spacecraft was {_length(distances[0])} from {target} when it should have arrived, not {_length(wanted)}"
+        return replace(_fail(mission, t, why, outcome=outcome, checks=checks), agreement=agreement)
+    if len(checks) < len(seen):
+        percent = int(100.0 * (t - seen[0].epoch_s) / (seen[-1].epoch_s - seen[0].epoch_s))
+        return replace(mission, status="in_progress", phase=f"beside {target}: checking that it stays ({percent}% of one revolution)", checks=checks,
+                       agreement=agreement, outcome=outcome, reasons=notes, updated_at_s=t)
+    if not checks[-1]["ok"]:
+        why = f"it reached {target} but did not stay: one revolution later it was {_length(distances[-1])} away, not {_length(wanted)}"
+        return replace(_fail(mission, t, why, outcome=outcome, checks=checks), agreement=agreement)
+    return replace(mission, status="completed", phase="rendezvous verified", checks=checks, agreement=agreement, outcome=outcome, reasons=notes, updated_at_s=t)
+
+
 def evaluate(mission: Mission, book: SpaceflightBook, t: float, hierarchy: Hierarchy, craft_state, g: float,
              names: Optional[dict] = None) -> Mission:
     """The mission as the present simulation state says it is. `craft_state`: (position, velocity) of its spacecraft, or None when
@@ -95,13 +127,16 @@ def evaluate(mission: Mission, book: SpaceflightBook, t: float, hierarchy: Hiera
     craft = book.craft.get(mission.craft_id)
     if craft is None or craft_state is None:
         return _fail(mission, t, "the spacecraft no longer exists")
-    dest = hierarchy.by_id(mission.destination_body_id)
-    if dest is None:
+    meeting, dest = mission.objective["type"] == "rendezvous", hierarchy.by_id(mission.destination_body_id)
+    if meeting and mission.destination_body_id not in book.craft:
+        return _fail(mission, t, "the target spacecraft no longer exists")
+    if dest is None and not meeting:
         return _fail(mission, t, "the destination body no longer exists (removed or merged)")
     if book.halt is not None and mission.craft_id in book.halt.body_ids:
         other = next((names.get(i, i) for i in book.halt.body_ids if i != mission.craft_id), "another body")
         return _fail(mission, t, f"the spacecraft collided with {other} at t = {book.halt.time_s:.0f} s "
                                  f"(relative speed {book.halt.relative_speed_m_per_s:.0f} m/s); the simulation stopped there")
+    leaving = meeting and any(not m.is_observation for m in book.pending_maneuvers(mission.destination_body_id))
     if not mission.committed:
         if mission.plan is None:
             return mission if mission.status == "draft" else replace(mission, status="draft", phase="not designed", updated_at_s=t)
@@ -110,6 +145,8 @@ def evaluate(mission: Mission, book: SpaceflightBook, t: float, hierarchy: Hiera
             stale.append("the universe or the spacecraft changed after the transfer was designed")
         if t > mission.plan["departure"]["ignitionS"]:
             stale.append("the simulation has passed the planned departure")
+        if leaving:
+            stale.append("the target has burns ahead that the plan does not know of")
         if stale:
             return replace(mission, status="draft", phase="plan out of date", reasons=tuple(stale) + ("design the transfer again",), updated_at_s=t)
         return mission if mission.status == "planned" else replace(mission, status="planned", phase="proposed (not committed)", updated_at_s=t)
@@ -127,15 +164,22 @@ def evaluate(mission: Mission, book: SpaceflightBook, t: float, hierarchy: Hiera
     notes = ()
     if mission.plan_fingerprint is not None and mission.plan_fingerprint != fingerprint(book, hierarchy):
         notes = ("the universe changed after the plan was committed: the planned trajectory no longer predicts this flight",)
+    if leaving:
+        notes += ("the target has burns ahead that the plan does not know of",)
     if all(n.status == "planned" for n in nodes):
         return replace(mission, status="planned", phase="awaiting departure", agreement=agreement, reasons=notes, updated_at_s=t)
+    destination = names.get(mission.destination_body_id, mission.destination_body_id)
+    if meeting:
+        verdict = _rendezvous(mission, t, nodes, agreement, notes, destination)
+        if verdict is not None:
+            return verdict
     pending = [n for n in nodes if n.pending]
     if pending:
         current = pending[0]
         if current.status == "executing":
-            phase = {"departure": "departure burn", "correction": "correction burn"}.get(current.role, "insertion burn")
+            phase = {"departure": "departure burn", "correction": "correction burn", "arrival": "arrival burn"}.get(current.role, "insertion burn")
         else:
-            phase = f"coasting to {names.get(dest.id, dest.id)}"
+            phase = f"coasting to {destination}"
         return replace(mission, status="in_progress", phase=phase, agreement=agreement, reasons=notes, updated_at_s=t)
 
     # every node has executed: judge the actual state

@@ -109,3 +109,32 @@ def test_orbit_change_refusals_carry_codes(client):
     assert r.status_code == 404
     assert client.post(f"{path}?activationEpoch={epoch + 5}", json={"goal": "escape"}).status_code == 409
     assert client.post(f"{base}/spacecraft/craft-none/orbit-change?activationEpoch={epoch}", json={"goal": "escape"}).status_code == 404
+
+
+def test_a_rendezvous_from_the_request_to_the_verdict(client):
+    base, epoch = universe(client, "earth-moon-j2000")
+    chaser = add_craft(client, base, epoch, {"centralBodyId": "body-earth", "periapsisAltitudeM": 400e3}, name="Chaser")
+    station = add_craft(client, base, epoch, {"centralBodyId": "body-earth", "periapsisAltitudeM": 500e3, "trueAnomalyDeg": 25.0}, name="Station")
+    ask = {"name": "Meet", "spacecraftId": chaser, "destinationBodyId": station, "objective": {"type": "rendezvous", "distanceM": 2000.0}}
+    missions = f"{base}/missions?activationEpoch={epoch}"
+    for wrong in ({**ask, "destinationBodyId": "body-moon"}, {**ask, "destinationBodyId": chaser},
+                  {**ask, "objective": {"type": "rendezvous", "periapsisAltitudeM": 1e5}}, {**ask, "objective": {"type": "orbit"}}):
+        assert client.post(missions, json=wrong).status_code == 422
+    assert client.post(missions, json={**ask, "destinationBodyId": "body-nowhere"}).status_code == 404
+    mission = client.post(missions, json=ask).json()
+    assert mission["objective"] == {"type": "rendezvous", "distanceM": 2000.0, "toleranceM": 400.0}
+    path = f"{base}/missions/{mission['id']}"
+    refused = client.post(f"{path}/plan?activationEpoch={epoch}", json={"transferTimeS": 5000.0})
+    assert refused.status_code == 422 and refused.json()["code"] == "invalid_request"
+    r = client.post(f"{path}/plan?activationEpoch={epoch}", json={"withinS": 40000.0})
+    assert r.status_code == 200 and r.json()["status"] == "planned", r.text
+    plan = r.json()["plan"]
+    assert plan["kind"] == "rendezvous" and plan["destinationBodyId"] == station and plan["originBodyId"] == "body-earth"
+    assert [n["role"] for n in plan["nodes"]] == ["departure", "arrival", "observation", "observation"]
+    path_out = client.get(f"{path}/trajectory").json()
+    assert path_out["timesS"] == sorted(path_out["timesS"]) and path_out["timesS"][-1] == pytest.approx(plan["trajectoryEndS"])
+    assert client.post(f"{path}/commit?activationEpoch={epoch}").status_code == 200
+    advance(client, base, epoch, plan["trajectoryEndS"] + 1.0)
+    done = client.get(f"{base}/state").json()["spaceflight"]["missions"][0]
+    assert done["status"] == "completed", (done["phase"], done["reasons"])
+    assert [c["id"] for c in done["checks"]] == ["distance", "stays"] and done["outcome"]["distanceM"] == pytest.approx(2000.0, abs=5.0)
