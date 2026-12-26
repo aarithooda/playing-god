@@ -209,7 +209,7 @@ def test_the_trim_takes_back_what_the_flyby_magnified(flown):
 
 
 def test_the_moons_of_all_planets_do_not_spoil_the_arrival():
-    """With 21 bodies the clock's resolution at the departure (a millimetre) became 112 km at Mercury, and the mission failed, before there was a trim."""
+    """With 21 bodies the round-off at the departure (a millimetre) became 112 km at Mercury, and the mission failed, before there was a trim."""
     service, craft_id, route = at_the_window(preset="solar-system-moons-j2000")
     mission_id = mission(service, craft_id)
     planned = service.plan_mission(mission_id, ask(route))

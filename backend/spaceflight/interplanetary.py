@@ -853,8 +853,8 @@ def _arrive(model, flyer: _Flyer, craft: Spacecraft, nodes: list, target: Target
         out["flyby"] = {"bodyId": via.body_id, "epochS": s.t, "periapsisRadiusM": el.periapsis, "altitudeM": el.periapsis - radius, "speedMPerS": orbits.norm(v),
                         "excessSpeedMPerS": excess, "turnAngleDeg": math.degrees(turn), "velocityChangeMPerS": 2.0 * excess * math.sin(0.5 * turn),
                         "sphereOfInfluenceM": via.soi_m, "orbitNormal": list(orbits.unit(orbits.cross(r, v)))}
-        # On to where the course is trimmed: a flyby magnifies the smallest difference between plan and flight a thousand times and more (the clock's
-        # resolution at the departure is a millimetre in a low orbit, and a hundred kilometres at the destination). The trim waits until the body's
+        # On to where the course is trimmed: a flyby magnifies the smallest difference between plan and flight a thousand times and more (positions
+        # at 1 AU end at 30 micrometres; a day in a low orbit makes millimetres of it, the flyby a hundred kilometres at the destination). The trim waits until the body's
         # pull no longer matters.
         left = target.time_s - s.t
         coast(_spaced(s.t, s.t + min(max(TRIM_SOI * via.soi_m / excess, 0.05 * left), 0.3 * left), END_POINTS, True))

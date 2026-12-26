@@ -88,10 +88,13 @@ await journey({ title: "Gravity-assist real-backend journey", folder: "gravity-a
     await shot("27-at-venus");
     await advance("Advance to the trim after the flyby", plan.flyby.epochS + 86400);
     const t = await state(), after = orbit(t, "Sun"), trim = t.spaceflight.maneuvers.find((n) => n.role === "trim");
-    log(`perihelion ${(before.perihelion / AU).toFixed(3)} AU before Venus, ${(after.perihelion / AU).toFixed(3)} AU behind it; trim ${trim.deliveredDeltaVMPerS.toFixed(4)} m/s`);
+    const missed = t.spaceflight.missions[0].agreement.find((a) => a.role === "departure").positionDifferenceM;
+    log(`perihelion ${(before.perihelion / AU).toFixed(3)} AU before Venus, ${(after.perihelion / AU).toFixed(3)} AU behind it; trim ${trim.deliveredDeltaVMPerS.toFixed(4)} m/s for ${(missed * 1e3).toFixed(1)} mm at the departure`);
     assert.ok(after.perihelion < before.perihelion - 0.1 * AU, "Venus takes the flight further in");
     assert.equal(trim.status, "executed");
-    assert.ok(trim.failure === null && trim.deliveredDeltaVMPerS < 0.1, "a trim of centimetres per second");
+    // How the page steps decides the round-off: up to 12 mm at the departure in 160 flights, and 12.6 m/s of trim per metre, within 0.01 m/s (SPACE_MISSION_DESIGN.md 5.17).
+    assert.ok(missed < 0.03, "it leaves where the plan has it, but for round-off");
+    assert.ok(trim.failure === null && trim.deliveredDeltaVMPerS < 20 * missed + 0.01, "the trim takes back what the flyby made of that, and no more");
     assert.ok(tanks - ship(t).massKg < 2, "next to no propellant");
   });
 
