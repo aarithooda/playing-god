@@ -114,7 +114,7 @@ export function relativeRecordedPath(cache: HistoryCache, bodyId: string, frameI
 export interface PlannedPaths {
   /** The planned path relative to the ORIGIN body, up to the arrival. */
   aboutOrigin: P3[];
-  /** The planned path relative to the DESTINATION, from where it comes within `nearM` of it. */
+  /** The planned path relative to the DESTINATION, from where it comes within `nearM` of it (on the way home: from `leavesS` on). */
   aboutDestination: P3[];
   /** Where the destination will be at the arrival, relative to the origin body (null without an arrival). */
   destinationAtArrival: P3 | null;
@@ -122,13 +122,16 @@ export interface PlannedPaths {
   nodes: { timeS: number; aboutOrigin: P3; aboutDestination: P3 }[];
 }
 
-/** Splits a planned trajectory (inertial samples of craft, origin, destination) into the two body-relative views it is drawn in. */
+/** Splits a planned trajectory (inertial samples of craft, origin, destination) into the two body-relative views it is drawn in.
+ *  `home`: a flight from a satellite back to the body it orbits. It is a path about the destination from the moment it leaves, and one about the
+ *  satellite only as long as it is within `reachM` of it. */
 export function plannedPaths(
   trajectory: { timesS: number[]; spacecraftM: P3[]; originM: P3[]; destinationM: P3[] },
   arrivalS: number,
   nearM: number,
   nodeTimesS: number[] = [],
   fromS = -Infinity,
+  home: { leavesS: number; reachM: number } | null = null,
 ): PlannedPaths {
   const aboutOrigin: P3[] = [];
   const aboutDestination: P3[] = [];
@@ -145,8 +148,8 @@ export function plannedPaths(
       destinationAtArrival = [d[0] - o[0], d[1] - o[1], d[2] - o[2]];
     }
     if (t < fromS) continue;
-    if (t <= arrivalS) aboutOrigin.push(relO);
-    if (Math.hypot(...relD) <= nearM) aboutDestination.push(relD);
+    if (t <= arrivalS && (home === null || Math.hypot(...relO) <= home.reachM)) aboutOrigin.push(relO);
+    if (home === null ? Math.hypot(...relD) <= nearM : t >= home.leavesS) aboutDestination.push(relD);
   }
   const nodes = nodeTimesS.map((timeS) => {
     let best = 0;

@@ -153,8 +153,9 @@ export function buildSpaceflightScene(
     // what lies behind the present time has been flown (or not): only the part still ahead is a plan
     // On the way to another spacecraft many revolutions lie on top of one another: the last one before the arrival shows them all.
     const from = meeting ? Math.max(plan.departure.epochS, plan.arrival.epochS - plan.parkingOrbit.periodS) : -Infinity;
-    const paths = plannedPaths(t, plan.arrival.epochS, plan.kind === "rendezvous" ? -1 : 0.5 * plan.arrival.sphereOfInfluenceM, nodeTimes,
-      Math.max(from, m.committed ? nowS : -Infinity));
+    const home = plan.kind === "return" ? { leavesS: plan.departure.epochS, reachM: 0.5 * (plan.departure.sphereOfInfluenceM ?? Infinity) } : null;
+    const paths = plannedPaths(t, plan.arrival.epochS, plan.kind === "rendezvous" ? -1 : 0.5 * (plan.arrival.sphereOfInfluenceM ?? Infinity), nodeTimes,
+      Math.max(from, m.committed ? nowS : -Infinity), home);
     const destinationName = names.get(plan.destinationBodyId) ?? plan.destinationBodyId;
     const nodes: { label: string; frameBodyId: string; position: RelativePoint }[] = [];
     if (paths.nodes[0] && plan.departure.epochS >= nowS) nodes.push({ label: "Departure burn", frameBodyId: plan.originBodyId, position: paths.nodes[0].aboutOrigin });
@@ -165,7 +166,11 @@ export function buildSpaceflightScene(
     plans.push({
       key: `${m.id}:${m.planRevision}`, originBodyId: plan.originBodyId, destinationBodyId: plan.destinationBodyId,
       aboutOrigin: paths.aboutOrigin, aboutDestination: paths.aboutDestination,
-      destinationAtArrival: !meeting && plan.arrival.epochS >= nowS ? paths.destinationAtArrival : null, destinationName, nodes, committed: m.committed,
+      destinationAtArrival: !meeting && !home && plan.arrival.epochS >= nowS ? paths.destinationAtArrival : null, destinationName, nodes, committed: m.committed,
+      originAtDeparture: home && paths.nodes[0] && plan.departure.epochS >= nowS ? {
+        name: names.get(plan.originBodyId) ?? plan.originBodyId,
+        position: paths.nodes[0].aboutDestination.map((x, k) => x - paths.nodes[0]!.aboutOrigin[k]!) as unknown as RelativePoint,
+      } : null,
     });
   }
   if (proposal && names.has(proposal.referenceBodyId)) {
@@ -174,7 +179,7 @@ export function buildSpaceflightScene(
       const about = orbit.referenceBodyId;
       const points = conicPoints(orbit, 180, orbit.sphereOfInfluenceM ?? (orbit.periapsisRadiusM !== null ? orbit.periapsisRadiusM * 40 : undefined));
       // the final orbit is drawn clearly, the ones on the way to it faintly
-      if (names.has(about)) plans.push({ key: `orbit-change:${i}`, originBodyId: about, destinationBodyId: about, aboutOrigin: points, aboutDestination: [], destinationAtArrival: null, destinationName: names.get(about)!, nodes: [], committed: last });
+      if (names.has(about)) plans.push({ key: `orbit-change:${i}`, originBodyId: about, destinationBodyId: about, aboutOrigin: points, aboutDestination: [], destinationAtArrival: null, originAtDeparture: null, destinationName: names.get(about)!, nodes: [], committed: last });
     });
   }
   return craft.length || plans.length ? { craft, plans } : undefined;

@@ -388,3 +388,17 @@ Decision D-075, reference in SPACE_MISSION_DESIGN.md §5.13. Same machine as §1
 | `npm run e2e:mission`, `e2e:interplanetary` (graphics card), `e2e:collision` | passed. The Mars journey first failed on its own locator: the text "Course correction" now stands in two places of the card |
 
 Not verified: a rendezvous about bodies other than Earth through the interface (Moon, Mars and Europa were flown by script).
+
+## 19. The way home, finite burns into orbit (2026-12-26)
+
+Decision D-076, reference in SPACE_MISSION_DESIGN.md §5.14 and §5.15. Same machine as §17.
+
+| Check | Result |
+|---|---|
+| Backend suite (90 files, six parts at once) | 1937 passed; the three timing tests run apart: one failed while the six parts were running, all three passed when repeated |
+| `tsc`, Vitest (84 files), build | clean; 845 passed; OK. A first run had one failure: an older test of the motion buffer read the clock after the step and so depended on the load. It reads it before the step now |
+| Playwright, stubbed API, one worker | 21 passed |
+| `npm run e2e:homeward` (new, graphics card) | passed: 803.3 m/s against 808 to 839 in two-body theory; pushed off course by 2.2 m/s and corrected; 400.6 x 35,785 km about Earth |
+| `npm run e2e:rendezvous`, `e2e:mission`, `e2e:interplanetary`, `e2e:collision` (graphics card) | passed, with the shared start-up of the journeys |
+
+Not verified through the interface: the way home from other satellites (Io and Titan were flown by the test suite, Europa by script); a finite burn on the way home (test suite only).

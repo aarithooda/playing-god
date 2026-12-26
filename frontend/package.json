@@ -14,6 +14,7 @@
     "e2e:mission": "node e2e/mission.real-backend.e2e.mjs",
     "e2e:interplanetary": "node e2e/interplanetary.real-backend.e2e.mjs",
     "e2e:rendezvous": "node e2e/rendezvous.real-backend.e2e.mjs",
+    "e2e:homeward": "node e2e/homeward.real-backend.e2e.mjs",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test"
   },

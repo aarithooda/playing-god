@@ -140,6 +140,8 @@ export interface PlannedTrajectoryInput {
   aboutDestination: readonly RelativePoint[];
   /** Where the destination will be at the arrival, relative to the origin body. */
   destinationAtArrival: RelativePoint | null;
+  /** On the way home from a satellite: where that satellite will be at the departure, relative to the destination (null once it has left). */
+  originAtDeparture: { name: string; position: RelativePoint } | null;
   destinationName: string;
   /** Planned burns: where they happen (relative to `frameBodyId`) and what they are called. */
   nodes: readonly { label: string; frameBodyId: string; position: RelativePoint }[];

@@ -80,3 +80,19 @@ The branch is pull request #29, stacked on #28. Its checks passed on GitHub (bac
   gave the curve theory asks for, and showed something else: phasing orbits 5 km above the ground. There is a floor now.
 - "Advance to the burn (Closest approach…)": an observation was offered as a burn, for flybys too. Fixed.
 - Side by side, the two name tags were printed over each other, and the target had two. Fixed.
+
+## 2026-12-26 — Home again (D-076)
+
+- `homeward.py`: from a satellite back to the body it orbits. Earth is the natural destination of a spacecraft at the Moon. The scene marks where the Moon will be at the
+  departure, and the plan says why it waits.
+- The common parts of the planner for planets were taken out of it first (parking orbit, waiting, description of a plan), with its tests unchanged.
+- `npm run e2e:homeward` flies from a polar lunar orbit to 400 × 35,786 km about Earth through the interface. The start-up of the journeys is shared now.
+
+*What the closed forms and the flights showed:*
+- The first survey put the arrival 19 m/s too high: it used the mass of Earth and Moon together for the fall, where only Earth's counts.
+- The first flight with a finite burn ended 310 km below the ground. The plan had predicted exactly that, without a word. The same method had left every finite insertion at
+  Mars and at the Moon 5 to 50 km off its circle since it was written; the test only looked at the semi-major axis. All now end within 100 m.
+- From a cold start the solver failed for burns of over 20 minutes. Going there through stronger engines works down to 20 kN for 36 tonnes.
+- Mars to Earth after 385 days in a low parking orbit missed by 196 km: 4,700 revolutions amplify round-off. Designed near its window it arrives. That limit was known; the
+  test does it the intended way.
+- A launch window given for a flight to the Moon was ignored without a word. It is refused with a reason now.

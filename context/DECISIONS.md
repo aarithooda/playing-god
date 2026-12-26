@@ -752,3 +752,14 @@ Extends D-070, whose planner knew one geometry (a planet to its own moon).
 - **No arc below a third of the lower orbit's altitude.** The simulation has no air. The cheapest phasing orbits skimmed Earth at 5 to 70 km, which would
   teach something false. The fraction is a convention, not physics.
 - **A target must coast.** Where it will be after burns of its own is not known to the planner; that is said, not guessed.
+
+## D-076 — The way home; finite burns that end in the orbit asked for (2026-12-26)
+
+- **A return is planned as its own kind.** The arrival is a fall on an ellipse, which has no B-plane. The angular momentum about the planet takes its place as the
+  target of the shooting: it answers almost linearly to the burn, and stays defined when the first guess would hit the ground.
+- **Waiting instead of a plane change.** Out of a polar lunar orbit the way home lies in the orbit's plane twice a month. The planner takes the earliest departure
+  that is nearly the cheapest (5 m/s and 0.5 %), so an orbit that can leave now leaves now.
+- **A finite insertion is solved for the whole orbit**, not for its size alone. The old plans predicted the wrong orbit correctly and did not say that it was
+  not the one asked for. Radial thrust and timing are the missing unknowns; the engine already flew both.
+- **A plan says when it does not deliver** the orbit, or when a long burn costs over 5 % more than an instant one.
+- **Corrections on the way to a moon** were possible all along and only hidden. They are offered now.

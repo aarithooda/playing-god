@@ -58,9 +58,9 @@ export function missionStops(mission: MissionDto, nowS: number): MissionStop[] {
   return stops.map((s, i) => ({ ...s, state: mission.committed && s.timeS <= nowS ? "done" : i === next && !over ? "next" : "ahead" }));
 }
 
-/** Whether the spacecraft coasts towards another planet or another spacecraft now: the time in which its course can be checked and corrected. */
+/** Whether the spacecraft coasts towards its destination now: the time in which its course can be checked and corrected. */
 export function canCorrect(mission: MissionDto, nowS: number): boolean {
   const plan = mission.plan;
-  return plan !== null && plan.kind !== "satellite" && mission.committed && mission.status === "in_progress"
+  return plan !== null && mission.committed && mission.status === "in_progress"
     && nowS > plan.departure.cutoffS && nowS < (plan.insertion?.ignitionS ?? plan.arrival.epochS);
 }

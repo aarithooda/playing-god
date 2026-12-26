@@ -48,7 +48,7 @@ the simulated state, stop-on-contact. Reference and limits: [SPACE_MISSION_DESIG
    (`npm run e2e:interplanetary`); the 21-body preset works but is slow over a year of flight.
 3. ~~Transfers between planets, plane changes, corrections~~ DONE 2026-12-25 (D-073, D-074). Next, in order of value:
    a. ~~**Rendezvous** with another spacecraft~~ DONE 2026-12-26 (D-075). Docking is not modelled.
-   b. **Return leg**: from a moon to its planet, then home from another planet.
+   b. ~~**Return leg**: from a moon to its planet, then home from another planet~~ DONE 2026-12-26 (D-076).
    c. **Stages**: separate propulsion per stage; without it a real launch vehicle cannot be flown as one spacecraft.
    d. **Speed over long coasts** with moons: about 45 s per simulated year in the 21-body preset. A symplectic integrator between encounters
       would need its own validation.

@@ -54,6 +54,7 @@ Standing requirements from the owner that apply to all future work:
 | Launch-window survey; transfers between bodies of one primary; mid-course corrections | Implemented and verified (JPL 82-43; backend tests; `npm run e2e:interplanetary`) |
 | Orbit changes by goal (apsides, plane, inclination, escape); real vehicles | Implemented and verified against closed forms and published figures |
 | Rendezvous with another spacecraft | Implemented (D-075); no docking |
+| The way back from a satellite to the body it orbits | Implemented (D-076); no atmosphere on arrival |
 | Gravity assists, landing, docking, stages, low thrust, atmosphere, J2 | Not implemented; refused with a reason |
 | Tidal deformation, crater shapes | Not implemented |
 | Scientific Exploration pillar; AI Universe Assistant pillar | Not started |
@@ -264,8 +265,9 @@ time_budget_s, clock, names)` → `PlanResult(status ∈ ok | unsupported | no_s
 
 **Supported geometry, checked first:** a near-circular (`e < 0.02`), prograde parking orbit about a body P, well inside
 (`r < 0.5 d`) the orbit of the destination D, where D's parent is P. In short: **planet → one of its moons**. Anything else returns
-`unsupported` with a sentence saying why (moon → planet, eccentric parking orbit, pending nodes, no propellant). Two bodies that circle the
-same primary go to `interplanetary.py` (SPACE_MISSION_DESIGN.md §5.9): the same entry, result type and burn code, another method.
+`unsupported` with a sentence saying why (eccentric parking orbit, pending nodes, no propellant). Two bodies that circle the
+same primary go to `interplanetary.py` (SPACE_MISSION_DESIGN.md §5.9), the way back from a satellite to `homeward.py` (§5.14): the same entry
+(`interplanetary.design`), result type and burn code, another method.
 
 Steps:
 1. **Patched-conic first guess** (`aim`): a transfer ellipse from the parking radius whose apoapsis lies beyond the destination's
@@ -426,6 +428,8 @@ npm run typecheck && npm test && npm run build       # tsc, Vitest, production b
 npm run test:e2e                                     # Playwright with a stubbed API (starts Vite on :5178)
 npm run e2e:mission                                  # real backend :8014 + Vite :5186: the Earth-to-Moon journey
 npm run e2e:interplanetary                           # real backend :8015 + Vite :5187: Earth to Mars, with a correction
+npm run e2e:rendezvous                               # real backend :8016 + Vite :5188: meet another spacecraft
+npm run e2e:homeward                                 # real backend :8017 + Vite :5189: from a polar lunar orbit to Earth
 npm run e2e:collision                                # real backend :8012 + Vite :5184: a collision stops the simulation
 npm run e2e                                          # Experiment 01 journey
 ```
@@ -471,6 +475,7 @@ the commands one by one (they pass on Node 22).
 | Regression tests for the defects an independent review found | `tests/spaceflight/test_review_fixes.py` (91) |
 | Step-collapse guard | `tests/spaceflight/test_step_collapse.py` (8) |
 | Lambert, launch windows, transfers between planets, corrections | `tests/spaceflight/test_lambert.py`, `test_windows.py`, `test_interplanetary.py`; against JPL: `tests/validation/test_launch_windows.py` |
+| Rendezvous; the way back from a satellite, finite burns into orbit | `tests/spaceflight/test_rendezvous.py`, `test_homeward.py` |
 | Orbit changes by goal; vehicles | `tests/spaceflight/test_assist.py`, `test_api_design.py`, `test_vehicles.py` |
 | Scientific validation V1–V8 against independent references | `tests/validation/test_spaceflight_validation.py` (8) |
 | Shared helpers | `tests/spaceflight/helpers.py` (`earth_service`, `earth_moon_service`, `add_craft`, `node`, `rel`) |
@@ -500,7 +505,7 @@ an id or an ordering that depends on one.
 | Gravity-only model | No atmosphere or drag, no J2, no radiation pressure, no relativity, no tides. A low orbit never decays and its plane never precesses. |
 | Inclination reference | The simulation's x-y plane (ecliptic in presets), not a planet's equator. |
 | Earth–Moon preset has no Sun | Measured: the Sun moves a lunar arrival by about 317 km. A plan made there is a plan for that two-body universe. |
-| Two transfer geometries | Planet parking orbit → that planet's moon (no plane change, no correction), and between two bodies of one primary. No return leg, no gravity assist. Transfers faster than the fastest ellipse (about two days to the Moon) are refused. |
+| Three transfer geometries | Planet parking orbit → that planet's moon (no plane change), back from a moon to its planet, and between two bodies of one primary. No gravity assist. Transfers faster than the fastest ellipse (about two days to the Moon) are refused. |
 | Manoeuvre preview | Two-body about the reference body (labelled so in the UI); mission plans are N-body. |
 | Mission design in the full Solar System presets | 9 bodies: browser journey. 21 bodies: works, but a year of flight takes about 45 s. |
 | Collision outcomes | Provisional models (D-059), not independently reviewed; at most 8 fragments and 2 debris parcels per event. |
@@ -539,7 +544,7 @@ An agent continuing before step 1 is done should branch from the newest branch o
 the checkpoint nor the mission-design work.
 
 **Stacked on #27 since then:** pull request #28 (collision outcomes everywhere, persistence; D-072; tip `6d060b1`), and on top of it the
-branch `feature/space-mission-design` (D-073 to D-075), pull request #29. What each commit did: [DEVLOG.md](DEVLOG.md).
+branch `feature/space-mission-design` (D-073 to D-076), pull request #29. What each commit did: [DEVLOG.md](DEVLOG.md).
 
 ## 20. Before you modify a subsystem
 

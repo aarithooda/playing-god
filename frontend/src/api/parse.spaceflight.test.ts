@@ -174,6 +174,16 @@ describe("transfers between planets", () => {
     expect(() => parseMission({ ...real.rendezvous.planned, plan: { ...real.rendezvous.planned.plan, insertion: null } })).toThrow();
   });
 
+  it("reads the way home from a satellite: Earth has no sphere of influence where nothing is above it", () => {
+    const p = parseMission(real.homeward.planned).plan!;
+    if (p.kind !== "return") throw new Error("not read as a return");
+    expect([p.originBodyId, p.destinationBodyId]).toEqual(["body-moon", "body-earth"]);
+    expect(p.arrival.sphereOfInfluenceM).toBeNull();
+    expect(p.departure.sphereOfInfluenceM! / 1e6).toBeCloseTo(69.3, 0); // the Moon's, at its distance on 1 January 2000
+    expect(p.window).toBeNull();
+    expect(p.insertion!.deltaVMPerS + p.departure.deltaVMPerS).toBeCloseTo(p.totals.deltaVMPerS, 6);
+  });
+
   it("still reads a plan made before those fields existed as one to a satellite", () => {
     const { kind: _k, primaryBodyId: _p, window: _w, corrections: _c, ...old } = plan;
     const read = parseMission({ ...mission(), plan: old }).plan!;

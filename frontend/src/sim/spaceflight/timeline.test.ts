@@ -64,12 +64,13 @@ describe("the stops of a mission", () => {
     expect(milestones([flyingThere], [burn], name, mid).map((m) => m.label)).toEqual(["the arrival burn of Explorer 1", "the outcome of Chaser to Station"]);
   });
 
-  it("a course can be corrected only while coasting between planets", () => {
+  it("a course can be corrected only while coasting: between planets, and to a moon as well", () => {
     const mid = (p.departure.epochS + p.arrival.epochS) / 2;
     expect(canCorrect(underway, mid)).toBe(true);
     expect(canCorrect(underway, p.departure.ignitionS - 1)).toBe(false);
     expect(canCorrect(underway, p.insertion!.ignitionS + 1)).toBe(false);
     expect(canCorrect({ ...underway, status: "failed" }, mid)).toBe(false);
-    expect(canCorrect(mission({ committed: true, status: "in_progress", plan }), 100000)).toBe(false); // to the Moon: no corrections are offered
+    expect(canCorrect(mission({ committed: true, status: "in_progress", plan }), 100000)).toBe(true); // to the Moon
+    expect(canCorrect(mission({ committed: true, status: "in_progress", plan }), plan.arrival.epochS + 60)).toBe(false);
   });
 });

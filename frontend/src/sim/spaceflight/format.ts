@@ -11,6 +11,11 @@ export function formatLength(m: number | null | undefined): string {
   return `${(m / 1000).toLocaleString("en-US", { maximumFractionDigits: 0 })} km`;
 }
 
+/** How closely a search met its target. Below a millimetre the number says nothing about the flight. */
+export function formatResidual(m: number): string {
+  return Math.abs(m) < 1e-3 ? "less than 1 mm" : formatLength(m);
+}
+
 export function formatSpeed(mPerS: number | null | undefined): string {
   if (mPerS === null || mPerS === undefined || !Number.isFinite(mPerS)) return "—";
   const a = Math.abs(mPerS);

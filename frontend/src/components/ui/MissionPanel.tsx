@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import type { MissionCorrectionDto, MissionDto, MissionPlanRequestDto } from '../../api/types';
 import type { Calendar } from '../../sim/calendar';
-import { formatCountdown, formatLength, formatMass, formatSpan, formatSpeed, parseNumber } from '../../sim/spaceflight/format';
+import { formatCountdown, formatLength, formatMass, formatResidual, formatSpan, formatSpeed, parseNumber } from '../../sim/spaceflight/format';
 import { canCorrect, milestones, missionStops } from '../../sim/spaceflight/timeline';
 import type { SpaceflightApi } from '../../sim/spaceflight/useSpaceflight';
 import type { BodyView } from '../../sim/viewModel';
@@ -175,9 +175,14 @@ const MissionCard: React.FC<{
           </Facts>
           <p style={{ ...noteTextStyle, fontSize: 10.5, marginTop: 5 }}>
             Designed by flying {plan.model.trialFlights} trial trajectories on a copy of this universe ({plan.model.bodiesInFinalFlight} gravitating
-            bodies, {plan.model.burnModel} burns); {meetingPlan ? 'arrival point met' : 'periapsis found'} to {formatLength(plan.kind === 'rendezvous' ? plan.model.aimPointMissM : plan.model.periapsisResidualM)}. The two-body estimate ({plan.kind === 'satellite'
-              ? 'Hohmann ellipse, destination massless' : `one arc about ${meetingPlan ? 'the body both orbit' : 'the primary'}, one burn at each end`}) is shown for comparison only.
+            bodies, {plan.model.burnModel} burns); {meetingPlan ? 'arrival point met' : 'periapsis found'} to {formatResidual(plan.kind === 'rendezvous' ? plan.model.aimPointMissM : plan.model.periapsisResidualM)}. The two-body estimate ({plan.kind === 'satellite'
+              ? 'Hohmann ellipse, destination massless' : plan.kind === 'return' ? 'a hyperbola away from the satellite, then an ellipse down' : `one arc about ${meetingPlan ? 'the body both orbit' : 'the primary'}, one burn at each end`}) is shown for comparison only.
           </p>
+          {plan.kind === 'return' && plan.departure.epochS - plan.designedAtS > 86400 && nowS < plan.departure.ignitionS && (
+            <p data-testid="plan-wait" style={{ ...noteTextStyle, marginTop: 5 }}>
+              It waits until leaving costs least: {bodyName(plan.originBodyId)} moves on while the plane of this orbit keeps its direction, so the way to {bodyName(plan.destinationBodyId)} does not always lie in it.
+            </p>
+          )}
           {mission.planStale && mission.committed && <p role="status" style={{ ...noteTextStyle, color: theme.warn }}>The universe changed after this plan was made: it no longer predicts this flight.</p>}
         </div>
       )}
@@ -265,7 +270,7 @@ export const MissionPanel: React.FC<MissionPanelProps> = ({ api, bodies, nowS, s
   const [destinationId, setDestinationId] = useState('');
   const [chosenType, setType] = useState<'orbit' | 'flyby' | 'rendezvous'>('orbit');
   const [distance, setDistance] = useState('1000');
-  const [periapsisKm, setPeriapsisKm] = useState('100');
+  const [typedPeriapsisKm, setPeriapsisKm] = useState<string | null>(null);
   const [apoapsisKm, setApoapsisKm] = useState('');
   const [direction, setDirection] = useState<'prograde' | 'retrograde'>('prograde');
   const [toleranceKm, setToleranceKm] = useState('50');
@@ -277,9 +282,13 @@ export const MissionPanel: React.FC<MissionPanelProps> = ({ api, bodies, nowS, s
   const others = api.spacecraft.filter((c) => c.id !== craft?.id);
   const type = chosenType === 'rendezvous' && others.length === 0 ? 'orbit' : chosenType;
   const destinations = type === 'rendezvous' ? others : bodies.filter((b) => b.kind !== 'spacecraft' && b.id !== referenceId);
-  // the natural destination: a satellite of the body the craft orbits, or a spacecraft about the same body
+  // the natural destination: a satellite of the body the craft orbits, else the body that one orbits; or a spacecraft about the same body
+  const homeId = bodies.find((b) => b.id === referenceId)?.primaryId;
   const destination = destinations.find((b) => b.id === destinationId)
-    ?? destinations.find((b) => (type === 'rendezvous' ? b.spacecraft?.orbit?.referenceBodyId : b.primaryId) === referenceId) ?? destinations[0];
+    ?? destinations.find((b) => (type === 'rendezvous' ? b.spacecraft?.orbit?.referenceBodyId : b.primaryId) === referenceId)
+    ?? (type === 'rendezvous' ? undefined : destinations.find((b) => b.id === homeId)) ?? destinations[0];
+  // 100 km is a usual orbit about a moon, but would be inside Earth's air
+  const periapsisKm = typedPeriapsisKm ?? (homeId !== undefined && destination?.id === homeId ? '400' : '100');
   const rp = parseNumber(periapsisKm), ra = apoapsisKm.trim() === '' ? undefined : parseNumber(apoapsisKm), tol = parseNumber(toleranceKm);
   const keep = parseNumber(distance);
   const valid = craft !== undefined && destination !== undefined && (type === 'rendezvous' ? keep !== null && keep >= 50 && keep <= 1e5 : rp !== null && rp > 0 && ra !== null && (ra === undefined || ra >= rp) && tol !== null && tol > 0);
@@ -351,8 +360,8 @@ export const MissionPanel: React.FC<MissionPanelProps> = ({ api, bodies, nowS, s
           </div>
           <p style={{ ...noteTextStyle, fontSize: 10.5 }}>
             {type === 'rendezvous' ? `Both must orbit the same body. ${craft?.name ?? 'The spacecraft'} arrives on the target's own path, on the side it comes from, matches its speed, and must still be there one revolution later, within a fifth of the distance.`
-              : <>From a near-circular orbit about a body, a mission can go to one of its satellites (Earth to the Moon) or to a body that circles the same primary (Earth to Mars, Io
-            to Europa). Anything else is reported as unsupported, not approximated.</>}
+              : <>From a near-circular orbit about a body, a mission can go to one of its satellites (Earth to the Moon), back from a satellite to the body it circles (the Moon to Earth), or to
+            a body that circles the same primary (Earth to Mars, Io to Europa). Anything else is reported as unsupported, not approximated.</>}
           </p>
           <ErrorText>{error}</ErrorText>
           <div style={{ display: 'flex', gap: 6 }}>

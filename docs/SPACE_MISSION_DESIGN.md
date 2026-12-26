@@ -41,6 +41,8 @@ Open the **Missions** tool in the left rail. It has three sections: Spacecraft, 
    **Between planets** the time of departure decides the cost. "Find launch windows…" surveys it: departure date across, flight time up,
    colour for the cost, the best opportunities numbered. Choose one, "Advance to the window", create a spacecraft in the plane the
    departure needs, and design the transfer (sections 5.9 and 5.10).
+   **Home again:** from an orbit about the Moon, Earth is offered as the destination. The plan may wait some days for the right moment and says why
+   (section 5.14).
    **To another spacecraft** the objective is "Meet a spacecraft": say how far from it to stay, and by when to arrive. More time costs less
    (section 5.13).
 5. **Fly it.** "Commit plan" schedules the plan's burns as ordinary manoeuvre nodes. Press Play (or "Run the simulation"). The
@@ -68,6 +70,8 @@ backend/spaceflight/
   lambert.py      Lambert's problem: the orbit between two positions in a given time
   windows.py      launch-window survey: a grid of Lambert arcs between N-body positions, and its best opportunities
   interplanetary.py  transfer between two bodies of one primary (N-body shooting on the B-plane) and mid-course corrections
+  homeward.py     the way back from a satellite to the body it orbits
+  rendezvous.py   meeting another spacecraft: phasing survey, shooting, corrections
   assist.py       orbit changes by goal: the burns that lead to a requested orbit
   vehicles.py     real vehicles with sourced figures (vehicles_data.json)
   missions.py     mission state machine: judges a mission on the actual simulated state
@@ -196,8 +200,8 @@ They never switch gravity on or off.
 ### 5.6 Transfer to a moon (`planner.py`)
 Supported geometry, checked before any computation: the craft is in a near-circular (`e < 0.02`), prograde parking orbit about a
 body P, well inside (`r < 0.5 d`) the orbit of the destination D, and D's parent is P. In short: **planet → its moon** (Earth →
-Moon; Jupiter → Ganymede; ...). Two bodies that circle the same primary go to section 5.9. Anything else (moon → planet, to the body
-already being orbited, ...) returns `unsupported` with the reason.
+Moon; Jupiter → Ganymede; ...). Two bodies that circle the same primary go to section 5.9, the way back from a moon to
+section 5.14. Anything else (from one planet to a moon of another, to the body already being orbited, ...) returns `unsupported` with the reason.
 
 1. **Patched-conic estimate** (labelled as an estimate in the plan). A transfer ellipse from the parking radius whose apoapsis lies
    beyond the destination's distance by twice the wanted hyperbolic impact parameter (so the craft passes on the side that gives the
@@ -212,7 +216,7 @@ already being orbited, ...) returns `unsupported` with the reason.
 3. **Finite burns.** If the craft's engine makes the departure burn long, the delta-v and the apse line are corrected for gravity
    loss by re-flying with the finite burn until the same periapsis is reached.
 4. **Insertion.** At the predicted periapsis the retrograde delta-v is the difference between the arrival speed and the speed of the
-   target orbit at its periapsis (vis-viva about the destination). A flyby has no insertion; it has an observation node at periapsis.
+   target orbit at its periapsis (vis-viva about the destination). A finite burn is tuned further (section 5.15). A flyby has no insertion; it has an observation node at periapsis.
 5. **Prediction.** The whole plan is flown once more on the copy, for two revolutions of the target orbit, to record the predicted
    path and the predicted state before each burn. Those predicted states are what the simulation is later compared against.
 
@@ -280,7 +284,7 @@ Earth to Mars, or Io to Europa. The craft circles the origin on any bound orbit 
 4. **Arrival.** A retrograde burn at the predicted periapsis (circular or elliptical orbit), or none for a flyby. The plan is flown once
    more to predict the orbit and to sample the path, from the last parking revolution on.
 
-**Mid-course correction.** The same shooting starts from wherever the craft is. `POST .../correction` reports the miss without a burn and
+**Mid-course correction.** On the way to a planet, to a moon and home from one. The same shooting starts from wherever the craft is. `POST .../correction` reports the miss without a burn and
 the burn that removes it; below 1 mm/s it says that none is needed.
 
 ### 5.10 Launch windows (`windows.py`, `lambert.py`)
@@ -327,6 +331,30 @@ tolerance (a fifth of the distance by default). The second one is measured, not 
 **Refused, with the reason:** a target about another body, or one with burns ahead of it; an open orbit; no propulsion; more than 40
 revolutions; a distance too small for the size of the two. When the target schedules burns after the plan was made, a proposal goes out of
 date and a flight under way says so.
+
+### 5.14 The way back from a satellite (`homeward.py`)
+From an orbit about the Moon to Earth, from Io to Jupiter; and by the same rule from an orbit about Earth down towards the Sun.
+
+1. **When to leave.** The spacecraft must leave the satellite with an excess velocity that cancels most of the satellite's own, so that it falls on
+   an ellipse with the periapsis asked for. That velocity has a closed form for each departure and flight time, and so has the burn out of the
+   parking orbit (as in section 5.9). The survey covers one revolution of the satellite in 96 steps. The satellite goes round while the plane of
+   the parking orbit keeps its direction, so the way home lies in that plane twice per revolution, whatever its inclination. The earliest
+   departure within 5 m/s and 0.5 % of the cheapest is taken.
+2. **Shooting.** As between planets, but the arrival is an ellipse, not a hyperbola, so there is no B-plane. The three targets are two components of
+   the angular momentum about the planet (periapsis distance and plane) and the time of the periapsis. The first stage measures half-way, the last
+   at the planned periapsis.
+3. **Arrival.** A burn into the orbit asked for, in the plane of the satellite's orbit (prograde or retrograde), or a pass without a burn.
+
+A flight time may be given (up to 1.15 times the fall from rest at the satellite's distance). The periapsis must lie inside half the satellite's distance.
+Air is not modelled: a pass at 120 km is a pass at 120 km.
+
+### 5.15 Finite burns into orbit (`planner.capture_burn`)
+An instant burn at the periapsis needs only a size. A real one takes part of a revolution: it also turns the orbit and leaves it eccentric. Tuned for the
+semi-major axis alone, a 214 s burn at Mars ended in 348 × 452 km instead of 400 × 400, and one of 22 minutes at Earth 310 km below the
+ground. So three unknowns (delta-v along the track, delta-v along the radius, time) are solved for three conditions (size of the orbit, both components
+of its eccentricity) by Newton iterations on the N-body copy. A long burn is approached through a series of stronger engines. A solution that would dip
+below half the periapsis altitude on the way is rejected. The plan says so when the burn costs over 5 % more than an instant one, or cannot reach
+the orbit.
 
 ## 6. Collision policy
 
@@ -378,6 +406,12 @@ results, a separate Kepler propagator, and a fixed-step RK4 integrator that shar
 | V18 | Catching up on one 400 km orbit in 5 and 12 revolutions, from 40° behind, 40° ahead and 120° behind | Kepler's third law and vis-viva | cost of the phasing orbit | 3 % |
 | V19 | Rendezvous flown by the simulation, impulsive and finite, circular, inclined and elliptical targets | state vectors | at the requested distance within 5 m, a revolution after the arrival | 5 m |
 | V20 | The same about Europa at 100 km among 21 bodies, finite burns | the plan | 1000.0 m at the arrival, 1045 m a revolution later (planned: up to 1047 m); 0.01 m from the plan | reported (script check, not in the suite) |
+| V21 | Moon → Earth, 100 km lunar orbit → 400 km | two-body theory | departure 815.6 against 822.9 m/s, arrival 3083.3 against 3083.8 m/s, 5.10 against 4.98 days | 3 %; 1 %; 15 % |
+| V22 | The same out of a polar lunar orbit | the cost without a plane change | waits 6.3 days, then 821.9 m/s | 10 % |
+| V23 | Flown by the simulation: impulsive, finite, prograde, retrograde, pass at 120 km; Moon and back with one spacecraft | orbit recomputed from state vectors | within 5 km of the orbit asked for | 5 km |
+| V24 | Among 21 bodies: Moon → Earth, Io → Jupiter, Titan → Saturn | closest approach observed | as asked for | 2 km |
+| V25 | Finite insertion at Mars, 214 s | orbit elements after the burn | 400.0 × 400.0 km for 8 m/s more (before: 348 × 452) | 100 m |
+| V26 | A push of 2 to 5 m/s on the way to the Moon, corrected | orbit after the insertion | 100.0 × 100.0 km | 100 m |
 
 Reading these honestly:
 - V1–V4 and V6 show the propagation and the burn arithmetic agree with independent calculations to far better than any user-visible
@@ -401,7 +435,8 @@ suites (`frontend/src/sim/spaceflight/*.test.ts`, `src/api/parse.spaceflight.tes
 the whole workflow of section 1, recomputing the final lunar orbit from the state vectors the API returns; it then sends a spacecraft
 into the Earth and checks the halt. `frontend/e2e/interplanetary.real-backend.e2e.mjs` (`npm run e2e:interplanetary`) flies V13 and V14
 through the interface, from the launch-window chart to an orbit change about Mars, and `frontend/e2e/rendezvous.real-backend.e2e.mjs`
-(`npm run e2e:rendezvous`) flies V17 with a push off course and its correction. Counts and results of the last full run are in `docs/ENGINEERING_STATUS.md` §18.
+(`npm run e2e:rendezvous`) flies V17 with a push off course and its correction; `frontend/e2e/homeward.real-backend.e2e.mjs` (`npm run e2e:homeward`)
+flies home from a polar lunar orbit. Counts and results of the last full run are in `docs/ENGINEERING_STATUS.md` §18.
 
 ## 8. Assumptions and limitations
 
@@ -413,10 +448,10 @@ through the interface, from the launch-window chart to an orbit change about Mar
   spacecraft has a nominal radius of 5 m.
 - **Engine model:** constant thrust and specific impulse, instant start and stop, perfect pointing, no throttling, no staging, no
   ullage or boil-off, one engine. Impulsive burns ignore thrust.
-- **Transfer planner:** only the geometries of sections 5.6 and 5.9; one departure burn and one insertion burn. To a moon there is no plane
+- **Transfer planner:** only the geometries of sections 5.6, 5.9 and 5.14; one departure burn and one insertion burn. To a moon there is no plane
   change (the parking orbit should be in or near the destination's orbit plane: "match the plane of" does this; an inclined one is
-  handled only as far as a solution exists within the scan) and no mid-course correction. Between planets there are no gravity assists,
-  no deep-space manoeuvres and no transfers of more than one revolution. No free-return or low-energy transfers; no launch from the surface; no landing; no return leg.
+  handled only as far as a solution exists within the scan). Between planets there are no gravity assists,
+  no deep-space manoeuvres and no transfers of more than one revolution. No free-return or low-energy transfers; no launch from the surface; no landing.
 - **Rendezvous** (section 5.13): two burns and corrections, no attitude, no relative navigation, no docking. The target must coast.
 - **A long wait in the parking orbit** is flown, not skipped: the other bodies turn its plane, and it takes time to compute. Design a transfer
   between planets close to its window. In the 21-body preset the simulation needs about 45 s for a year without a spacecraft.

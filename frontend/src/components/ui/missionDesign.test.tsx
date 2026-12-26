@@ -277,6 +277,45 @@ describe("MissionPanel", () => {
     });
   });
 
+  describe("back from the Moon", () => {
+    const eagle = toBodyView(craft({ id: "craft-eagle", name: "Eagle", spacecraft: spacecraftBlock({ orbit: { ...leoOrbit, referenceBodyId: "body-moon", referenceBodyName: "Moon" } }) }));
+    const mars = toBodyView({ ...earth, id: "body-mars", name: "Mars" });
+    const home = { ...toBodyView(moon), primaryId: earth.id };
+
+    it("Earth is the natural destination, at an altitude that suits it; for a spacecraft at Earth it is still the Moon", async () => {
+      const api = fakeApi({ spacecraft: [eagle], missions: [] });
+      const bodies = [mars, toBodyView(earth), home, eagle];
+      const { unmount } = render(<MissionPanel api={api} bodies={bodies} nowS={0} selectedBodyId="craft-eagle" bodyName={name} disabled={false} halted={false} onPlay={() => {}} playing={false} onOpenWindows={() => {}} />);
+      fireEvent.click(screen.getByRole("button", { name: "New mission…" }));
+      expect((screen.getByLabelText("Destination") as HTMLSelectElement).value).toBe(earth.id);
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create mission" })); });
+      expect(api.createMission).toHaveBeenCalledWith({ name: "Eagle to Earth", spacecraftId: "craft-eagle", destinationBodyId: earth.id,
+        objective: { type: "orbit", periapsisAltitudeM: 400e3, direction: "prograde", toleranceM: 50e3 } });
+      unmount();
+      const probe = toBodyView(craft());
+      render(<MissionPanel api={fakeApi({ spacecraft: [probe], missions: [] })} bodies={[mars, toBodyView(earth), home, probe]} nowS={0} bodyName={name} disabled={false} halted={false} onPlay={() => {}} playing={false} onOpenWindows={() => {}} />);
+      fireEvent.click(screen.getByRole("button", { name: "New mission…" }));
+      expect((screen.getByLabelText("Destination") as HTMLSelectElement).value).toBe("body-moon");
+      expect((screen.getByLabelText(/Periapsis altitude/) as HTMLInputElement).value).toBe("100");
+    });
+  });
+
+  it("says why the way home waits, while it waits", () => {
+    const planned = parseMission(wire.homeward.planned), q = planned.plan!;
+    const card = (days: number, nowS = 0) => {
+      const departure = { ...q.departure, epochS: q.designedAtS + days * 86400, ignitionS: q.designedAtS + days * 86400 };
+      const { unmount } = render(<MissionPanel api={fakeApi({ missions: [{ ...planned, plan: { ...q, departure } }] })} bodies={[toBodyView(earth), toBodyView(moon)]} nowS={nowS} bodyName={name} disabled={false} halted={false} onPlay={() => {}} playing={false} onOpenWindows={() => {}} />);
+      const [said, note] = [screen.queryByTestId("plan-wait")?.textContent ?? null, screen.getByTestId("mission-plan").textContent!];
+      unmount();
+      return { said, note };
+    };
+    expect(card(3.4).said).toContain("waits until leaving costs least");
+    expect(card(0.1).said).toBeNull();
+    expect(card(3.4, 4 * 86400).said).toBeNull();
+    expect(card(0.1).note).toContain("periapsis found to less than 1 mm");
+    expect(card(0.1).note).toContain("an ellipse down");
+  });
+
   describe("to another spacecraft", () => {
     const planned = parseMission(wire.rendezvous.planned), flown = parseMission(wire.rendezvous.flown);
     const chaser = toBodyView(craft({ id: "craft-chaser", name: "Chaser" }));

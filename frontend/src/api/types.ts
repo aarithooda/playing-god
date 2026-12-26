@@ -812,21 +812,26 @@ interface MissionPlanBase {
     note: string; departureDeltaVMPerS: number; transferTimeS: number; hohmannTransferTimeS: number; hohmannDepartureDeltaVMPerS: number | null;
     insertionDeltaVMPerS: number | null;
   };
-  departure: { epochS: number; ignitionS: number; cutoffS: number; deltaVMPerS: number; mode: string; propellantKg: number; c3M2PerS2: number | null };
+  departure: {
+    epochS: number; ignitionS: number; cutoffS: number; deltaVMPerS: number; mode: string; propellantKg: number; c3M2PerS2: number | null;
+    /** Of the origin body; null where the planner does not say (a satellite transfer, a rendezvous). */
+    sphereOfInfluenceM: number | null;
+  };
   predictedOrbit: { bound: boolean; semiMajorAxisM: number | null; eccentricity: number | null; periodS: number | null; minAltitudeM: number; maxAltitudeM: number } | null;
   totals: { deltaVMPerS: number; propellantRequiredKg: number; propellantAvailableKg: number; deltaVAvailableMPerS: number; feasible: boolean };
   trajectoryEndS: number;
 }
 
 export interface TransferPlanDto extends MissionPlanBase {
-  /** "satellite": to a satellite of the body the spacecraft orbits. "interplanetary": between two bodies with the same primary. */
-  kind: "satellite" | "interplanetary";
+  /** "satellite": to a satellite of the body the spacecraft orbits. "return": from a satellite back to the body it orbits.
+   *  "interplanetary": between two bodies with the same primary. */
+  kind: "satellite" | "interplanetary" | "return";
   model: PlanModelDto & { periapsisResidualM: number };
   /** Interplanetary only: the body both ends orbit. */
   primaryBodyId: string | null;
   /** Interplanetary only: the launch window the plan was refined from. */
   window: TransferOpportunityDto | null;
-  arrival: { epochS: number; transferTimeS: number; periapsisRadiusM: number; periapsisAltitudeM: number; periapsisSpeedMPerS: number; direction: string; inclinationToDestinationOrbitDeg: number; hyperbolicExcessSpeedMPerS: number; sphereOfInfluenceM: number };
+  arrival: { epochS: number; transferTimeS: number; periapsisRadiusM: number; periapsisAltitudeM: number; periapsisSpeedMPerS: number; direction: string; inclinationToDestinationOrbitDeg: number; hyperbolicExcessSpeedMPerS: number; /** null: the destination orbits nothing, so it has none. */ sphereOfInfluenceM: number | null };
   insertion: MissionInsertionDto | null;
 }
 

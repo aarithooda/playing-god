@@ -427,6 +427,7 @@ function parseMissionPlan(v: unknown): MissionPlanDto {
     departure: {
       ...nums(dep, "plan.departure", ["epochS", "ignitionS", "cutoffS", "deltaVMPerS", "propellantKg"] as const), mode: str(dep.mode, "plan.departure.mode"),
       c3M2PerS2: optNum(dep.c3M2PerS2, "plan.departure.c3M2PerS2"),
+      sphereOfInfluenceM: optNum(dep.sphereOfInfluenceM, "plan.departure.sphereOfInfluenceM"),
     },
     predictedOrbit,
     totals: {
@@ -449,13 +450,14 @@ function parseMissionPlan(v: unknown): MissionPlanDto {
   }
   return {
     ...common,
-    kind: o.kind === "interplanetary" ? "interplanetary" : "satellite",
+    kind: o.kind === "interplanetary" || o.kind === "return" ? o.kind : "satellite",
     model: { ...flown, periapsisResidualM: num(model.periapsisResidualM, "plan.model.periapsisResidualM") },
     primaryBodyId: optStr(o.primaryBodyId, "plan.primaryBodyId"),
     window: o.window === null || o.window === undefined ? null : parseOpportunity(o.window, "plan.window"),
     arrival: {
       ...nums(arr, "plan.arrival", ["epochS", "transferTimeS", "periapsisRadiusM", "periapsisAltitudeM", "periapsisSpeedMPerS",
-        "inclinationToDestinationOrbitDeg", "hyperbolicExcessSpeedMPerS", "sphereOfInfluenceM"] as const),
+        "inclinationToDestinationOrbitDeg", "hyperbolicExcessSpeedMPerS"] as const),
+      sphereOfInfluenceM: optNum(arr.sphereOfInfluenceM, "plan.arrival.sphereOfInfluenceM"),
       direction: str(arr.direction, "plan.arrival.direction"),
     },
     insertion,
