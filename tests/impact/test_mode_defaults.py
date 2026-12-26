@@ -6,6 +6,9 @@ the Orbit Lab runs, and every engine derived from one. A body without a chosen m
 A sandbox can ask for `stop-on-contact`; `legacy-merge` exists only when named in code. A contact with a spacecraft always stops the
 simulation (tests/spaceflight/test_collision_stop.py).
 """
+import uuid
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -107,6 +110,22 @@ def test_a_sandbox_pair_collides_the_same_with_an_assumed_and_a_chosen_material(
         reference.add_body(body(name, x, vx, "silicate-rock"))
     reference.step(150.0)
     assert reference.events()[0].outcome == event.outcome
+
+
+def test_a_lopsided_first_draw_of_the_fragments_does_not_turn_a_disruption_into_a_merge(monkeypatch):
+    """The ids seed where the fragments start. With these two the first ring was too lopsided to close the momentum, and a 10 km/s head-on hit ended as
+    a perfect merge: one pair in a few hundred, whatever its energy."""
+    ids = iter(["2c3484b6e549", "9b2ccff98414"])
+    with monkeypatch.context() as m:
+        m.setattr(uuid, "uuid4", lambda: SimpleNamespace(hex=next(ids) + "0" * 20))
+        engine = SimulationService()
+        for name, x, vx in (("a", 0.0, 0.0), ("b", 1.0e6, -1.0e4)):
+            engine.add_body(body(name, x, vx, "silicate-rock"))
+    assert [b.id for b in engine.snapshot().bodies] == ["body-2c3484b6e549", "body-9b2ccff98414"]
+    engine.step(150.0)
+    (event,) = engine.events()
+    assert event.outcome == "super_catastrophic_disruption" and "model_failed_fallback" not in event.warnings
+    assert abs(event.massResidualRel) < 1e-12 and abs(event.momentumResidualRel) < 1e-9
 
 
 def _post_pair(client, material):
