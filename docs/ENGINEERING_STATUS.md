@@ -452,3 +452,27 @@ Decisions D-079 and D-080, reference in SPACE_MISSION_DESIGN.md §5.17. Same mac
 | Head-on collisions of equal bodies at 10 km/s with random ids | 4 merged by mistake of about 1,815 before the fix; none of 1,359 after it. The pair whose ids are in the test merged every time and does no longer |
 
 The first full run of this work had two failures. One was a step that ran into its ten seconds of wall-clock time while other scripts were running. The other was the fault of D-080.
+
+## 23. Flattened planets and air (2026-12-26)
+
+Decision D-081, reference in SPACE_MISSION_DESIGN.md §5.18. Same machine as §17.
+
+| Check | Result |
+|---|---|
+| Backend suite (six parts at once), then the three timing tests | 2091 and 3 passed |
+| Nine errors put into the forces and their bounds on purpose (wrong sign, no wind, axis upright, bounds too small, planner without the forces, …) | each makes at least one test fail |
+| `tsc`, Vitest (86 files), build | clean; 896 passed; OK |
+| Playwright, stubbed API, one worker | 21 passed |
+| `npm run e2e:satellites` (new, graphics card) | all passed |
+| `e2e:gravity-assist`, `e2e:interplanetary`, `e2e:homeward`, `e2e:rendezvous`, `e2e:mission`, `e2e:apollo`, `e2e:collision`, `e2e` | all passed. The first of them had failed before: its trim took 0.119 m/s where the journey allowed 0.1 |
+| Ten days in a low orbit, among 9 and 21 bodies | 0.2 and 0.5 s without the forces, 2.0 and 2.4 s with both |
+| By script, both forces on: to the Moon among 21 bodies, home from it, rendezvous, Mars, Mercury past Venus | all completed; 0.05 to 49 m from their plans; designed in up to 9 s |
+
+The satellite journey first passed with one step refused after ten seconds (HTTP 503). Following it up found two faults of the new code, both fixed before it was published:
+a light spacecraft floating to the ground took more than a minute to compute, and the touch-down was looked for along a path without air. In one of six runs the first click of
+that journey timed out for a reason that was not found; the page still waited for its typefaces from the network then. It has not happened since they are served locally.
+
+**The trim behind a flyby** (§22) was measured again for that failure. Old and new code give the same trims to the last bit. Over 160 flights to Mercury, stepped differently, it
+takes 0.026 m/s in the median and 0.147 at most, 12.6 m/s per metre of error at the departure to within 0.01 m/s; the eight flights with the largest trims were flown on, and all reached
+their orbit. The error comes from the last digit of the positions (30 µm at 1 AU): with the origin at Earth, the scatter after a day in a low orbit falls from 2.0 mm to
+0.0004 mm. The journey now compares the trim with the error it corrects.

@@ -53,7 +53,7 @@ the simulated state, stop-on-contact. Reference and limits: [SPACE_MISSION_DESIG
    d. ~~**Speed over long coasts** with moons~~ DONE 2026-12-26 (D-078): 13 s per simulated year of flight between planets, 46 s before. A universe without a spacecraft
       keeps its validated chunks and takes 40 s.
    e. ~~**Gravity assists**~~ DONE 2026-12-26 (D-079): one flyby per flight. Tours of several bodies are not modelled.
-   f. J2 and drag as optional models.
+   f. ~~J2 and drag as optional models~~ DONE 2026-12-26 (D-081), for spacecraft. Next would be the air of Mars and Venus (a sourced table is needed) and aerobraking on it.
 
 ## Then (in order)
 Performance (bundle splitting, >64-body frame pacing, 200+-body step latency under load); long-horizon integrator accuracy and energy-drift study;

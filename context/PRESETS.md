@@ -91,4 +91,4 @@ Tests: `tests/spaceflight/test_missions.py`, `tests/validation/test_spaceflight_
 - **Collision mode:** `stop-on-contact`, like every preset and every universe since D-071 (until then the other presets merged bodies on contact). History: grid mode, 180 s, so a low orbit is recorded as a curve.
 - **Not included, and what it costs:** no Sun and no other planet. Measured (validation V8): the same translunar departure flown with
   the Sun present arrives about 300 km away from where it does here. A plan made in this preset is a plan for this two-body universe.
-  No J2, no atmosphere. Orbital inclinations are measured from the ecliptic.
+  J2 and the air act on spacecraft only when switched on (D-081). Orbital inclinations are measured from the ecliptic unless the equator is chosen.

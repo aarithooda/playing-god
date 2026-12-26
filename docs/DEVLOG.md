@@ -146,3 +146,31 @@ The branch is pull request #29, stacked on #28. Its checks passed on GitHub (bac
 
 *Learnt:*
 - A test that fails once and passes twice is a measurement of how rare something is, not of whether it is there.
+
+## 2026-12-26 — Flattened planets and air (D-081)
+
+- Two switches in the Missions panel, off at first: the planets' bulge and the air of the Earth. They act on spacecraft, in the flight and in every design. The
+  inspector says how fast an orbit turns and how much height it loses; a new orbit can be given from the planet's equator, so a sun-synchronous one can be asked for.
+- `environment.py` with the figures of the eight planets and the density table, each with its source. The contact search learnt what both forces can do to an orbit.
+- The typefaces come with the application. The page asked Google's server for them before, and waited for it.
+- `npm run e2e:satellites`: Landsat's plane keeps pace with the Sun, a low satellite sinks, a large sail brings it down.
+
+*Went wrong:*
+- The first version of the force cost 90 millionths of a second a call, eleven seconds for ten days in a low orbit. Reading every number through REBOUND's Python objects was
+  the slow part. One view of the memory of all particles, and leaving out planets whose bulge is not felt, brought it to between one and two seconds.
+- The browser journey first said that Landsat had sunk by ten kilometres in five days. It had not: with a bulge the long axis swings by that much within each revolution. The journey
+  now takes the size from the energy with the bulge's share: one metre. Its first attempt at that had the axis of the Earth tilted the wrong way.
+- The browser journey passed, but the server had answered one step with "took too long". A large sail near the ground needs steps of a tenth of a second; with 100 kg behind 100 m² a step
+  of a thousand seconds was not done after a minute. Drag has an upper limit now. While checking that against an integration of my own, a second fault turned up: a falling spacecraft could stop
+  half a kilometre below the ground. The engine went back to the touch as if there were no air, and took every other satellite along on the wrong way.
+- The journey to Mercury failed once: its trim was 0.119 m/s, and the journey allowed 0.1. Old and new code give the same trims to the last bit, so the new forces were not it. The
+  limit was a guess from a few flights; over 160 flights 4 exceed it, and all of the eight largest still arrive. My reason for the trim was wrong as well: not the clock but the last
+  digit of the positions, 30 µm at 1 AU. With the origin moved to Earth the scatter after a day falls from 2 mm to 0.0004 mm. The journey now compares the trim with its cause.
+- The inspector gave a height lost per revolution for a spacecraft that was already falling. There is no next revolution; it says nothing now.
+- The first text for the decision record said that moons would follow their ephemerides less well with the force. The opposite is true. The reason to leave them alone is that it
+  would have to be validated again.
+
+*Learnt:*
+- A limit in a test needs a reason, not a margin over the first value seen. And an explanation is a hypothesis until something has been measured that could have refuted it.
+- "Passed, but one request failed" is a failure. Everything the second fault needed to be found followed from not waving the first one through.
+- Two numbers everybody can look up were worth more than ten of my own: the plane of the space station's orbit turns five degrees a day, and it sinks two kilometres a month.

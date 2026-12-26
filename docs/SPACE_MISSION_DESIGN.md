@@ -5,13 +5,14 @@ from classical elements, manoeuvres that change the simulated state, and mission
 judged on what the simulation actually did.
 
 This document is the reference for the feature: how to use it, how it is built, the physics and its assumptions, what was verified
-and to what tolerance, and what is not implemented. Decision records: D-070 and D-073 to D-080 in [`context/DECISIONS.md`](../context/DECISIONS.md).
+and to what tolerance, and what is not implemented. Decision records: D-070 and D-073 to D-081 in [`context/DECISIONS.md`](../context/DECISIONS.md).
 Endpoint contract: the "Space Mission Design" section of [`context/API_CONTRACT.md`](../context/API_CONTRACT.md).
 
 **Maturity.** Implemented and verified for the cases listed in section 7. Supported are flights from a planet to its own
 moon (section 5.6) and back (5.14), and between two bodies that circle the same primary, directly (5.9) or past a third one (5.17);
 everything else is refused with a reason rather than approximated. The simulation is point-mass
-Newtonian gravity: no atmosphere, no oblateness (J2), no solar radiation pressure, no attitude dynamics.
+Newtonian gravity. Flattened planets (J2) and the air of the Earth can be switched on for spacecraft (5.18). No solar radiation pressure, no attitude
+dynamics.
 
 ## 1. Using it
 
@@ -21,7 +22,7 @@ Open the **Missions** tool in the left rail. It has three sections: Spacecraft, 
    with its source) or from your own dry mass, propellant, thrust and specific impulse, and says at once what they can do: delta-v,
    burn time, thrust to weight, and the propellant a chosen transfer needs. It is placed by position and velocity, or by an orbit about a
    body of the universe: periapsis altitude (or semi-major axis), eccentricity, inclination, longitude of the ascending node,
-   argument of periapsis and true anomaly, or "match the plane of" another body (useful for a lunar transfer: the parking orbit is
+   argument of periapsis and true anomaly, with the angles measured from the ecliptic or from the planet's equator, or "match the plane of" another body (useful for a lunar transfer: the parking orbit is
    placed in the Moon's orbit plane). **Stages** can be added below it, from a real upper stage or your own figures; the form says what each
    adds (section 5.16). The form shows a **preview computed by the backend** (speed, period, periapsis and apoapsis
    altitudes, warnings such as "periapsis is below the surface") before anything is created.
@@ -55,6 +56,9 @@ Open the **Missions** tool in the left rail. It has three sections: Spacecraft, 
    difference between the plan and the simulation at each burn. The card shows the course in dates and what comes next; "Advance to the
    insertion burn" runs the simulation there. Between planets, "Check the course" says how far the flight will pass from its aim
    point, and schedules a correction if one is needed.
+
+**Finer forces**, below the list of spacecraft, switches on flattened planets and air resistance (section 5.18). Both are off at first. With them a
+low orbit turns and sinks as it does in reality, the inspector says how fast, and flights are designed with them.
 
 The preset **Earth and Moon: mission design** (Universes drawer) is the reference scenario: Earth and the Moon at J2000.0 from
 archived JPL Horizons data. As in every universe, a collision of a spacecraft stops it (section 6).
@@ -127,7 +131,8 @@ prop, `spaceflight` (types in `frontend/src/render/contract.ts`).
   (`...Deg`). `g0 = 9.80665 m/s²` (exact, by definition). `G = 6.67430e-11` (the simulation's value).
 - **Frame:** the simulation's one inertial, right-handed Cartesian frame. Orbital elements are measured from its **x-y plane and x
   axis**. In the J2000 presets that plane is the **ecliptic**, not a planet's equator: an "inclination 51.6°" orbit about Earth is
-  inclined to the ecliptic. The UI says so next to the field.
+  inclined to the ecliptic. The UI says so next to the field. For the eight planets inclination and node can be given from the **equator** instead
+  (`anglesFrom: "equator"`); the node is then counted eastward from where the equator goes down through the x-y plane, for Earth the vernal equinox.
 - **Elements:** semi-major axis `a` (negative for a hyperbola), eccentricity `e`, inclination `i` ∈ [0, π], longitude of the
   ascending node `Ω`, argument of periapsis `ω`, true anomaly `ν`. Singular cases follow Vallado's conventions: equatorial orbit
   `Ω = 0` and `ω` measured from x; circular orbit `ω = 0` and `ν` measured from the node (or from x if also equatorial). Exactly
@@ -146,7 +151,8 @@ Routes (all under `/api/v1/universes/{id}`; mutations take the usual `?activatio
 | `POST /spacecraft` | create (orbit from elements, or a state vector) → 201 `{body, warnings}` |
 | `POST /spacecraft/orbit-preview` | what an orbit or a state vector would give, and what the propulsion can do; creates nothing |
 | `GET /api/v1/catalogue/vehicles` (not under a universe) | real vehicles with sources |
-| `PATCH /spacecraft/{craftId}` | dry mass, propellant, thrust, specific impulse (of the spacecraft itself, not of its stages) |
+| `PATCH /spacecraft/{craftId}` | dry mass, propellant, thrust, specific impulse (of the spacecraft itself, not of its stages), drag area and coefficient |
+| `GET` · `PATCH /spacecraft-forces` | whether flattening and drag act on spacecraft, and on which bodies they are known |
 | `POST /spacecraft/{craftId}/separate` | drop the stage that burns next, with what is in it |
 | `POST /spacecraft/{craftId}/maneuvers` | schedule a manoeuvre node → 201 |
 | `POST /spacecraft/{craftId}/maneuvers/preview` | the orbit after a manoeuvre (two-body about the reference body); changes nothing |
@@ -158,7 +164,7 @@ Routes (all under `/api/v1/universes/{id}`; mutations take the usual `?activatio
 | `POST /missions/{id}/correction` | how far the flight passes from its aim point, and the burn that corrects it; schedules it only with `execute` |
 | `GET /missions/{id}/trajectory` | the planned path (samples relative to origin and destination) |
 
-`SimulationState` gains two optional keys, absent when there is nothing to say: `spaceflight` (`maneuvers`, `missions`) and `halt`.
+`SimulationState` gains two optional keys, absent when there is nothing to say: `spaceflight` (`maneuvers`, `missions`, `forces`) and `halt`.
 Events gain `maneuver` (a node executed or failed), `separation` (a stage left) and `contact` (the simulation stopped at a collision). A step that stops at a
 contact carries the warning `collision_stopped`. Error codes are listed in `context/API_CONTRACT.md`.
 
@@ -394,14 +400,43 @@ Bodies past which the flight would take many times as long as the direct one are
 **Design.** The two-body route is flown with the gravity of every body, on two levels. The first aims at a point beside the flyby body, like any transfer. The
 second moves that point until the destination is met. The arrival time follows from the flight.
 
-**The trim.** A flyby magnifies whatever is wrong before it, a thousand times and more. The clock's last digit at the departure is a millimetre in a low orbit; it
-became 112 km at Mercury. So every such plan has a node some way behind the flyby without a burn of its own. When it is due, the engine compares the actual state
-with the planned one and makes the small burn that leads back (`lambert.steer`). In the flights tried it stayed below 0.03 m/s. Above 5 m/s it does nothing and says that
-the course has to be checked: then something else is wrong, and it is for the user to decide.
+**The trim.** A flyby magnifies whatever is wrong before it, a thousand times and more. Positions at 1 AU from the origin end at 30 µm. A day in a
+low orbit makes a few millimetres of that, and one of them became 112 km at Mercury. So every such plan has a node some way behind the flyby without a burn of its own.
+When it is due, the engine compares the actual state with the planned one and makes the small burn that leads back (`lambert.steer`). On the way to Mercury that takes
+12.6 m/s per metre of error at the departure. Over 160 flights, placed a day before they leave and stepped differently, half stayed below 0.026 m/s; the largest took
+0.147 m/s. Above 5 m/s it does nothing and says that the course has to be checked: then something else is wrong, and it is for the user to decide.
 
 **Moons on long flights.** Following Io for fourteen years is what takes long. The flight begins with the moons elsewhere merged into their planets, but keeps
 those of the body it leaves: without the Moon, Earth is 4,700 km away from where it is. Near the flyby it goes on among all moons, whose motion was computed once.
 Behind it, only the destination's are followed. A moon that circles too often even for that is merged, and the plan names it.
+
+### 5.18 Flattened planets and air (`environment.py`)
+Two forces beyond the gravity of points, each off until it is switched on. They act on **spacecraft only**; planets and moons move as before, and so does every
+universe without a spacecraft, to the last bit.
+
+**Flattening.** The first term of the planet's bulge, `J2`, exact at every step and not averaged:
+`a = 1.5 J2 mu R² / r⁴ · ((5 s² − 1) r̂ − 2 s p̂)`, with the pole `p̂` and `s = r̂ · p̂`. It turns the plane of an orbit and its long axis:
+`dΩ/dt = −1.5 n J2 (R/p)² cos i`, `dω/dt = 0.75 n J2 (R/p)² (5 cos² i − 1)`. The inspector and the preview of a new orbit show these two rates. J2, equatorial
+radius, pole and rotation of the eight planets are those of the NASA planetary fact sheets. The Moon has none: its sheet lists no pole, and its other terms are as
+large as J2.
+
+**Air.** `a = −½ ρ (C_d A / m) |u| u`, with `u` relative to air that turns with the planet, and the density of the US Standard Atmosphere 1976 up to 1,000 km,
+interpolated in its logarithm. Only the Earth has one here; no table of the same standing was found for Venus and Mars, and the interface says that none is known.
+Area and coefficient belong to the spacecraft (10 m² and 2.2 unless given). The real density above 200 km changes several times over with the activity of the Sun.
+
+Drag takes away at most a tenth of the speed through the air per second. Only a body that has already lost its orbital speed meets this limit; without it a light one
+would float down in millions of tiny steps. So nothing falls slower than 98 m/s: what a parachute or a large sail does near the ground is not modelled. The moment of touch-down is
+found by going back along the way it came, with the same forces.
+
+**Only real planets.** A body has these properties if it is one of the eight planets with the mass and radius of the real one, within 2 %. Edited or merged it is a
+point again.
+
+**Missions** are designed with the forces the flight will feel: transfers, orbit changes, rendezvous, corrections. Switching a force makes existing plans stale. With
+flattening the apsides swing by some kilometres within each revolution, so an orbit reached as planned can read 387 × 413 km a little later.
+
+**The search for contacts** (5.8) stops the integrator as rarely as before. Flattening moves an orbit outside the shell between its apsides by at most 3.0 (below) and
+4.3 ((1+e)/(1−e))² (above) units of `J2 R² / r_p`, measured on 1,900 orbits up to e = 0.8; the shells are widened by 6 and 9. Drag counts as a disturbance that
+grows as the orbit sinks.
 
 ## 6. Collision policy
 
@@ -464,8 +499,16 @@ results, a separate Kepler propagator, and a fixed-step RK4 integrator that shar
 | V29 | Apollo spacecraft on an S-IVB from 185 km to lunar orbit at 110 km, finite burns, stage dropped after the departure; and home, past Earth at 120 km | rocket equation from the published figures; positions from state vectors | 3,154 m/s in 327 s and 819 m/s in 239 s, propellant and duration as the equation says; 110.0 km above the Moon; home with 799 of the 2,060 m/s left, 120.0 km above Earth at 10.99 km/s | 1e-6; 20 km; 5 km |
 | V30 | A departure that empties the first stage and ends on the second; a stage that is kept and brakes first; a correction, a rendezvous and an orbit change on stages | the plan; orbit from state vectors | as planned | 2 km for the orbits; 1 m impulsive and 50 m finite against the plan |
 | V31 | Three flybys that took place, found from their dates alone | distance from the centre at the closest approach: Mariner 10 at Venus 11,820 km (5,768 km above the surface); Voyager 1 and 2 at Jupiter 348,890 and about 722,000 km | 11,791 km; 338,756 and 694,801 km | 1 %; 5 % |
-| V32 | Earth → Venus → Mercury, flown by the simulation | state vectors at Venus and in the final orbit | Venus at 1,718.7 km, as planned; perihelion 0.629 AU before it and 0.408 AU behind it; trim 0.026 m/s; orbit 399.7 × 400.4 km. The survey has it 1.811 km/s cheaper than the direct way | 2 km at Venus; 50 km in orbit |
+| V32 | Earth → Venus → Mercury, flown by the simulation | state vectors at Venus and in the final orbit | Venus at 1,718.7 km, as planned; perihelion 0.629 AU before it and 0.408 AU behind it; trim 0.026 m/s in that run (up to 0.147 in 160 others, section 5.17); orbit 399.7 × 400.4 km. The survey has it 1.811 km/s cheaper than the direct way | 2 km at Venus; 50 km in orbit |
 | V33 | Among 21 bodies: Earth → Jupiter → Saturn (14 years) and → Uranus (20 years) | the plan | both arrive; 6.6 and 4.7 km from the plan at the closest approach; trims below 0.001 m/s | reported (script); the suite flies the first until behind Jupiter |
+| V34 | Orbits about a flattened Earth for three days: 51.64° at 420 km; 98.2° at 712 km; 90° | `dΩ/dt` above; the station's known −5° a day; the Sun's 0.9856° a day | −4.978 (theory −4.965), +0.988 (+0.985) and 0.000° a day | 1 %; 2 % against the known figures |
+| V35 | The long axis of an orbit with e = 0.5 over 40 revolutions, at 28.5°, 63.435° and 80° | `dω/dt` above | 12.56 (12.45), −0.02 (0) and −3.64° (−3.69°) | 2 % or 0.05° |
+| V36 | Energy with the bulge's potential, 23 hours about Saturn | conserved | conserved | 1e-10; that of a point alone varies by more than 1e-3 |
+| V37 | A polar circle at 300 km with drag, ten revolutions | `Δa = −2π (C_d A/m) ρ a²` per revolution, with the growing density | 1,196 m (theory 1,194) | 1 % |
+| V38 | 420 t with 1,600 m² at 415 km, like the space station | it is known to sink by about 2 km a month | 2.3 km a month | 0.7 to 6 km |
+| V39 | Poles of the planets against the planes of their orbits in the preset, two independent sources | published obliquities | agree | 0.12° |
+| V40 | Missions with both forces on: to the Moon with impulsive and finite burns, orbit change | the plan | 0.25 and 3.1 m from it; orbits 100.0 × 100.0 and 100.0 × 100.1 km. Planned without them, the same flight misses its points by more than 10 km | 50 m; 300 m for the apsides |
+| V41 | Entry from 130 km until the ground, two light craft (0.59 and 220 m²/kg), against an integration of our own in steps of 0.2 s | Runge-Kutta 4, written separately | within 35 m on the way, touch-down within 0.2 s; the same to 1e-4 s for steps of 10, 50 and 200 s | reported (script); the suite checks the touch-down for four step sizes |
 
 Reading these honestly:
 - V1–V4 and V6 show the propagation and the burn arithmetic agree with independent calculations to far better than any user-visible
@@ -493,14 +536,16 @@ into the Earth and checks the halt. `frontend/e2e/interplanetary.real-backend.e2
 through the interface, from the launch-window chart to an orbit change about Mars, and `frontend/e2e/rendezvous.real-backend.e2e.mjs`
 (`npm run e2e:rendezvous`) flies V17 with a push off course and its correction; `frontend/e2e/homeward.real-backend.e2e.mjs` (`npm run e2e:homeward`)
 flies home from a polar lunar orbit; `frontend/e2e/apollo.real-backend.e2e.mjs` (`npm run e2e:apollo`) flies V29; `frontend/e2e/gravity-assist.real-backend.e2e.mjs`
-(`npm run e2e:gravity-assist`) flies V32. Counts and results of the last full run are in `docs/ENGINEERING_STATUS.md` §22.
+(`npm run e2e:gravity-assist`) flies V32; `frontend/e2e/satellites.real-backend.e2e.mjs` (`npm run e2e:satellites`) switches the finer forces on and follows a
+sun-synchronous satellite, one that sinks and one that comes down. Counts and results of the last full run are in `docs/ENGINEERING_STATUS.md` §23.
 
 ## 8. Assumptions and limitations
 
-- **Gravity only, point masses.** No atmosphere or drag (a 200 km orbit never decays), no J2 (no nodal regression: a real 51.6°
-  orbit's plane precesses about 5° per day; here it does not), no solar radiation pressure, no relativity, no tides.
-- **The reference plane is the simulation's x-y plane** (the ecliptic in the presets), not the central body's equator. Bodies have no
-  spin axis in this model, so "equatorial" and "polar" orbits in the planetary sense cannot be specified.
+- **Gravity of points**, unless flattening and drag are switched on (5.18). Then still: no higher harmonics (no J3, no J22, so no geostationary drift and no frozen
+  orbits), no bulge of the Moon, no air of Venus, Mars or Titan, no effect of the Sun on the air, no lift, no heating and no break-up: what comes down reaches the
+  ground whole, at its falling speed. Never: solar radiation pressure, relativity, tides.
+- **The reference plane is the simulation's x-y plane** (the ecliptic in the presets) unless the equator is chosen, which is known for the eight planets only. The poles
+  are fixed in the directions of J2000.0.
 - **Surfaces are spheres** of the body's radius; "impact" means the centre-to-centre distance reached the sum of the radii. A
   spacecraft has a nominal radius of 5 m.
 - **Engine model:** constant thrust and specific impulse, instant start and stop, perfect pointing, no throttling, no
@@ -547,7 +592,7 @@ all were reachable through the API.
 
 ## 9. Not implemented
 
-More than one flyby, burns at a flyby, and other transfer geometries; atmospheric flight, aerobraking and re-entry; J2 and other perturbation models;
+More than one flyby, burns at a flyby, and other transfer geometries; lift, aerobraking as a planned manoeuvre and heating at re-entry; gravity harmonics beyond J2;
 low-thrust (spiral) trajectory design; attitude dynamics; boosters and other engines that burn side by side; launch; constellation tools; landing and surface
 operations; docking; corrections made without being asked for (but for the trim behind a flyby, section 5.17). Asking for any transfer outside the
 supported geometry returns `unsupported`; none of these is approximated silently.

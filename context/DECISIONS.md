@@ -796,7 +796,7 @@ Extends D-070, whose planner knew one geometry (a planet to its own moon).
 
 - **The flyby makes no burn.** Real missions seldom burn there, and without one the arrival date follows from the other two: a search over two dates, not three.
 - **Every survey shows the direct way too.** For Mars, Venus and Jupiter nothing beats it, and the answer says so. Past Venus, Mercury costs 1.8 km/s less.
-- **The plan contains a trim it does not size.** A flyby turns the clock's last digit into a hundred kilometres. The alternatives were a mission that fails
+- **The plan contains a trim it does not size.** A flyby turns the last digit of a position into a hundred kilometres. The alternatives were a mission that fails
   now and then for no reason the user could see, or looser tolerances for all. The engine works the trim out from the actual state, at most 5 m/s; beyond that it leaves
   the course alone and says so. It is the only burn in the application whose size is not known beforehand.
 - **The plan corrects itself at the same place.** The flight that becomes the plan stops at other times than the ones that aimed, and missed the altitude by up to 10 km for it.
@@ -809,3 +809,19 @@ Extends D-070, whose planner knew one geometry (a planet to its own moon).
   have thrown the remnant out faster than its escape speed, the result was rejected and the documented fallback for failures, a merge, took its place.
 - Now the ring is drawn again from the same generator, up to 50 times. A replay draws the same rings. A collision whose first ring was accepted, which is nearly all of them, is unchanged.
 - The rejection stays for what no draw can balance: one product heavier than all the rest.
+
+## D-081 — Flattened planets and air, for spacecraft only, off by default (2026-12-26)
+
+- **Off by default**, because every plan, test and picture so far was made with the gravity of points, and because a universe should change only when somebody asks.
+  The choice is part of the universe's state: a reset or a snapshot brings the old one back, and existing plans become stale.
+- **On spacecraft only.** The inner moons feel their planets' bulges in reality, and would follow their ephemerides better with them. But the presets are validated as
+  points, bit for bit; the force would need its reaction on the planet, and the comparison with the ephemerides would have to be made again. That is work of its own.
+- **The force itself, not averaged rates.** The averages are shown to the user, computed from first-order theory; the flight does not use them. That makes them a check on each other.
+- **Only for bodies that are what the table describes**: a planet of the presets within 2 % of its mass and radius. "Earth with twice the mass" has no known J2, and
+  guessing one would be a figure without a source.
+- **Nothing falls slower than 98 m/s.** The braking is limited to a tenth of the speed per second. The alternative was a simulation that stands still over a sail near the ground.
+- **No drag at Mars and Venus**: no density table with the standing of the US Standard Atmosphere was found. The interface says that the air is known for Earth only.
+- **The planners needed no new method.** They fly copies of the universe; the copies feel the same forces. The price is time: the flight to the Moon among 21 bodies
+  is designed in 5.7 s instead of 1.1.
+- **The contact search had to learn both** (D-078): an orbit that sinks leaves its shell. Drag is a disturbance that grows on the way down; flattening widens the shell by a
+  measured amount with a margin of two. Without the forces its answers are the same to the last bit.

@@ -54,10 +54,11 @@ Standing requirements from the owner that apply to all future work:
 | Launch-window survey; transfers between bodies of one primary; mid-course corrections | Implemented and verified (JPL 82-43; backend tests; `npm run e2e:interplanetary`) |
 | Orbit changes by goal (apsides, plane, inclination, escape); real vehicles | Implemented and verified against closed forms and published figures |
 | Rendezvous with another spacecraft | Implemented (D-075); no docking |
-| The way back from a satellite to the body it orbits | Implemented (D-076); no atmosphere on arrival |
+| The way back from a satellite to the body it orbits | Implemented (D-076); the air on arrival counts only with drag switched on |
 | Flights past a third body: routes compared with the direct way, design, trim behind the flyby | Implemented and verified (D-079; backend tests; `npm run e2e:gravity-assist`) |
 | Vehicles in up to four stages, one after another | Implemented and verified against closed forms (D-077); a dropped stage is not followed |
-| Gravity assists, landing, docking, boosters, low thrust, atmosphere, J2 | Not implemented; refused with a reason |
+| Flattened planets (J2) and air of the Earth, on spacecraft only, off by default; angles from a planet's equator | Implemented and verified against theory and known satellites (D-081; `npm run e2e:satellites`) |
+| Tours of several bodies, landing, docking, boosters, low thrust, lift and heating in the air | Not implemented; refused with a reason |
 | Tidal deformation, crater shapes | Not implemented |
 | Scientific Exploration pillar; AI Universe Assistant pillar | Not started |
 
@@ -202,8 +203,8 @@ Module `backend/spaceflight/orbits.py` (pure functions, no REBOUND). Details and
 
 - **Units:** SI everywhere (m, m/s, kg, s, N). Radians inside the backend, degrees in the API (fields ending `Deg`).
 - **Frame:** one inertial, right-handed Cartesian frame per universe. Elements are measured from its **x-y plane and x axis**. In the
-  J2000 presets that plane is the **ecliptic**, not a planet's equator; bodies have no spin axis, so "equatorial orbit" in the
-  planetary sense cannot be expressed. The UI says so next to the inclination field.
+  J2000 presets that plane is the **ecliptic**, not a planet's equator. The equators of the eight planets
+  are known (`environment.py`) and can be chosen instead. The UI says next to the inclination field which one counts.
 - **Elements:** `Elements(a, e, i, raan, argp, nu)`; `a < 0` for a hyperbola; exactly parabolic orbits are refused. Singular cases
   (circular, equatorial) follow Vallado's conventions and are handled in `elements_to_state` / `state_to_elements`.
 - **Gravitational parameter:** `mu = G (M_body + m_craft)` for relative two-body quantities.
@@ -392,7 +393,7 @@ Tests: `tests/spaceflight/test_step_collapse.py` (reproduces the collapse on pla
 
 ## 16. Architectural decisions that matter most
 
-Full log: `context/DECISIONS.md` (append-only; D-001 … D-072). The ones to know before changing anything:
+Full log: `context/DECISIONS.md` (append-only; D-001 … D-081). The ones to know before changing anything:
 
 | Decision | Content |
 |---|---|
@@ -404,6 +405,7 @@ Full log: `context/DECISIONS.md` (append-only; D-001 … D-072). The ones to kno
 | D-078 | In universes with a spacecraft, closed orbits that cannot touch no longer shorten the chunks |
 | D-079 | Flights past a third body: no burn there, a trim behind it that the engine sizes from the actual state (at most 5 m/s) |
 | D-080 | A ring of fragments too lopsided to close the momentum is drawn again instead of ending as a merge |
+| D-081 | J2 and drag act on spacecraft only and are off by default; any new force on satellites must be told to `backend/chunking.py` (`Bounds` in `environment.py`) |
 | D-068 | Smooth playback: look-ahead steps drawn through an interpolating motion buffer |
 | D-069 | The collision-engine repair checkpoint; collision physics paused |
 | **D-070** | **Space Mission Design.** Spacecraft are particles of the universe's own simulation; a `SpaceflightBook` of immutable records copied with every checkpoint; impulsive burns at exact integration targets and finite burns as `additional_forces` with analytic mass; PRS23 for universes with a spacecraft; planner = patched-conic first guess + N-body shooting on a private copy, deliberately narrow; missions judged on the actual state; no integrator in the browser |
@@ -438,6 +440,7 @@ npm run e2e:rendezvous                               # real backend :8016 + Vite
 npm run e2e:homeward                                 # real backend :8017 + Vite :5189: from a polar lunar orbit to Earth
 npm run e2e:apollo                                   # real backend :8018 + Vite :5190: a vehicle in stages to the Moon and back
 npm run e2e:gravity-assist                           # real backend :8019 + Vite :5191: Earth to Mercury past Venus
+npm run e2e:satellites                               # real backend :8020 + Vite :5192: flattened Earth and air
 npm run e2e:collision                                # real backend :8012 + Vite :5184: a collision stops the simulation
 npm run e2e                                          # Experiment 01 journey
 ```
@@ -483,6 +486,7 @@ the commands one by one (they pass on Node 22).
 | Regression tests for the defects an independent review found | `tests/spaceflight/test_review_fixes.py` (91) |
 | Step-collapse guard | `tests/spaceflight/test_step_collapse.py` (8) |
 | Lambert, launch windows, transfers between planets, corrections | `tests/spaceflight/test_lambert.py`, `test_windows.py`, `test_interplanetary.py`; against JPL: `tests/validation/test_launch_windows.py` |
+| Flattened planets and air | `tests/spaceflight/test_environment.py`, `frontend/src/components/ui/spacecraftForces.test.tsx` |
 | Flights past a third body | `tests/spaceflight/test_gravity_assist_survey.py`, `test_gravity_assist_mission.py`; against flown missions: `tests/validation/test_historical_flybys.py` |
 | Rendezvous; the way back from a satellite, finite burns into orbit | `tests/spaceflight/test_rendezvous.py`, `test_homeward.py` |
 | Vehicles in stages | `tests/spaceflight/test_drive.py`, `test_stages.py` |
@@ -512,10 +516,10 @@ an id or an ordering that depends on one.
 | Intermittent test (changed on 2026-12-23 to select the event of the hunter and the parcel, as proposed here) | `tests/impact/test_product_materials.py::test_a_parcel_hitting_a_same_material_spinning_body_keeps_the_bodys_material_and_spin_and_links_the_event` fails in roughly one run in ten, also on the untouched checkpoint `75abe67`. Cause: body ids are random and seed the debris realisation; sometimes the targeted parcel meets another fragment first and the test requires exactly one event. Proposed fix (not applied; owner's decision): select the event that involves both the hunter and the parcel instead of requiring a single parcel event. It can turn the backend CI job red by itself. |
 | Noisy timing test | `tests/impact/test_performance_stage1.py` compares two run times and fails now and then on a busy or throttled machine, also on `6d060b1`. Measured on 2026-12-26 by alternating single steps of both modes (over 130 pairs): the median ratio is 1.00. |
 | Wall-clock budgets | A step has 10 s and a plan 60 s of real time: a laptop that goes to sleep during the suite makes tests fail with a time-out. |
-| Gravity-only model | No atmosphere or drag, no J2, no radiation pressure, no relativity, no tides. A low orbit never decays and its plane never precesses. |
-| Inclination reference | The simulation's x-y plane (ecliptic in presets), not a planet's equator. |
+| Gravity of points | J2 and the Earth's air only when switched on, and on spacecraft only (D-081). No higher harmonics, radiation pressure, relativity or tides. |
+| Inclination reference | The simulation's x-y plane (ecliptic in presets), or on request the equator of one of the eight planets. |
 | Earth–Moon preset has no Sun | Measured: the Sun moves a lunar arrival by about 317 km. A plan made there is a plan for that two-body universe. |
-| Three transfer geometries | Planet parking orbit → that planet's moon (no plane change), back from a moon to its planet, and between two bodies of one primary. No gravity assist. Transfers faster than the fastest ellipse (about two days to the Moon) are refused. |
+| Four transfer geometries | Planet parking orbit → that planet's moon (no plane change), back from a moon to its planet, and between two bodies of one primary, directly or past one other. Transfers faster than the fastest ellipse (about two days to the Moon) are refused. |
 | Manoeuvre preview | Two-body about the reference body (labelled so in the UI); mission plans are N-body. |
 | Mission design in the full Solar System presets | 9 bodies: browser journey. 21 bodies: a year of flight takes about 13 s (D-078). |
 | Collision outcomes | Provisional models (D-059), not independently reviewed; at most 8 fragments and 2 debris parcels per event. |
@@ -554,7 +558,7 @@ An agent continuing before step 1 is done should branch from the newest branch o
 the checkpoint nor the mission-design work.
 
 **Stacked on #27 since then:** pull request #28 (collision outcomes everywhere, persistence; D-072; tip `6d060b1`), and on top of it the
-branch `feature/space-mission-design` (D-073 to D-080), pull request #29. What each commit did: [DEVLOG.md](DEVLOG.md).
+branch `feature/space-mission-design` (D-073 to D-081), pull request #29. What each commit did: [DEVLOG.md](DEVLOG.md).
 
 ## 20. Before you modify a subsystem
 
