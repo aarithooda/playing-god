@@ -56,6 +56,10 @@ when to leave, correct a course, or change an orbit without the user working out
 - *Went wrong:* three browser specs at a time on software rendering starve each other: four failed. With one worker, as the project
   configures it, they pass.
 
+- *Found by a test that failed 1 run in 50* (also before this branch): the projectile aimed at a random fragment is sometimes caught by the main remnant.
+  The scenario now checks its premise on a copy. Stepping that copy showed a second, latent defect: a universe copied from a snapshot reused event ids,
+  and the step could fail on a division by zero. No route reaches it today; fixed.
+
 ### Corrected expectations
 Two tests expected a flight time of "3 d 24 h", because the formatter rounded the hours after splitting off the days. The formatter was corrected, and
 with it the expected text ("4 d 0 h").

@@ -494,6 +494,8 @@ an id or an ordering that depends on one.
 | Item | Detail |
 |---|---|
 | Intermittent test (changed on 2026-12-23 to select the event of the hunter and the parcel, as proposed here) | `tests/impact/test_product_materials.py::test_a_parcel_hitting_a_same_material_spinning_body_keeps_the_bodys_material_and_spin_and_links_the_event` fails in roughly one run in ten, also on the untouched checkpoint `75abe67`. Cause: body ids are random and seed the debris realisation; sometimes the targeted parcel meets another fragment first and the test requires exactly one event. Proposed fix (not applied; owner's decision): select the event that involves both the hunter and the parcel instead of requiring a single parcel event. It can turn the backend CI job red by itself. |
+| Noisy timing test | `tests/impact/test_performance_stage1.py` compares two run times and fails now and then on a busy or throttled machine, also on `6d060b1`. Measured on 2026-12-26 by alternating single steps of both modes (over 130 pairs): the median ratio is 1.00. |
+| Wall-clock budgets | A step has 10 s and a plan 60 s of real time: a laptop that goes to sleep during the suite makes tests fail with a time-out. |
 | Gravity-only model | No atmosphere or drag, no J2, no radiation pressure, no relativity, no tides. A low orbit never decays and its plane never precesses. |
 | Inclination reference | The simulation's x-y plane (ecliptic in presets), not a planet's equator. |
 | Earth–Moon preset has no Sun | Measured: the Sun moves a lunar arrival by about 317 km. A plan made there is a plan for that two-body universe. |
@@ -501,11 +503,10 @@ an id or an ordering that depends on one.
 | Manoeuvre preview | Two-body about the reference body (labelled so in the UI); mission plans are N-body. |
 | Mission design in the full Solar System presets | 9 bodies: browser journey. 21 bodies: works, but a year of flight takes about 45 s. |
 | Collision outcomes | Provisional models (D-059), not independently reviewed; at most 8 fragments and 2 debris parcels per event. |
-| Visual verification | Headless software WebGL screenshots only; never checked on a GPU or by eye on a display. |
+| Visual verification | Screenshots from Chrome on one machine, with software WebGL and (2026-12-25) with its graphics card. No other browser or GPU. |
 | Persistence | Saved every 3 s, so a killed backend can lose the last seconds. The files belong to one machine and version. |
 | Planner copies | Collisions are off in the planner's copies, so two bodies that would touch in the live universe can pass through each other's centre there; such a design ends at its time budget with that reason. |
 | Step-collapse threshold | Rests on a physical bound and on the suites staying bit-identical, not on a proof. If a healthy system ever stepped below it the cost would be speed, not accuracy. |
-| Dormant code | About 4,300 lines of collision engine and its tests are carried but unused. Owner decision open: delete or keep. |
 | `scripts/run_tests.py` | Requires Node 20 exactly. |
 | Stale documents | `context/HANDOFF.md`, `STATUS.md`, `TASKS.md`, `WORKLOG.md` and the collision plans describe earlier phases. |
 | Bundle size | The production build is one chunk above 500 kB. |
