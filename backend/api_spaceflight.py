@@ -46,6 +46,13 @@ def update_spacecraft(universe_id: str, craft_id: str, patch: SpacecraftUpdate, 
     return u.engine.update_spacecraft(craft_id, patch, guard=guard)
 
 
+@router.post("/{universe_id}/spacecraft/{craft_id}/separate", response_model=Body)
+def separate_stage(universe_id: str, craft_id: str, epoch: int = Epoch, reg: UniverseRegistry = Depends(get_registry)) -> Body:
+    """Drop the stage that would burn next, with the propellant left in it. It is not followed any further."""
+    u, guard = reg.prepare(universe_id, epoch, "body")
+    return u.engine.separate_stage(craft_id, guard=guard)
+
+
 @router.post("/{universe_id}/spacecraft/{craft_id}/maneuvers", response_model=ManeuverOut, status_code=201)
 def create_maneuver(universe_id: str, craft_id: str, data: ManeuverCreate, epoch: int = Epoch,
                     reg: UniverseRegistry = Depends(get_registry)) -> ManeuverOut:

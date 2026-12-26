@@ -1,6 +1,6 @@
 {
  "version": 1,
- "notes": "Published nominal figures of real vehicles, to start a spacecraft from. The simulation treats each as one stage with one engine at constant thrust and specific impulse: no residuals, no boil-off, no staging.",
+ "notes": "Published nominal figures of real vehicles, to start a spacecraft from. The simulation treats each as one stage with one engine at constant thrust and specific impulse: no residuals, no boil-off.",
  "entries": [
   {
    "id": "apollo-csm",
@@ -190,7 +190,7 @@
    "id": "centaur-iii",
    "name": "Centaur III upper stage",
    "kind": "upper-stage",
-   "summary": "Hydrogen stage of the Atlas V. Add your payload to the dry mass.",
+   "summary": "Hydrogen stage of the Atlas V. Use it as a stage below a spacecraft, or add your payload to its dry mass.",
    "properties": {
     "dryMassKg": {
      "value": 2247.0,
@@ -251,7 +251,7 @@
    "id": "s-ivb",
    "name": "S-IVB, third stage of the Saturn V",
    "kind": "upper-stage",
-   "summary": "Sent Apollo to the Moon. Add your payload to the dry mass.",
+   "summary": "Sent Apollo to the Moon. Use it as a stage below a spacecraft, or add your payload to its dry mass.",
    "properties": {
     "dryMassKg": {
      "value": 13471.693389,

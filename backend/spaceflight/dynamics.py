@@ -228,12 +228,26 @@ def plan_impulse(commanded: Vec, mass_kg: float, propellant_kg: float, isp_s: fl
 
 
 @dataclass(frozen=True)
+class Leg:
+    """The part of a burn that one stage flies (drive.py). A spacecraft without stages burns in one leg."""
+
+    start_s: float
+    end_s: float
+    mass_kg: float  # of the whole vehicle at the start of the leg
+    propellant_kg: float  # used in it
+    thrust_n: float
+    isp_s: float
+    delivered: float
+
+
+@dataclass(frozen=True)
 class BurnWindow:
     start_s: float
     end_s: float
     propellant_kg: float
     feasible: bool  # the propellant covers the commanded delta-v
     delivered: float  # delta-v the window delivers [m/s]
+    legs: tuple = ()  # filled in by drive.py
 
 
 def burn_window(dv: float, epoch_s: float, centered: bool, mass_kg: float, propellant_kg: float, thrust_n: float, isp_s: float) -> BurnWindow:

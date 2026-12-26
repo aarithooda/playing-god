@@ -22,10 +22,10 @@ from typing import NamedTuple, Optional
 
 from backend.spaceflight import lambert, orbits, planner, windows
 from backend.spaceflight.craft import Spacecraft
-from backend.spaceflight.dynamics import build_hierarchy, burn_window, gravitators, particle_index, relative_state
+from backend.spaceflight.dynamics import build_hierarchy, gravitators, particle_index, relative_state
 from backend.spaceflight.interplanetary import Correction, NoSolution, _solve3, _totals
 from backend.spaceflight.planner import _DESIGN, _Flyer, _Watch, PlannerTimeout, PlanResult, _copy, _integrate, _unsupported
-from backend.spaceflight.propulsion import delta_v_capacity
+from backend.spaceflight.drive import Drive
 
 LEAD_S = 60.0  # the first ignition is at least this far ahead
 DEFAULT_REVOLUTIONS = 8.0  # of the target, when the request does not say how long it may take
@@ -52,6 +52,7 @@ class RendezvousRequest:
     distance_m: float
     within_s: Optional[float] = None  # the arrival is at most this far ahead
     burn_mode: str = "impulsive"
+    separate: bool = False  # drop the stage that began the departure burn when that burn is over
 
 
 class Candidate(NamedTuple):
@@ -187,7 +188,7 @@ class _Pilot:
     def __init__(self, model, craft_id: str, craft: Spacecraft, request: RendezvousRequest, reference, side: str, watch, check):
         self.side = side
         self.model, self.craft_id, self.craft, self.request, self.reference = model, craft_id, craft, request, reference
-        self.watch, self.check, self.flyer, self.flights = watch, check, _Flyer(craft_id, craft), 0
+        self.watch, self.check, self.flyer, self.flights = watch, check, _Flyer(craft_id, craft, request.separate), 0
         self.mu = model.G * (reference.mass_kg + craft.mass_kg)
         self.first_mode = self.second_mode = request.burn_mode
 
@@ -211,7 +212,7 @@ class _Pilot:
         self.check()
         self.flights += 1
         s = _copy(self.model, self.watch)
-        left, before, window, delivered = self.flyer.burn(s, self.craft.propellant_kg, node_s, self.first_mode, self.reference.id, burn)
+        left, before, window, delivered = self.flyer.burn(s, self.craft.total_propellant_kg, node_s, self.first_mode, self.reference.id, burn)
         if self.second_mode == "impulsive":
             _integrate(s, self.arrival_s)
             r, v = self.relative(s)
@@ -222,7 +223,7 @@ class _Pilot:
         done, pre, last, got = end
         t = s.t
         return _Arrival(orbits.sub(self.relative(s)[0], self.point(t)[0]), s, done, (before, pre), (window, last), (delivered, got), second,
-                        (self.craft.propellant_kg - left, left - done))
+                        (self.craft.total_propellant_kg - left, left - done))
 
     def brake(self, coasting, propellant: float) -> tuple:
         """The finite second burn that ends with the target's velocity (a fixed-point iteration: the burn turns only a little while it lasts)."""
@@ -232,7 +233,7 @@ class _Pilot:
         second = self.components(r, v, orbits.sub(self.aim[1], v))
         for _ in range(25):
             s = _copy(coasting, self.watch)
-            window = burn_window(orbits.norm(second), self.arrival_s, True, self.craft.dry_mass_kg + propellant, propellant, self.craft.thrust_n, self.craft.isp_s)
+            window = self.flyer.drive.window(orbits.norm(second), self.arrival_s, True, propellant)
             if window.start_s < coasting.t:
                 raise NoSolution("the thrust is too low: the arrival burn would have to begin before the departure burn is over")
             end = self.flyer.burn(s, propellant, self.arrival_s, "finite", self.reference.id, second)
@@ -297,12 +298,12 @@ class _Pilot:
                 nearest = min(nearest, _closest(a, b, s.t - t0))
                 a = b
 
-        left, _, window, _ = self.flyer.burn(s, self.craft.propellant_kg, node_s, self.first_mode, self.reference.id, burn)
+        left, _, window, _ = self.flyer.burn(s, self.craft.total_propellant_kg, node_s, self.first_mode, self.reference.id, burn)
         sample(s)
         out = self.relative(s)
         half = 0.0
         if self.second_mode == "finite":
-            w = burn_window(orbits.norm(second), self.arrival_s, True, self.craft.dry_mass_kg + left, left, self.craft.thrust_n, self.craft.isp_s)
+            w = self.flyer.drive.window(orbits.norm(second), self.arrival_s, True, left)
             half = self.arrival_s - w.start_s
         coast(self.arrival_s - half)
         lowest = _lowest(*out, *self.relative(s), self.mu, int(self.arrival_s - node_s > period))[0]
@@ -405,9 +406,9 @@ def _design(sim, craft_id: str, craft: Spacecraft, craft_ids: set, request: Rend
         return _unsupported("the spacecraft has pending manoeuvre nodes: remove them (or let them execute) before designing a rendezvous")
     if target_pending:
         return _unsupported(f"{name(target_id)} has burns ahead of it, so where it will be is not known yet: let them happen (or remove them) first")
-    if not craft.has_engine or craft.propellant_kg <= 0.0:
+    if not craft.has_engine or craft.total_propellant_kg <= 0.0:
         return _unsupported("the spacecraft has no usable propulsion (specific impulse and propellant are needed)")
-    if request.burn_mode == "finite" and not craft.thrust_n > 0.0:
+    if request.burn_mode == "finite" and not craft.active_thrust_n > 0.0:
         return _unsupported("finite burns need a thrust above zero")
     hierarchy = build_hierarchy(gravitators(sim, craft_ids))
     p, q = (sim.particles[particle_index(sim, i)] for i in (craft_id, target_id))
@@ -439,10 +440,9 @@ def _design(sim, craft_id: str, craft: Spacecraft, craft_ids: set, request: Rend
             raise PlannerTimeout()
 
     # ---- 1. the survey ----
-    burn_room = 0.0
+    drive, burn_room = Drive.of(craft), 0.0
     if request.burn_mode == "finite":  # half the longest possible burn before the node
-        burn_room = 0.0 if craft.thrust_n <= 0.0 else 0.5 * min(0.1 * period, burn_window(delta_v_capacity(craft.dry_mass_kg, craft.propellant_kg, craft.isp_s), 0.0, False,
-                                                                                         craft.mass_kg, craft.propellant_kg, craft.thrust_n, craft.isp_s).end_s)
+        burn_room = 0.0 if craft.active_thrust_n <= 0.0 else 0.5 * min(0.1 * period, drive.window(drive.capacity(drive.propellant), 0.0, False, drive.propellant).end_s)
     first, last = t0 + LEAD_S + burn_room, t0 + within
     lowest = LOWEST * (min(el.periapsis for el in elements) - reference.radius_m)
     late = NoSolution(f"there is too little time: no arc reaches it without going below {lowest / 1e3:.0f} km over {name(reference.id)}. "
@@ -456,7 +456,7 @@ def _design(sim, craft_id: str, craft: Spacecraft, craft_ids: set, request: Rend
     found = survey.candidates()
     if not found:
         raise late
-    capacity = delta_v_capacity(craft.dry_mass_kg, craft.propellant_kg, craft.isp_s)
+    capacity = drive.capacity(drive.propellant)
     if found[0].cost > capacity:
         raise NoSolution(f"the cheapest rendezvous within {within / 3600.0:.1f} hours needs {found[0].cost:.0f} m/s and the spacecraft can deliver {capacity:.0f} m/s: "
                          "allow more time, or carry more propellant")
@@ -542,7 +542,7 @@ def correct(sim, craft_id: str, craft: Spacecraft, craft_ids: set, plan: dict, o
     started, target_id, names = clock(), plan["destinationBodyId"], names or {}
     if target_id not in craft_ids:
         raise NoSolution("the target spacecraft no longer exists")
-    if not craft.has_engine or craft.propellant_kg <= 0.0:
+    if not craft.has_engine or craft.total_propellant_kg <= 0.0:
         raise NoSolution("there is no propellant left for a correction")
     hierarchy = build_hierarchy(gravitators(sim, craft_ids))
     reference = hierarchy.by_id(plan["originBodyId"])

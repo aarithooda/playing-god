@@ -171,7 +171,7 @@ def design(sim, craft_id: str, craft: Spacecraft, craft_ids: set, request: Trans
         watch.attach(reduced)
         if reduced.N == parked.N:
             reduced = parked
-    shooter = Homing(_Flyer(craft_id, craft), craft.propellant_kg, start, request.burn_mode, origin.id, target, g, watch, check)
+    shooter = Homing(_Flyer(craft_id, craft, request.separate), craft.total_propellant_kg, start, request.burn_mode, origin.id, target, g, watch, check)
     excess = _leave(shooter, reduced, r_c, v_c, start, orbit.mu, excess, origin.radius_m, period, FAR_TOLERANCE_M)
     excess, miss = _shoot(shooter, reduced, parked, excess, close=True)
     if miss > max(1.0e4, 1.0e-3 * periapsis):

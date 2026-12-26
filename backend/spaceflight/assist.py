@@ -18,7 +18,7 @@ from typing import Callable, Optional
 
 from backend.spaceflight import orbits
 from backend.spaceflight.craft import Spacecraft
-from backend.spaceflight.dynamics import build_hierarchy, burn_window, gravitators, particle_index, relative_state
+from backend.spaceflight.dynamics import build_hierarchy, gravitators, particle_index, relative_state
 from backend.spaceflight.planner import _DESIGN, _Flyer, _Watch, PlannerTimeout, _copy, _integrate
 
 LEAD_S = 60.0  # the first ignition is at least this far ahead, so that the plan can be read before it happens
@@ -76,13 +76,13 @@ def _opposite_speed(mu: float, r: float, x: float) -> float:
 class _Designer:
     def __init__(self, sim, craft_id: str, craft: Spacecraft, reference, mode: str, watch, name: Callable):
         self.sim, self.craft_id, self.reference, self.mode, self.watch, self.name = sim, craft_id, reference, mode, watch, name
-        self.craft, self.flyer, self.propellant = craft, _Flyer(craft_id, craft), craft.propellant_kg
+        self.craft, self.flyer, self.propellant = craft, _Flyer(craft_id, craft), craft.total_propellant_kg
         self.start = sim.t
         self.burns: list[Burn] = []
 
     @property
     def mu(self) -> float:
-        return self.sim.G * (self.reference.mass_kg + self.craft.dry_mass_kg + self.propellant)
+        return self.sim.G * (self.reference.mass_kg + self.flyer.drive.mass(self.propellant))
 
     def state(self, sim=None) -> tuple:
         sim = sim or self.sim
@@ -99,7 +99,7 @@ class _Designer:
         """When the craft is next at the true anomaly `anomaly(elements)`, on its perturbed path; late enough for the ignition of `delta_v`."""
         duration = 0.0
         if self.mode == "finite":
-            w = burn_window(delta_v, 0.0, False, self.craft.dry_mass_kg + self.propellant, self.propellant, self.craft.thrust_n, self.craft.isp_s)
+            w = self.flyer.drive.window(delta_v, 0.0, False, self.propellant)
             duration = w.end_s
         earliest = self.sim.t + (LEAD_S if not self.burns else 1.0) + 0.5 * duration
         el = self.elements()
@@ -129,7 +129,7 @@ class _Designer:
         """The first time a burn of `delta_v` can be centred on (for a near-circular orbit, where every point will do)."""
         half = 0.0
         if self.mode == "finite":
-            half = 0.5 * burn_window(delta_v, 0.0, False, self.craft.dry_mass_kg + self.propellant, self.propellant, self.craft.thrust_n, self.craft.isp_s).end_s
+            half = 0.5 * self.flyer.drive.window(delta_v, 0.0, False, self.propellant).end_s
         return self.sim.t + (LEAD_S if not self.burns else 1.0) + half
 
     def _not_through_the_ground(self, el: orbits.Elements, wait: float) -> None:
@@ -155,7 +155,7 @@ class _Designer:
         left, _, window, delivered = self.flyer.burn(self.sim, self.propellant, epoch, self.mode, self.reference.id, components)
         dv = orbits.norm(components)
         self.burns.append(Burn(epoch, components, label, window[0], window[1], self.propellant - left, delivered >= dv * (1.0 - 1.0e-9), self.state(),
-                               self.craft.dry_mass_kg + left))
+                               self.flyer.drive.mass(left)))
         self.propellant = left
 
     def _tuned(self, epoch: float, components: tuple, measure: Callable, target: float) -> tuple:
@@ -353,9 +353,9 @@ def design(sim, craft_id: str, craft: Spacecraft, craft_ids: set, goal: Goal, *,
     reference = hierarchy.reference_for((p.x, p.y, p.z))
     if reference is None:
         raise AssistError("the spacecraft is not near any body")
-    if not craft.has_engine or not craft.propellant_kg > 0.0:
+    if not craft.has_engine or not craft.total_propellant_kg > 0.0:
         raise AssistError("the spacecraft has no usable propulsion (specific impulse and propellant are needed)")
-    if goal.mode == "finite" and not craft.thrust_n > 0.0:
+    if goal.mode == "finite" and not craft.active_thrust_n > 0.0:
         raise AssistError("finite burns need a thrust above zero")
     soi = hierarchy.soi[reference.id]
     watch = _DESIGN.watch = _Watch(clock, clock(), time_budget_s)

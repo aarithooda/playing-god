@@ -25,9 +25,9 @@ from typing import Callable, Optional
 from backend.collisions import select_ias15
 from backend.spaceflight import orbits, planner, windows
 from backend.spaceflight.craft import Spacecraft
-from backend.spaceflight.dynamics import build_hierarchy, burn_window, gravitators, particle_index, relative_state
+from backend.spaceflight.dynamics import build_hierarchy, gravitators, particle_index, relative_state
 from backend.spaceflight.planner import PlannerTimeout, PlanResult, TransferRequest, _copy, _DESIGN, _Flyer, _integrate, _unsupported, _Watch
-from backend.spaceflight.propulsion import delta_v_capacity
+from backend.spaceflight.drive import Drive
 
 MAX_PARKING_ECCENTRICITY = 0.9
 DEPARTURE_SAMPLES = 240  # points of the last parking revolution at which the departure burn is evaluated
@@ -185,7 +185,7 @@ class Shooter:
         if self.mode != "finite":
             return self.node_s
         f = self.flyer
-        return burn_window(orbits.norm(x), self.node_s, True, f.dry + self.propellant, self.propellant, f.thrust, f.isp).end_s
+        return f.drive.window(orbits.norm(x), self.node_s, True, self.propellant).end_s
 
     def jacobian(self, model, x: tuple, base: tuple, stage: str, step: float) -> list:
         columns = []
@@ -410,9 +410,9 @@ def parking_orbit(sim, craft_id: str, craft: Spacecraft, request: TransferReques
 
     if pending_nodes:
         return no("the spacecraft has pending manoeuvre nodes: remove them (or let them execute) before designing a transfer")
-    if not craft.has_engine or craft.propellant_kg <= 0.0:
+    if not craft.has_engine or craft.total_propellant_kg <= 0.0:
         return no("the spacecraft has no usable propulsion (specific impulse and propellant are needed)")
-    if request.burn_mode == "finite" and not craft.thrust_n > 0.0:
+    if request.burn_mode == "finite" and not craft.active_thrust_n > 0.0:
         return no("finite burns need a thrust above zero")
     p = sim.particles[particle_index(sim, craft_id)]
     mu = sim.G * (origin.mass_kg + p.m)
@@ -445,12 +445,12 @@ def wait_in_orbit(parked, t0: float, start: float, period: float, check, sample)
 
 def affordable(craft: Spacecraft, request: TransferRequest, dv: float, period: float) -> Optional[PlanResult]:
     """Whether the spacecraft can make the departure burn at all: raises NoSolution, or returns the answer that says why not."""
-    capacity = delta_v_capacity(craft.dry_mass_kg, craft.propellant_kg, craft.isp_s)
+    capacity = Drive.of(craft).capacity(craft.total_propellant_kg)
     if dv > capacity:
         raise NoSolution(f"the departure alone needs {dv / 1e3:.2f} km/s and the spacecraft can deliver {capacity / 1e3:.2f} km/s: "
                          "use more propellant, a better engine or a cheaper window")
     if request.burn_mode == "finite":
-        duration = burn_window(dv, 0.0, False, craft.mass_kg, craft.propellant_kg, craft.thrust_n, craft.isp_s).end_s
+        duration = Drive.of(craft).window(dv, 0.0, False, craft.total_propellant_kg).end_s
         if duration > 0.25 * period:
             return _unsupported(f"the thrust is too low for a single departure burn: it would last {duration:.0f} s, more than a quarter of the "
                                 f"{period:.0f} s parking orbit (large gravity losses). Use more thrust or impulsive burns")
@@ -529,7 +529,7 @@ def _design(sim, craft_id: str, craft: Spacecraft, craft_ids: set, request: Tran
     refused = affordable(craft, request, impulsive_estimate, period)
     if refused is not None:
         return refused
-    flyer = _Flyer(craft_id, craft)
+    flyer = _Flyer(craft_id, craft, request.separate)
 
     # ---- 3. shooting ----
     pole = orbits.cross(orbits.sub(dest.position, hierarchy.by_id(primary_id).position), orbits.sub(dest.velocity, hierarchy.by_id(primary_id).velocity))
@@ -544,7 +544,7 @@ def _design(sim, craft_id: str, craft: Spacecraft, craft_ids: set, request: Tran
         watch.attach(reduced)
         if reduced.N == parked.N:
             reduced = parked
-    shooter = Shooter(flyer, craft.propellant_kg, start, request.burn_mode, origin.id, target, g, watch, check)
+    shooter = Shooter(flyer, craft.total_propellant_kg, start, request.burn_mode, origin.id, target, g, watch, check)
     shooter.v_inf = shooter.speed = v_inf_arrival
     try:
         v_inf = _leave(shooter, reduced, r_c, v_c, start, mu, point.v_inf_departure, origin.radius_m, period, 0.02 * target.soi_m)
@@ -630,8 +630,8 @@ def _size(node: dict) -> float:
 
 
 def _totals(craft: Spacecraft, dv: float, propellant_left: float, feasible: bool) -> dict:
-    return {"deltaVMPerS": dv, "propellantRequiredKg": craft.propellant_kg - propellant_left, "propellantAvailableKg": craft.propellant_kg,
-            "deltaVAvailableMPerS": delta_v_capacity(craft.dry_mass_kg, craft.propellant_kg, craft.isp_s), "feasible": feasible}
+    return {"deltaVMPerS": dv, "propellantRequiredKg": craft.total_propellant_kg - propellant_left, "propellantAvailableKg": craft.total_propellant_kg,
+            "deltaVAvailableMPerS": Drive.of(craft).capacity(craft.total_propellant_kg), "feasible": feasible}
 
 
 def _warnings(final: dict, feasible: bool) -> list:
@@ -668,10 +668,10 @@ def _arrive(model, flyer: _Flyer, craft: Spacecraft, nodes: list, target: Target
 
     first = nodes[0]
     burn = (first["progradeMPerS"], first["normalMPerS"], first["radialMPerS"])
-    propellant = craft.propellant_kg
+    propellant = craft.total_propellant_kg
     ignition = first["epochS"]
     if first["mode"] == "finite":
-        ignition = burn_window(orbits.norm(burn), first["epochS"], True, flyer.dry + propellant, propellant, flyer.thrust, flyer.isp).start_s
+        ignition = flyer.drive.window(orbits.norm(burn), first["epochS"], True, propellant).start_s
     coast([s.t + (ignition - s.t) * k / REVOLUTION_POINTS for k in range(1, REVOLUTION_POINTS)])
     before = propellant
     propellant, pre, window, delivered = flyer.burn(s, propellant, first["epochS"], first["mode"], first["referenceBodyId"], burn)
@@ -749,10 +749,9 @@ def _finite_insertion(model, flyer: _Flyer, craft: Spacecraft, first: dict, burn
                       target: Target, apoapsis: float, dest, g: float, watch: _Watch, check) -> tuple:
     """A burn of finite length loses to gravity, turns the orbit and leaves it eccentric. First the delta-v along the track that leaves the requested
     semi-major axis, then all of the orbit (planner.capture_burn). Returns (copy shortly before the ignition, node time, burn in VNB)."""
-    mass = flyer.dry + propellant
-    longest = burn_window(1.3 * dv, t_p, True, mass, propellant, flyer.thrust, flyer.isp)
+    longest = flyer.drive.window(1.3 * dv, t_p, True, propellant)
     s = _copy(model, watch)
-    flyer.burn(s, craft.propellant_kg, first["epochS"], first["mode"], first["referenceBodyId"], burn)
+    flyer.burn(s, craft.total_propellant_kg, first["epochS"], first["mode"], first["referenceBodyId"], burn)
     _integrate(s, longest.start_s - planner.CAPTURE_LEAD * (longest.end_s - longest.start_s) - 10.0)
 
     def excess(x: float) -> float:
@@ -834,7 +833,7 @@ def design_correction(sim, craft_id: str, craft: Spacecraft, craft_ids: set, pla
     reference = hierarchy.reference_for((c.x, c.y, c.z))
     if dest is None or reference is None:
         raise NoSolution("the destination body no longer exists")
-    if not craft.has_engine or craft.propellant_kg <= 0.0:
+    if not craft.has_engine or craft.total_propellant_kg <= 0.0:
         raise NoSolution("there is no propellant left for a correction")
     watch = _DESIGN.watch = _Watch(clock, started, time_budget_s)
 
@@ -863,7 +862,7 @@ def design_correction(sim, craft_id: str, craft: Spacecraft, craft_ids: set, pla
             if reduced.N == full.N:
                 reduced = full
         flyer = _Flyer(craft_id, craft)
-        shooter = (Homing if home else Shooter)(flyer, craft.propellant_kg, node, "impulsive", reference.id, target, sim.G, watch, check)
+        shooter = (Homing if home else Shooter)(flyer, craft.total_propellant_kg, node, "impulsive", reference.id, target, sim.G, watch, check)
         shooter.v_inf = shooter.speed = plan["arrival"]["hyperbolicExcessSpeedMPerS"]
         zero = (0.0, 0.0, 0.0)
         # The miss of the present course, measured as closely to the arrival as it can be: at the planned arrival itself when the craft is

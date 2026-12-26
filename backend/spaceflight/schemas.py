@@ -41,14 +41,28 @@ class OrbitOut(BaseModel):
     gravitationalParameterM3PerS2: float
 
 
+class StageOut(BaseModel):
+    name: str
+    dryMassKg: float
+    propellantKg: float
+    propellantCapacityKg: float
+    thrustN: float
+    ispS: float
+    deltaVMPerS: float  # what this stage still adds, pushing everything above it
+
+
 class SpacecraftOut(BaseModel):
+    """Masses and engine are those of the spacecraft itself; `stages` are attached below it, in the order they burn."""
+
     dryMassKg: float
     propellantKg: float
     propellantCapacityKg: float
     thrustN: float
     ispS: float
     massFlowKgPerS: float
-    deltaVRemainingMPerS: float  # Tsiolkovsky, from the propellant on board
+    stages: list[StageOut] = []
+    totalPropellantKg: float  # with the stages
+    deltaVRemainingMPerS: float  # Tsiolkovsky, stage after stage, from the propellant on board
     thrusting: bool
     homeBodyId: Optional[str] = None
     orbit: Optional[OrbitOut] = None  # null only in a universe without any gravitating body
@@ -68,6 +82,7 @@ class ManeuverOut(BaseModel):
     deltaVMagnitudeMPerS: float
     label: str
     centered: bool
+    separateAfter: bool = False
     missionId: Optional[str] = None
     role: Optional[str] = None
     status: Literal["planned", "executing", "executed", "failed"]
@@ -141,6 +156,20 @@ class ManeuverEvent(BaseModel):
     label: str
 
 
+class SeparationEvent(BaseModel):
+    """A stage left a spacecraft: `empty` (its propellant was used up) or `asked`. It is not followed any further."""
+
+    id: str
+    type: Literal["separation"]
+    simulationTimeS: float
+    bodyIds: list[str]  # [spacecraft]
+    stageName: str
+    stageMassKg: float  # with the propellant left in it
+    propellantLeftKg: float
+    reason: Literal["empty", "asked"]
+    maneuverId: Optional[str] = None  # the burn it happened in or after
+
+
 class ContactEvent(BaseModel):
     """Two bodies touched and the simulation stopped there (the stop-on-contact policy). Nothing was merged or broken."""
 
@@ -175,7 +204,8 @@ class PerformanceOut(BaseModel):
     burnTimeS: Optional[float] = None  # full thrust until the tanks are empty
     accelerationMPerS2: float  # at full mass
     thrustToWeight: float  # against the local gravity of the reference body at the start
-    propellantForRequiredKg: Optional[float] = None  # what the same dry mass needs for `requiredDeltaVMPerS`
+    propellantForRequiredKg: Optional[float] = None  # what the same dry mass needs for `requiredDeltaVMPerS` (null for a vehicle in stages)
+    stageDeltaVMPerS: list[float] = []  # the share of every stage in the order they burn, the spacecraft itself last
 
 
 class OrbitPreviewOut(BaseModel):

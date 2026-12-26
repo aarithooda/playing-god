@@ -4,11 +4,13 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.models import MAX_MASS_KG, MAX_POSITION_M, MAX_SPEED_M_PER_S, Position3, Velocity3
+from backend.spaceflight.craft import Stage
 
 MAX_DELTA_V_M_PER_S = 1.0e6
 MAX_THRUST_N = 1.0e12
 MAX_ISP_S = 1.0e6
 MAX_CRAFT_RADIUS_M = 1.0e5
+MAX_STAGES = 4
 MAX_TIME_S = 1.0e15
 MIN_RENDEZVOUS_M, MAX_RENDEZVOUS_M = 50.0, 1.0e5
 
@@ -46,6 +48,21 @@ class StateSpec(BaseModel):
     relativeToBodyId: Optional[str] = Field(default=None, min_length=1, max_length=64)
 
 
+class StageSpec(BaseModel):
+    """A propulsion stage below a spacecraft. It burns first and is dropped when it is empty."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=40)
+    dryMassKg: float = Field(gt=0, le=MAX_MASS_KG, allow_inf_nan=False)
+    propellantKg: float = Field(gt=0, le=MAX_MASS_KG, allow_inf_nan=False)
+    thrustN: float = Field(gt=0, le=MAX_THRUST_N, allow_inf_nan=False)
+    ispS: float = Field(gt=0, le=MAX_ISP_S, allow_inf_nan=False)
+
+    def record(self) -> Stage:
+        return Stage(self.name, self.dryMassKg, self.propellantKg, self.propellantKg, self.thrustN, self.ispS)
+
+
 class SpacecraftCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -56,6 +73,7 @@ class SpacecraftCreate(BaseModel):
     propellantKg: float = Field(default=0.0, ge=0, le=MAX_MASS_KG, allow_inf_nan=False)
     thrustN: float = Field(default=0.0, ge=0, le=MAX_THRUST_N, allow_inf_nan=False)
     ispS: float = Field(default=0.0, ge=0, le=MAX_ISP_S, allow_inf_nan=False)
+    stages: list[StageSpec] = Field(default_factory=list, max_length=MAX_STAGES)  # below the spacecraft, in the order they burn
     orbit: Optional[OrbitSpec] = None
     state: Optional[StateSpec] = None
 
@@ -73,6 +91,7 @@ class PropulsionSpec(BaseModel):
     propellantKg: float = Field(ge=0, le=MAX_MASS_KG, allow_inf_nan=False)
     thrustN: float = Field(ge=0, le=MAX_THRUST_N, allow_inf_nan=False)
     ispS: float = Field(ge=0, le=MAX_ISP_S, allow_inf_nan=False)
+    stages: list[StageSpec] = Field(default_factory=list, max_length=MAX_STAGES)
 
 
 class OrbitPreviewRequest(BaseModel):
@@ -130,6 +149,7 @@ class ManeuverCreate(BaseModel):
     radialMPerS: float = Field(default=0.0, ge=-MAX_DELTA_V_M_PER_S, le=MAX_DELTA_V_M_PER_S, allow_inf_nan=False)
     deltaVMPerS: Optional[Velocity3] = None
     centered: bool = True
+    separateAfter: bool = False  # drop the stage that began the burn when the burn is over (if it is still there)
     label: str = Field(default="", max_length=64)
 
     @model_validator(mode="after")
@@ -213,6 +233,7 @@ class MissionPlanRequest(BaseModel):
     arrivalS: Optional[float] = Field(default=None, ge=-MAX_TIME_S, le=MAX_TIME_S, allow_inf_nan=False)
     # Rendezvous only, and the only one of these times it takes: arrive at most this long from now (default: eight revolutions of the target).
     withinS: Optional[float] = Field(default=None, gt=0, le=MAX_TIME_S, allow_inf_nan=False)
+    separateAfterDeparture: bool = False  # drop the stage that began the departure burn when that burn is over (if it is still there)
 
     @model_validator(mode="after")
     def _window(self) -> "MissionPlanRequest":
