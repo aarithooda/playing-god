@@ -52,6 +52,12 @@ def orbit(svc, craft):
     return craft_of(svc.snapshot(), craft.id).spacecraft.orbit
 
 
+def about(state, craft):
+    """(position, velocity) of a spacecraft from the first body of the universe."""
+    body, probe = state.bodies[0], craft_of(state, craft.id)
+    return tuple(tuple(getattr(getattr(probe, q), k) - getattr(getattr(body, q), k) for k in "xyz") for q in ("positionM", "velocityMPerS"))
+
+
 def turned(after: float, before: float) -> float:
     return (after - before + 180.0) % 360.0 - 180.0
 
@@ -225,6 +231,48 @@ def test_what_comes_down_is_slowed_by_the_air_and_stops_at_the_ground():
     assert state.halt is not None and craft.id in state.halt.bodyIds
     assert 60.0 < state.halt.relativeSpeedMPerS < 700.0  # it falls at the terminal speed; the ground moves along with half a kilometre a second at most
     assert craft_of(state, craft.id).spacecraft.orbit.altitudeM == pytest.approx(5.0, abs=2.0)
+    air = craft_of(state, craft.id).spacecraft.air
+    assert air.densityKgPerM3 == pytest.approx(1.225, rel=0.01) and air.sizeLostPerRevolutionM is None  # there is no next revolution
+
+
+@pytest.mark.parametrize("area", [10.0, 1.0e4])
+def test_even_a_sail_comes_down_without_holding_up_the_simulation(area):
+    """100 kg behind 10,000 m^2 would float down at a metre a second in millions of steps. Nothing falls slower than 98 m/s here (STOPPING), and only
+    what has lost its orbital speed already meets that limit."""
+    svc = lone_planet(drag=True)
+    craft = add_craft(svc, planet_id(svc), 130e3, inclinationDeg=90.0, anglesFrom="equator", dry=100.0, propellant=0.0, thrust=0.0, isp=0.0)
+    svc.update_spacecraft(craft.id, SpacecraftUpdate(dragAreaM2=area))
+    limited, state = 0.0, svc.snapshot()
+    while state.halt is None and state.simulationTimeS < 2.0 * DAY:
+        svc.step(20.0 if state.simulationTimeS > 0.0 and height < 120e3 else 1000.0)
+        state = svc.snapshot()
+        r, v = about(state, craft)
+        height, through = orbits.norm(r) - EARTH.mean_radius_m, orbits.norm(environment.through_air(EARTH, r, v))
+        if craft_of(state, craft.id).spacecraft.air.dragMPerS2 > 0.999 * environment.STOPPING * through:
+            limited = max(limited, through)
+    assert state.halt is not None and svc._sim.steps_done < 20_000
+    assert -orbits.dot(v, orbits.unit(r)) == pytest.approx(9.8 / environment.STOPPING, rel=0.05)
+    assert 0.0 < limited < 1.1e3
+
+
+@pytest.mark.parametrize("dt", [10.0, 50.0, 200.0, 1000.0])
+def test_the_moment_it_touches_the_ground_does_not_depend_on_the_steps(dt):
+    """The engine goes back from the first overlap to the touch, through the air it came through."""
+    svc = lone_planet(oblateness=True, drag=True)
+    earth = planet_id(svc)
+    falling = add_craft(svc, earth, 130e3, name="Falling", inclinationDeg=30.0, dry=100.0, propellant=0.0, thrust=0.0, isp=0.0)
+    svc.update_spacecraft(falling.id, SpacecraftUpdate(dragAreaM2=1.0e4))
+    other = add_craft(svc, earth, 900e3, name="Other", inclinationDeg=80.0)
+    while (halt := svc.step(dt).halt) is None:
+        assert svc.snapshot().simulationTimeS < 2000.0
+    r, v = about(svc.snapshot(), falling)
+    assert halt.refined and orbits.norm(r) - EARTH.mean_radius_m == pytest.approx(5.0, abs=0.01)
+    # the other satellite is where it would be if nothing had happened
+    alone = lone_planet(oblateness=True, drag=True)
+    same = add_craft(alone, planet_id(alone), 900e3, name="Other", inclinationDeg=80.0)
+    alone.step(halt.simulationTimeS)
+    (r1, v1), (r2, v2) = about(svc.snapshot(), other), about(alone.snapshot(), same)
+    assert math.dist(r1, r2) < 0.05 and math.dist(v1, v2) < 1e-4
 
 
 # ------------------------------------------------------------------------------------------------ and to nothing else

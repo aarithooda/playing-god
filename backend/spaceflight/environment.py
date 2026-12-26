@@ -38,6 +38,10 @@ WOBBLE_BELOW, WOBBLE_ABOVE = 6.0, 9.0
 # a REBOUND particle as numbers: how many, and where the velocity, the acceleration and the mass begin
 WIDTH, SPEED, PULL, MASS = (n // 8 for n in (ctypes.sizeof(rebound.Particle), rebound.Particle.vx.offset, rebound.Particle.ax.offset, rebound.Particle.m.offset))
 UNFELT = 1.0e-16  # [m/s^2] flattening that pulls less than this is left out: five centimetres in a year
+# [1/s] drag takes away at most this part of the speed through the air per second. Only a body that has already lost its orbital speed (below about 1 km/s)
+# meets the limit. Without it a light one floats down in steps of a tenth of a second and less, and the simulation stands still. Nothing falls slower than
+# 98 m/s with it; a compact satellite, some hundred kilograms per square metre, does not anyway.
+STOPPING = 0.1
 GROWTH = 1.05  # what still acts on a spacecraft while its shell holds, compared with the value at the border of the shell
 
 
@@ -160,12 +164,13 @@ def through_air(figure: Figure, r: Vec, v: Vec) -> Vec:
 
 
 def drag(figure: Figure, r: Vec, v: Vec, radius_m: float, ballistic: float) -> Vec:
-    """Acceleration [m/s^2]. `ballistic`: Cd A / m [m^2/kg]; `radius_m`: of the body in the universe, from which heights are measured."""
+    """Acceleration [m/s^2]. `ballistic`: Cd A / m [m^2/kg]; `radius_m`: of the body in the universe, from which heights are measured.
+    Near the ground it is held at what stops a body within ten seconds (`STOPPING`)."""
     density = figure.air.density(orbits.norm(r) - radius_m) if figure.air is not None else 0.0
     if density == 0.0:
         return 0.0, 0.0, 0.0
     w = through_air(figure, r, v)
-    k = -0.5 * density * ballistic * orbits.norm(w)
+    k = -min(0.5 * density * ballistic * orbits.norm(w), STOPPING)
     return k * w[0], k * w[1], k * w[2]
 
 

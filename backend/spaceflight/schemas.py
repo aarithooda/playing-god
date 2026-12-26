@@ -62,7 +62,7 @@ class AirOut(BaseModel):
     bodyId: str
     densityKgPerM3: float
     dragMPerS2: float
-    sizeLostPerRevolutionM: Optional[float] = None  # by how much one revolution at the present rate lowers the semi-major axis; null when unbound
+    sizeLostPerRevolutionM: Optional[float] = None  # by how much one revolution at the present rate lowers the semi-major axis; null when there is no next one
 
 
 class SpacecraftOut(BaseModel):

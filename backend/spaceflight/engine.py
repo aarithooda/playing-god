@@ -29,7 +29,7 @@ from backend.spaceflight import missions as mission_rules
 from backend.spaceflight import assist, environment, gravity_assist, interplanetary, lambert, orbits, rendezvous, windows
 from backend.spaceflight.craft import Halt, Maneuver, Mission, Spacecraft
 from backend.spaceflight.drive import Drive, performance as propulsion_performance
-from backend.spaceflight.dynamics import ActiveBurn, Hierarchy, build_hierarchy, burn_vector, gravitators, relative_state, surrounded
+from backend.spaceflight.dynamics import ActiveBurn, Hierarchy, build_hierarchy, burn_vector, coast, gravitators, relative_state, surrounded
 from backend.spaceflight.interplanetary import design as design_transfer
 from backend.spaceflight.planner import TransferRequest, account_for_stages
 from backend.spaceflight.propulsion import exhaust_velocity, mass_flow
@@ -224,6 +224,12 @@ class SpaceflightMixin:
             found.update(zip(("nodeDriftDegPerDay", "periapsisDriftDegPerDay"), (math.degrees(rate) * 86400.0 for rate in turning)))
         return orbit.model_copy(update=found)
 
+    @staticmethod
+    def _flight_stays_up(r, v, mu: float, surface: float) -> bool:
+        """Whether an orbit is closed and clears the surface: only then is there a next revolution."""
+        el = orbits.state_to_elements(r, v, mu)
+        return el.e < 1.0 and el.periapsis > surface
+
     def _flight_air_out(self, craft: Spacecraft, p) -> Optional[AirOut]:
         """The air the spacecraft flies through, if the universe counts it and there is any."""
         if not self._flight.forces.drag:
@@ -236,7 +242,7 @@ class SpaceflightMixin:
                 a = environment.drag(figure, r, v, q.r, craft.drag_area_m2 * craft.drag_coefficient / p.m)
                 mu = self._sim.G * (q.m + p.m)
                 size = 1.0 / (2.0 / orbits.norm(r) - orbits.dot(v, v) / mu)  # semi-major axis; da/dt = 2 a^2 (v . acceleration) / mu
-                lost = -2.0 * size * size * orbits.dot(v, a) / mu * 2.0 * math.pi * math.sqrt(size ** 3 / mu) if size > 0.0 else None
+                lost = -2.0 * size * size * orbits.dot(v, a) / mu * 2.0 * math.pi * math.sqrt(size ** 3 / mu) if self._flight_stays_up(r, v, mu, q.r) else None
                 return AirOut(bodyId=body_id, densityKgPerM3=density, dragMPerS2=orbits.norm(a), sizeLostPerRevolutionM=lost)
         return None
 
@@ -1147,8 +1153,9 @@ class SpaceflightMixin:
         _, c, estimate = best
         a, b = by_id[c.first_id], by_id[c.second_id]
         refined = None
-        if not self._flight.executing():  # the back-integration follows gravity only: not valid across a burn
-            refined = refine_contact(sim, c.first_id, c.second_id, c.time_s - abs(c.dt_last_done), a.r + b.r)
+        if not self._flight.executing():  # the way back knows no thrust: not valid across a burn
+            with surrounded(self._flight_surroundings()):
+                refined = refine_contact(sim, c.first_id, c.second_id, c.time_s - abs(c.dt_last_done), a.r + b.r, coast)
         if refined is not None:
             for p in sim.particles:
                 (p.x, p.y, p.z), (p.vx, p.vy, p.vz) = refined.states[p.name]
