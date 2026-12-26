@@ -23,6 +23,8 @@ import math
 import traceback
 from typing import Callable
 
+from rebound.binarydata_field_descriptor import REB_BINARYDATA_DTYPE
+
 from backend.impact.models.perfect_merge import PairBody, merge_pair
 
 Vec = list[float]
@@ -127,6 +129,22 @@ def collapse_threshold(sim) -> float:
     return max(COLLAPSE_SAFETY * (radii[0] + radii[1]) / bound, resolution)
 
 
+_PRS23 = None  # (offset, ctype, value) of "adaptive_mode = PRS23" in IAS15's state, learned once from REBOUND's own field table
+
+
+def uses_prs23(sim) -> bool:
+    """`sim.integrator.adaptive_mode` is PRS23. Reading that attribute makes REBOUND build a documented object (0.4 ms, more than a whole
+    IAS15 step of 21 bodies), and the guard asks before every chunk, so the number is read from the field itself."""
+    global _PRS23
+    integrator = sim.integrator
+    if _PRS23 is None:
+        field = integrator.callbacks.field_descriptor_list.field_descriptor_for_name("adaptive_mode")
+        values = {e.name.decode("utf-8").upper(): e.value for e in field.enum_descriptor_list}
+        _PRS23 = (field.offset, REB_BINARYDATA_DTYPE[field.dtype], values["PRS23"])
+    offset, ctype, value = _PRS23
+    return ctype.from_address(integrator.state + offset).value == value
+
+
 class StepCollapseGuard:
     """Watches the internal steps of one `integrate` call (from the heartbeat) and hands a collapsed PRS23 step to GLOBAL.
 
@@ -140,7 +158,7 @@ class StepCollapseGuard:
         self._armed = False
 
     def arm(self, sim) -> None:
-        self._armed = str(sim.integrator.adaptive_mode).upper() == "PRS23"
+        self._armed = uses_prs23(sim)
         self._left = 0
         if self._armed:
             self._threshold = collapse_threshold(sim)

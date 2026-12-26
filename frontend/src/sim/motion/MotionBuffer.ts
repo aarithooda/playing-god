@@ -155,7 +155,8 @@ export class MotionBuffer {
       const measured = this.lastIntervalS / stepS;
       this.costPerSimS = this.costPerSimS === null ? measured : 0.5 * this.costPerSimS + 0.5 * measured;
     }
-    if (!opts.hold) this.lastArrivalWallMs = opts.wallMs;
+    // Only while playing do states follow each other: the time after a single step is the user's, not the backend's.
+    if (!opts.hold) this.lastArrivalWallMs = opts.playing ? opts.wallMs : null;
     let intervalS = this.costPerSimS === null ? DEFAULT_INTERVAL_S : this.costPerSimS * (opts.nextStepS ?? stepS);
     intervalS = Math.min(MAX_INTERVAL_S, Math.max(MIN_INTERVAL_S, intervalS * INTERVAL_PADDING));
     if (!opts.playing) intervalS = Math.min(intervalS, SINGLE_STEP_MAX_S);
@@ -234,6 +235,15 @@ export class MotionBuffer {
     this.anchorWallMs = wallMs;
     this.rateSimPerWallMs = 0;
     // The time the picture stood still is not an arrival gap: measuring across it would make the first state after Resume crawl.
+    this.lastArrivalWallMs = null;
+    this.lastIntervalS = 0;
+  }
+
+  /**
+   * The stepping has ended by itself (an advance arrived, the simulation stopped at a contact): unlike a pause, nobody asked the picture to
+   * stop where it is, so it runs on to the newest state and stops there. The time until the next state is not an arrival gap.
+   */
+  settle(): void {
     this.lastArrivalWallMs = null;
     this.lastIntervalS = 0;
   }

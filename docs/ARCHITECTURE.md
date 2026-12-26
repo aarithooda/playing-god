@@ -73,7 +73,7 @@ labelled perfect merge); if that also fails the step is rolled back (HTTP 500 `c
 `CollisionState` serialisation (`collision_state.py`). Every record carries fidelity labels; **cratering is Unsupported**, and the
 scientific content is **provisional** (D-038, D-059).
 
-## Space Mission Design (D-070)
+## Space Mission Design (D-070, D-073, D-074)
 
 Spacecraft are particles of the same REBOUND simulation (`craft-<12 hex>`, `kind: "spacecraft"`); what the simulation does not hold
 (propellant, engine, manoeuvre nodes, missions, the collision halt) is a `SpaceflightBook` of immutable records that the engine
@@ -82,7 +82,8 @@ behaviour from `SpaceflightMixin`: a step is split at manoeuvre node times, impu
 finite burns add a thrust force (REBOUND `additional_forces`, analytic mass) between ignition and cut-off, and missions are judged on
 the actual state after every committed step. The transfer planner works on a private copy of the simulation outside the engine lock.
 The frontend draws conics from backend elements, the recorded path and the planner's samples, all relative to a body; it still has no
-integrator. Full description, physics, validation and limits: [SPACE_MISSION_DESIGN.md](SPACE_MISSION_DESIGN.md).
+integrator. Transfers between planets start from a launch-window survey (Lambert arcs between N-body positions) and are then designed on
+the same private copy with every body's gravity; orbit changes by goal use the same burn code. Full description, physics, validation and limits: [SPACE_MISSION_DESIGN.md](SPACE_MISSION_DESIGN.md).
 
 ## Multi-universe model
 

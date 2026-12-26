@@ -2,6 +2,7 @@ import React from 'react';
 import { formatDuration } from '../../sim/format';
 import { formatVector } from '../../sim/diagnosticsFormat';
 import { impactSpeedBasis } from '../../sim/collision/describe';
+import { formatMass } from '../../sim/spaceflight/format';
 import { eventFocusBodyId, type EventView } from '../../sim/viewModel';
 import { btnStyle, drawerSectionStyle } from './styles';
 import { theme } from './theme';
@@ -29,6 +30,9 @@ export function describeFidelity(summary: Record<string, string>): string {
   return Object.entries(summary).map(([quantity, label]) => `${quantity}: ${label}`).join(' · ');
 }
 
+/** Something a spacecraft did, at a moment that is known exactly (a contact is detected). */
+const onBoard = (event: EventView): boolean => event.type === 'maneuver' || event.type === 'separation';
+
 export function describeEvent(event: EventView, bodyName: (id: string) => string): string {
   if (event.type === 'collision') {
     const [target, projectile] = event.bodyIds;
@@ -41,6 +45,11 @@ export function describeEvent(event: EventView, bodyName: (id: string) => string
     if (event.phase === 'ignition') return `${craft} ignited its engine for a ${event.commandedDeltaVMPerS.toPrecision(4)} m/s burn${about}`;
     const what = event.phase === 'cutoff' ? 'engine cutoff' : 'impulsive burn';
     return `${craft}: ${what}, ${event.deliveredDeltaVMPerS.toPrecision(4)} m/s delivered of ${event.commandedDeltaVMPerS.toPrecision(4)} m/s commanded${about}`;
+  }
+  if (event.type === 'separation') {
+    const craft = bodyName(event.bodyIds[0] ?? '?');
+    return event.reason === 'empty' ? `${craft} used up ${event.stageName} and dropped it`
+      : `${craft} separated from ${event.stageName}, which had ${formatMass(event.propellantLeftKg)} of propellant left`;
   }
   if (event.type === 'contact') {
     const [a, b] = event.bodyIds;
@@ -80,7 +89,7 @@ export const EventTimeline: React.FC<EventTimelineProps> = ({
               borderRadius: '8px',
               fontSize: '12px',
               lineHeight: 1.5,
-              borderLeft: `2px solid ${event.type === 'collision' ? theme.warn : event.type === 'maneuver' ? theme.info : theme.danger}`,
+              borderLeft: `2px solid ${event.type === 'collision' ? theme.warn : onBoard(event) ? theme.info : theme.danger}`,
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
                 <strong>{event.type.toUpperCase()} · {event.id}</strong>
@@ -88,19 +97,19 @@ export const EventTimeline: React.FC<EventTimelineProps> = ({
                   title={`${event.simulationTimeS} seconds as reported by the backend`}
                   style={{ color: theme.textMuted }}
                 >
-                  {event.type === 'maneuver' ? 'at' : 'detected at'} t = {formatDuration(event.simulationTimeS)}
+                  {onBoard(event) ? 'at' : 'detected at'} t = {formatDuration(event.simulationTimeS)}
                 </span>
               </div>
               <div>{describeEvent(event, bodyName)}</div>
               {onSelectBody && focusId !== undefined && activeBodyIds?.has(focusId) && (
                 <button
                   type="button"
-                  aria-label={`${event.type === 'maneuver' || event.type === 'contact' ? 'Select' : 'Highlight surviving body'} ${bodyName(focusId)}`}
+                  aria-label={`${onBoard(event) || event.type === 'contact' ? 'Select' : 'Highlight surviving body'} ${bodyName(focusId)}`}
                   aria-pressed={selectedBodyId === focusId}
                   onClick={() => onSelectBody(focusId)}
                   style={{ ...btnStyle, marginTop: '6px', marginRight: '6px', fontSize: '11px', padding: '3px 9px' }}
                 >
-                  {event.type === 'maneuver' || event.type === 'contact' ? 'Select' : 'Highlight surviving body:'} {bodyName(focusId)}
+                  {onBoard(event) || event.type === 'contact' ? 'Select' : 'Highlight surviving body:'} {bodyName(focusId)}
                 </button>
               )}
               {event.type === 'collision' ? (
@@ -127,8 +136,12 @@ export const EventTimeline: React.FC<EventTimelineProps> = ({
                 </>
               ) : event.type === 'maneuver' ? (
                 <div style={{ color: theme.textMuted, marginTop: '3px' }}>
-                  {event.label ? `${event.label} · ` : ''}{event.mode} burn · propellant used {event.propellantUsedKg.toPrecision(4)} kg
+                  {event.label ? `${event.label} · ` : ''}{event.mode} burn{event.phase === 'ignition' ? '' : ` · propellant used ${formatMass(event.propellantUsedKg)}`}
                   {event.missionId ? ' · part of a mission' : ''}
+                </div>
+              ) : event.type === 'separation' ? (
+                <div style={{ color: theme.textMuted, marginTop: '3px' }}>
+                  the stage weighed {formatMass(event.stageMassKg)} · it is not followed any further
                 </div>
               ) : event.type === 'contact' ? (
                 <div style={{ color: theme.textMuted, marginTop: '3px' }}>

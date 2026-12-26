@@ -46,12 +46,12 @@ describe("useSimulation feeds the motion buffer", () => {
     let t = 0;
     const { result } = setup({ step: async () => { t += 1e6; return stepResponse([sun, movedEarth(t)], t); } });
     await flush();
+    const before = performance.now(); // the wall clock is real here: read it before the step, so that a busy machine cannot make the test fail
     await act(async () => { await result.current.stepOnce(); });
     expect(result.current.motion.size).toBe(2);
     expect(result.current.motion.latestTimeS).toBe(1e6);
-    const wall = performance.now();
-    expect(result.current.motion.displayTime(wall)).toBeLessThan(5e4); // (a few ms of fake time may have passed) still showing the previous state: the step is replayed, not jumped to
-    expect(result.current.motion.displayTime(wall + 1100)).toBe(1e6); // (the wall clock is real here: look ahead instead of waiting)
+    expect(result.current.motion.displayTime(before)).toBeLessThan(5e4); // still showing the previous state: the step is replayed, not jumped to
+    expect(result.current.motion.displayTime(performance.now() + 1100)).toBe(1e6); // (look ahead instead of waiting)
     expect(result.current.sim?.simulationTimeS).toBe(1e6); // the authoritative state is the latest one, immediately
   });
 

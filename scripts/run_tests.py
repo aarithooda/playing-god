@@ -5,7 +5,7 @@ Runs, in this order, and stops at the first failure (exit status 1):
 
   required:  environment check -> backend pytest -> frontend typecheck -> vitest -> production build
              -> Playwright E2E (stubbed API) -> "no tracked file was modified by the run"
-  extended (only with --extended): the three real-backend browser journeys (collision, mission design, Experiment 01)
+  extended (only with --extended): the four real-backend browser journeys (collision, mission design, Earth to Mars, Experiment 01)
 
 Nothing is skipped silently: a stage that cannot start (missing interpreter version, packages that differ from
 backend/constraints.txt, missing node_modules, missing browser) FAILS with the command that fixes it. The summary lists every
@@ -13,7 +13,7 @@ stage as PASS / FAIL / NOT RUN, and exit status 0 means every required stage ran
 
 Prerequisites (see README "Test"):
   * Python == .python-version with `pip install -r backend/requirements.txt -c backend/constraints.txt` in the active environment
-  * Node == .nvmrc (20) and `npm ci` in frontend/   (`--install` does both installs for you)
+  * Node == .nvmrc (26) and `npm ci` in frontend/   (`--install` does both installs for you)
   * Playwright's Chromium (`npx playwright install chromium`) or an installed Chrome/Chromium in PW_CHROMIUM_PATH
     (the extended journeys read E2E_CHROMIUM instead; this script forwards PW_CHROMIUM_PATH to it when only that is set)
 
@@ -46,7 +46,7 @@ def pinned_node_major() -> int:
 
 
 def node_major(output: str) -> int:
-    """`node --version` output ("v20.20.2") -> 20."""
+    """`node --version` output ("v26.15.1") -> 26."""
     return int(output.strip().lstrip("v").split(".")[0])
 
 
@@ -130,7 +130,7 @@ def _env_check() -> bool:
     else:
         have = node_major(subprocess.run(["node", "--version"], capture_output=True, text=True).stdout)
         if have != pinned_node_major():
-            print(f"FAIL: Node {have} is running, .nvmrc requires {pinned_node_major()}.  fix: nvm use (or fnm/volta use 20)")
+            print(f"FAIL: Node {have} is running, .nvmrc requires {pinned_node_major()}.  fix: install Node {pinned_node_major()}, or nvm / fnm / volta use {pinned_node_major()}")
             ok = False
     if ok:
         print(f"environment ok: Python {want}, constrained packages match, frontend dependencies installed")
@@ -171,6 +171,10 @@ def build_stages(args) -> list:
     if args.extended:
         stages += [Stage("browser: real-backend collision journey", "e2e", _cmd([npm, "run", "e2e:collision"], FRONTEND, env)),
                    Stage("browser: real-backend mission design journey", "e2e", _cmd([npm, "run", "e2e:mission"], FRONTEND, env)),
+                   Stage("browser: real-backend Earth to Mars journey", "e2e", _cmd([npm, "run", "e2e:interplanetary"], FRONTEND, env)),
+                   Stage("browser: real-backend rendezvous journey", "e2e", _cmd([npm, "run", "e2e:rendezvous"], FRONTEND, env)),
+                   Stage("browser: real-backend journey home from the Moon", "e2e", _cmd([npm, "run", "e2e:homeward"], FRONTEND, env)),
+                   Stage("browser: real-backend Apollo journey on two stages", "e2e", _cmd([npm, "run", "e2e:apollo"], FRONTEND, env)),
                    Stage("browser: Experiment 01 journey", "e2e", _cmd([npm, "run", "e2e"], FRONTEND, env))]
     stages.append(Stage("no tracked file modified by the run", "setup", _tracked_clean_stage(before)))
     if args.only:
@@ -182,7 +186,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--install", action="store_true", help="install pinned backend and frontend dependencies first")
     ap.add_argument("--only", choices=["backend", "frontend", "e2e"], help="run one group (setup checks always run)")
-    ap.add_argument("--extended", action="store_true", help="also run the three real-backend browser journeys")
+    ap.add_argument("--extended", action="store_true", help="also run the four real-backend browser journeys")
     ap.add_argument("--list", action="store_true", help="print the stages and exit")
     args = ap.parse_args(argv)
     stages = build_stages(args)

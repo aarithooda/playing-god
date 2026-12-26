@@ -5,7 +5,7 @@
 // fitted extent can end up underneath a panel. This scales the default camera distance up, never down, just
 // enough that the fitted extent fits the visible horizontal slice. The closer default camera leaves more room
 // around outer preset bodies on ordinary screens; narrow windows pull back only as much as their free area needs.
-import { DEFAULT_CAMERA_POSITION, FIT_EXTENT_UNITS } from "./renderTransform";
+import { DEFAULT_CAMERA_POSITION, FIT_EXTENT_UNITS, type ScenePosition } from "./renderTransform";
 
 /** Room kept beyond the fitted extent: perspective makes nearer bodies spread wider than their x suggests. */
 export const FRAMING_MARGIN = 1.05;
@@ -45,6 +45,24 @@ export const DEFAULT_NEAR = 0.1;
 export const MIN_NEAR = 1e-5;
 /** The near plane is this fraction of the smallest displayed radius, so a focused body is never clipped. */
 export const NEAR_FRACTION_OF_MIN_RADIUS = 0.25;
+
+/**
+ * Distance from the camera to the closest body centre, where the bodies are DRAWN (`shownAt`; their committed position when nothing is
+ * buffered). A paused picture is up to a step behind the committed state, which for a spacecraft can be thousands of times its distance to
+ * the camera: a near plane set from the committed positions then clips away the very thing the camera looks at.
+ */
+export function nearestBodyDistance(
+  camera: { x: number; y: number; z: number },
+  bodies: readonly { id: string; position: ScenePosition }[],
+  shownAt: (id: string) => ScenePosition | undefined,
+): number {
+  let nearest = Infinity;
+  for (const b of bodies) {
+    const p = shownAt(b.id) ?? b.position;
+    nearest = Math.min(nearest, Math.hypot(camera.x - p[0], camera.y - p[1], camera.z - p[2]));
+  }
+  return nearest;
+}
 
 /** The near plane is at most this fraction of the distance to the nearest body centre, so that body is never clipped. */
 export const NEAR_FRACTION_OF_NEAREST_DISTANCE = 0.1;

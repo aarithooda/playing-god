@@ -10,6 +10,7 @@ import { btnStyle, panelStyle } from "./components/ui/styles";
 import { theme } from "./components/ui/theme";
 import { useAmbientSound } from "./sim/ambientSound";
 import { useCatalogue } from "./sim/useCatalogue";
+import { useVehicles } from "./sim/useVehicles";
 import { useOrbitLab } from "./sim/useOrbitLab";
 import { useUniverses } from "./sim/useUniverses";
 import { UniverseWorkspace } from "./UniverseWorkspace";
@@ -35,6 +36,7 @@ function useWindowWidth(): number {
 export default function App() {
   const universes = useUniverses(client);
   const catalogue = useCatalogue(client);
+  const vehicles = useVehicles(client);
   const orbitLab = useOrbitLab(client, universes.refresh);
   // The drawer opens on the Add tool (not on a phone); the inspector appears only once a body is selected.
   const [sidebars, setSidebars] = useState<SidebarState>(() => initialSidebars(window.innerWidth));
@@ -123,6 +125,7 @@ export default function App() {
       universePanel={universePanel}
       notices={notices}
       catalogue={catalogue}
+      vehicles={vehicles}
       orbitLab={orbitLab}
       apiClient={client}
       switchDisabled={switchDisabled}

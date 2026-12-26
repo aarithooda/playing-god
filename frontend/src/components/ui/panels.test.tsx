@@ -1,10 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { earth, mergerEvent, sun } from "../../test/fixtures";
 import { toBodyView, toEventView } from "../../sim/viewModel";
 import { BodyInspector } from "./BodyInspector";
 import { CreateBodyPanel } from "./CreateBodyPanel";
 import { SimulationBar } from "./SimulationBar";
+import { calendarFor } from "../../sim/calendar";
 import type { ViewControlContract } from "../../sim/viewControlContract";
 import { EventTimeline } from "./EventTimeline";
 
@@ -117,6 +118,50 @@ describe("SimulationBar", () => {
     expect(screen.queryByRole("button", { name: "Play" })).toBeNull(); // one control: it shows the action that applies now
     fireEvent.click(screen.getByRole("button", { name: "Pause" }));
     expect(h.onPause).toHaveBeenCalledTimes(1);
+  });
+
+  it("advances to an upcoming event, a duration from now or a date, and never into the past", () => {
+    const onRunTo = vi.fn();
+    render(<SimulationBar {...bar} onRunTo={onRunTo} calendar={calendarFor("J2000.0")}
+      timeTargets={[{ key: "a", label: "the departure burn of Explorer 1", timeS: 7200 }, { key: "b", label: "what has passed", timeS: 60 }]} />);
+    const open = () => fireEvent.click(screen.getByRole("button", { name: "Advance to a time" }));
+    open();
+    const events = within(screen.getByRole("list", { name: "Upcoming events" })).getAllByRole("button");
+    expect(events.map((b) => b.textContent)).toEqual(["The departure burn of Explorer 1in 1 h 0 min"]);
+    fireEvent.click(events[0]!);
+    expect(onRunTo).toHaveBeenLastCalledWith(7200, "the departure burn of Explorer 1");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    open();
+    fireEvent.change(screen.getByLabelText("Time from now"), { target: { value: "2" } });
+    fireEvent.submit(screen.getByRole("form", { name: "Advance by a duration" }));
+    expect(onRunTo).toHaveBeenLastCalledWith(3600 + 2 * 86400, "2 days on");
+    open();
+    const date = screen.getByRole("form", { name: "Advance to a date" });
+    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "1999-12-31" } });
+    fireEvent.submit(date);
+    expect(onRunTo).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/has passed/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2000-01-11" } });
+    fireEvent.submit(date);
+    expect(onRunTo).toHaveBeenLastCalledWith(10 * 86400, "11 Jan 2000");
+  });
+
+  it("Escape closes the advance dialog and returns to its button", () => {
+    render(<SimulationBar {...bar} onRunTo={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Advance to a time" }));
+    expect(screen.queryByLabelText("Date")).toBeNull(); // no calendar without an epoch
+    fireEvent.keyDown(screen.getByLabelText("Time from now"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Advance to a time" }));
+  });
+
+  it("shows the date at the clock, and the progress of an advance with Pause to stop it", () => {
+    const { rerender } = render(<SimulationBar {...bar} calendar={calendarFor("J2000.0")} simulationTimeS={0} />);
+    expect(screen.getByTestId("sim-date").textContent).toBe("1 Jan 2000");
+    rerender(<SimulationBar {...bar} playing simulationTimeS={250} warp={{ startS: 0, targetS: 1000, label: "the departure burn" }} />);
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25");
+    expect(screen.getByTestId("sim-state").textContent).toBe("Advancing to the departure burn");
+    expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
   });
 
   it("BUG 2: Pause acts when the button is PRESSED, not when it is released (the picture kept moving while the mouse button was down)", () => {

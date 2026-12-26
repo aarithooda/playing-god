@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createApiClient } from "./client";
 import { ApiError } from "./errors";
+import { craft } from "../test/flightFixtures";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -45,6 +46,12 @@ describe("scoped client", () => {
     for (const m of mutations) expect(m).toMatch(/\?activationEpoch=4$/);
     expect(mutations.every((m) => m.includes("/api/v1/universes/uni-b/"))).toBe(true);
     expect(mutations[1]).toContain("/bodies/b%201?");
+  });
+
+  it("a separation is a change of one spacecraft and answers with it", async () => {
+    const { client, calls } = setup(() => json(craft()));
+    expect((await client.scoped(scope).separateStage("craft 1")).spacecraft?.stages).toEqual([]);
+    expect(calls()).toEqual(["POST /api/v1/universes/uni-b/spacecraft/craft%201/separate?activationEpoch=4"]);
   });
 
   it("reads carry no epoch and are scoped to the universe", async () => {

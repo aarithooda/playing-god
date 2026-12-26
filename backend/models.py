@@ -4,7 +4,7 @@ from typing import Annotated, Literal, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
 
 from backend.catalogue import catalogue_ids
-from backend.spaceflight.schemas import ContactEvent, HaltOut, ManeuverEvent, SpaceflightOut, SpacecraftOut
+from backend.spaceflight.schemas import ContactEvent, HaltOut, ManeuverEvent, SeparationEvent, SpaceflightOut, SpacecraftOut
 
 # Request bounds (documented in the contract). Finite floats only: NaN and +/-Infinity are rejected.
 MAX_MASS_KG = 1.0e45  # ~5e14 solar masses
@@ -341,7 +341,7 @@ class Event(BaseModel):
     spinAddedKgM2PerS: Vec3  # orbital angular momentum booked as remnant spin (bookkeeping only)
 
 
-AnyEvent = Annotated[Union[Event, CollisionEventOut, ManeuverEvent, ContactEvent], Field(discriminator="type")]
+AnyEvent = Annotated[Union[Event, CollisionEventOut, ManeuverEvent, ContactEvent, SeparationEvent], Field(discriminator="type")]
 
 
 class DetectionSummary(BaseModel):

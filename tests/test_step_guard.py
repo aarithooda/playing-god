@@ -250,3 +250,13 @@ def test_watchdog_stops_a_genuinely_stalled_engine_and_rolls_back(svc, monkeypat
     simulation.select_ias15(svc._sim)  # the rolled-back engine was rebuilt with the stalling criterion
     svc.step_time_limit_s = 10.0
     assert svc.step(5.0).simulationTimeS == 5.0
+
+
+def test_a_universe_route_names_the_reason_so_that_a_client_can_ask_for_a_smaller_step(registry):
+    svc = registry.get("uni-default").engine
+    colliding_pair(svc)
+    svc.step_time_limit_s = -1.0
+    client = TestClient(app)
+    epoch = client.get("/api/v1/universes").json()["activationEpoch"]
+    r = client.post(f"/api/v1/universes/uni-default/step?activationEpoch={epoch}", json={"dtS": 150.0})
+    assert r.status_code == 503 and r.json()["code"] == "step_timeout" and "wall-clock budget" in r.json()["detail"]

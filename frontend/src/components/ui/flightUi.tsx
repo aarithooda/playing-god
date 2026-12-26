@@ -1,6 +1,7 @@
 // Small shared pieces of the mission-design panels (labelled number fields, fact rows, the mission status badge).
 import React from 'react';
 import type { MissionStatus } from '../../api/types';
+import { splitSmall } from '../../sim/spaceflight/format';
 import { errorTextStyle, inputStyle, labelStyle, noteTextStyle } from './styles';
 import { theme } from './theme';
 
@@ -11,7 +12,7 @@ export const NumberField: React.FC<{
     <label htmlFor={id} style={labelStyle}>{label}{unit ? <span style={{ color: theme.textFaint }}> ({unit})</span> : null}</label>
     <input id={id} type="text" inputMode="decimal" autoComplete="off" spellCheck={false} value={value} disabled={disabled}
       aria-invalid={invalid} onChange={(e) => onChange(e.target.value)}
-      style={{ ...inputStyle, ...(invalid ? { borderColor: theme.danger } : {}), ...(disabled ? { opacity: 0.55 } : {}) }} />
+      style={{ ...inputStyle, ...(invalid ? { border: `1px solid ${theme.danger}` } : {}), ...(disabled ? { opacity: 0.55 } : {}) }} />
     {hint && <span style={{ ...noteTextStyle, fontSize: 10.5 }}>{hint}</span>}
   </div>
 );
@@ -27,6 +28,14 @@ export const SelectField: React.FC<{
   </div>
 );
 
+/** Asks for the stage that begins a burn to be dropped when the burn is over, even if it is not empty. */
+export const DropStage: React.FC<{ name: string; after: string; checked: boolean; onChange: (checked: boolean) => void }> = ({ name, after, checked, onChange }) => (
+  <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 12, lineHeight: 1.45 }}>
+    <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} style={{ marginTop: 2 }} />
+    <span>Drop {name} after {after}, even with propellant left <span style={{ color: theme.textMuted }}>(it is always dropped once empty)</span></span>
+  </label>
+);
+
 export const grid2: React.CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 10px' };
 
 /** A label / value row of a fact list. */
@@ -39,6 +48,12 @@ export const Fact: React.FC<{ label: string; value: React.ReactNode; testId?: st
     }}>{value}</dd>
   </div>
 );
+
+/** A very small quantity, written 2.2 × 10 to a raised power (the typeface has no raised digits of its own for all ten). */
+export const Small: React.FC<{ value: number; unit: string }> = ({ value, unit }) => {
+  const { digits, power } = splitSmall(value);
+  return <>{digits}{power !== null && <> × 10<sup style={{ fontSize: '0.75em', lineHeight: 0 }}>{String(power).replace('-', '−')}</sup></>} {unit}</>;
+};
 
 export const Facts: React.FC<{ children: React.ReactNode; label?: string }> = ({ children, label }) => (
   <dl aria-label={label} style={{ margin: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>{children}</dl>

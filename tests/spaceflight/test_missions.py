@@ -57,6 +57,21 @@ def test_a_new_mission_is_a_draft_and_planning_it_proposes_without_touching_the_
     assert trajectory.timesS == sorted(trajectory.timesS) and trajectory.timesS[-1] == pytest.approx(plan["trajectoryEndS"])
 
 
+@pytest.mark.parametrize("kind", ["orbit", "flyby"])
+def test_the_planned_path_is_sampled_where_it_bends(kind):
+    """No corner in the drawn line: seen from the body it passes, the craft moves on by less than 8 degrees between two samples (48 of them to a
+    parking orbit are 7.5 degrees), also right after the departure at 11 km/s and at the periapsis over the Moon."""
+    svc, craft = lunar_setup()
+    mission = new_mission(svc, craft, type=kind)
+    svc.plan_mission(mission.id, MissionPlanRequest())
+    path = svc.mission_trajectory(mission.id)
+    seen = [(c, *(o.sub(c, body) for body in (e, m))) for c, e, m in zip(path.spacecraftM, path.originM, path.destinationM)]
+    for near in (1, 2):
+        turns = [math.acos(min(1.0, o.dot(o.unit(a[near]), o.unit(b[near])))) for a, b in zip(seen, seen[1:]) if min(o.norm(a[near]), o.norm(b[near])) < 6.0e7]
+        assert len(turns) > 60 and max(turns) < math.radians(8.0)
+    assert len(path.timesS) < 900  # and no more than a line needs
+
+
 def test_the_plan_is_close_to_the_patched_conic_estimate_and_states_the_difference():
     """Circular coplanar Earth-Moon model: the N-body departure delta-v must agree with the two-body estimate to a fraction of a
     percent; the transfer is SHORTER than the two-body time because the Moon's gravity pulls the craft in (so the estimate is
@@ -230,6 +245,8 @@ def test_finite_burns_are_planned_with_their_gravity_losses_and_flown_as_planned
     assert result.status == "completed" and ("in_progress", "departure burn") in phases
     assert max(a["positionDifferenceM"] for a in result.agreement) < 1.0
     assert result.outcome["semiMajorAxisM"] == pytest.approx(plan["predictedOrbit"]["semiMajorAxisM"], abs=50.0)
+    assert plan["predictedOrbit"]["periapsisRadiusM"] - R_MOON == pytest.approx(100.0e3, abs=100.0)  # not only on average: a circle
+    assert plan["predictedOrbit"]["apoapsisRadiusM"] - R_MOON == pytest.approx(100.0e3, abs=100.0)
 
 
 def test_a_flyby_mission_is_judged_at_the_closest_approach():
@@ -258,15 +275,18 @@ def test_planning_works_from_a_slightly_tilted_parking_orbit_and_reports_a_large
 # ---------------------------------------------------------------------------------------------------------------
 # what is not supported is said, not approximated
 # ---------------------------------------------------------------------------------------------------------------
-def test_an_interplanetary_destination_is_unsupported_with_the_reason():
+def test_a_destination_with_another_primary_is_unsupported_with_the_reason():
+    """From a planet's orbit to ANOTHER planet's moon: neither a satellite of the origin nor a body with the same primary."""
     svc = SimulationService()
-    sun = svc.add_body(body("Sun", 1.989e30, 6.957e8, kind="star"))
+    svc.add_body(body("Sun", 1.989e30, 6.957e8, kind="star"))
     earth = svc.add_body(body("Earth", M_EARTH, R_EARTH, x=(1.496e11, 0.0, 0.0), v=(0.0, 29780.0, 0.0)))
-    mars = svc.add_body(body("Mars", 6.417e23, 3.3895e6, x=(0.0, 2.279e11, 0.0), v=(-24070.0, 0.0, 0.0)))
+    svc.add_body(body("Jupiter", 1.898e27, 6.9911e7, x=(0.0, 7.78e11, 0.0), v=(-13070.0, 0.0, 0.0)))
+    io = svc.add_body(body("Io", 8.93e22, 1.8216e6, x=(4.218e8, 7.78e11, 0.0), v=(-13070.0, 17330.0, 0.0)))
     craft = add_craft(svc, earth.id, 300.0e3, propellant=20000.0)
-    mission = new_mission(svc, craft.id, destination=mars.id)
+    mission = new_mission(svc, craft.id, destination=io.id)
     planned = svc.plan_mission(mission.id, MissionPlanRequest())
-    assert planned.status == "unsupported" and planned.plan is None and "Interplanetary transfers" in planned.reasons[0]
+    assert planned.status == "unsupported" and planned.plan is None
+    assert "Io orbits Jupiter" in planned.reasons[0].replace("the destination ", "") and "the same body" in planned.reasons[0]
     with pytest.raises(SpaceflightError) as exc:
         svc.commit_mission(mission.id)
     assert exc.value.code == "mission_not_planned"

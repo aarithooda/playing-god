@@ -5,12 +5,14 @@ import { Vector3, type Group, type PerspectiveCamera } from 'three';
 import type { PlannedTrajectoryInput, RelativePoint, SpaceflightSceneInput, SpacecraftPathInput } from '../../render/contract';
 import type { DisplayPositions } from '../../sim/motion/displayPositions';
 import { toScenePosition, type RenderTransform, type ScenePosition } from '../../sim/renderTransform';
+import { smoothPath } from '../../sim/trajectory';
 import type { SceneBody } from '../../sim/viewModel';
 
 // Space Mission Design lines (D-070). Three things, never to be confused:
 //   thin solid   the osculating orbit of a spacecraft about its reference body (the reported elements of the present state)
 //   solid        the recorded path actually flown (the recorded history), about the same body
 //   dashed       a mission's PLANNED trajectory (the planner's prediction), in its own colour
+// The flown and the planned path pass through the positions they were given and are only rounded between them, like the trails.
 // Every line is drawn relative to a body and carried with that body's displayed position each frame, so an orbit about a moving
 // body reads as an orbit. Nothing here has a pointer handler: it can never get in the way of selecting a body.
 
@@ -67,7 +69,7 @@ const PathHead: React.FC<{ craftId: string; frameId: string; from: ScenePosition
 const CraftPaths: React.FC<{ craft: SpacecraftPathInput; selected: boolean; bodies: readonly SceneBody[]; transform: RenderTransform; displayPositions: DisplayPositions; live: boolean }> = ({ craft, selected, bodies, transform, displayPositions, live }) => {
   const orbit = useMemo(() => scenePoints(craft.orbit, transform), [craft.orbit, transform]);
   const recorded = useMemo(
-    () => craft.recorded.map((piece) => ({ frameBodyId: piece.frameBodyId, points: scenePoints(piece.points, transform) })).filter((piece) => piece.points.length >= 2),
+    () => craft.recorded.map((piece) => ({ frameBodyId: piece.frameBodyId, points: smoothPath(scenePoints(piece.points, transform)) })).filter((piece) => piece.points.length >= 2),
     [craft.recorded, transform],
   );
   const frames = [...new Set([craft.frameBodyId, ...recorded.map((piece) => piece.frameBodyId)])];
@@ -125,10 +127,19 @@ const Dashed: React.FC<{ points: ScenePosition[]; faint: boolean }> = ({ points,
   );
 };
 
+/** Where a body will be when it matters: a dashed circle with its name, for the picture shows where it is now. */
+const WillBe: React.FC<{ at: readonly [number, number, number]; transform: RenderTransform; testId: string; children: React.ReactNode }> = ({ at, transform, testId, children }) => (
+  <Html position={toScenePosition({ x: at[0], y: at[1], z: at[2] }, transform)} zIndexRange={[18, 0]} style={{ pointerEvents: 'none' }}>
+    <div data-testid={testId} style={{ ...tagStyle, transform: 'translate(-50%, 12px)' }}>
+      <span style={{ display: 'inline-block', width: 9, height: 9, border: `1px dashed ${PLANNED_COLOR}`, borderRadius: '50%', marginRight: 5, verticalAlign: -1 }} />
+      {children}
+    </div>
+  </Html>
+);
+
 const PlannedPath: React.FC<{ plan: PlannedTrajectoryInput; bodies: readonly SceneBody[]; transform: RenderTransform; displayPositions: DisplayPositions }> = ({ plan, bodies, transform, displayPositions }) => {
-  const aboutOrigin = useMemo(() => scenePoints(plan.aboutOrigin, transform), [plan.aboutOrigin, transform]);
-  const aboutDestination = useMemo(() => scenePoints(plan.aboutDestination, transform), [plan.aboutDestination, transform]);
-  const ghost = plan.destinationAtArrival ? toScenePosition({ x: plan.destinationAtArrival[0], y: plan.destinationAtArrival[1], z: plan.destinationAtArrival[2] }, transform) : null;
+  const legs = useMemo(() => plan.legs.map((leg) => ({ frameBodyId: leg.frameBodyId, points: smoothPath(scenePoints(leg.points, transform)) })), [plan.legs, transform]);
+  const frames = [...new Set([...legs, ...plan.places, ...plan.nodes].map((x) => x.frameBodyId))];
   // node tags sit to the LEFT of their point: the spacecraft's own name tag is on the right of the same spot before departure
   const nodes = (frameId: string) => plan.nodes.filter((n) => n.frameBodyId === frameId).map((n) => (
     <Html key={n.label} position={toScenePosition({ x: n.position[0], y: n.position[1], z: n.position[2] }, transform)} zIndexRange={[18, 0]} style={{ pointerEvents: 'none' }}>
@@ -137,22 +148,13 @@ const PlannedPath: React.FC<{ plan: PlannedTrajectoryInput; bodies: readonly Sce
   ));
   return (
     <>
-      <Anchored bodyId={plan.originBodyId} bodies={bodies} displayPositions={displayPositions}>
-        <Dashed points={aboutOrigin} faint={!plan.committed} />
-        {ghost && (
-          <Html position={ghost} zIndexRange={[18, 0]} style={{ pointerEvents: 'none' }}>
-            <div data-testid="planned-arrival-label" style={{ ...tagStyle, transform: 'translate(-50%, 12px)' }}>
-              <span style={{ display: 'inline-block', width: 9, height: 9, border: `1px dashed ${PLANNED_COLOR}`, borderRadius: '50%', marginRight: 5, verticalAlign: -1 }} />
-              {plan.destinationName} at arrival
-            </div>
-          </Html>
-        )}
-        {nodes(plan.originBodyId)}
-      </Anchored>
-      <Anchored bodyId={plan.destinationBodyId} bodies={bodies} displayPositions={displayPositions}>
-        <Dashed points={aboutDestination} faint={!plan.committed} />
-        {nodes(plan.destinationBodyId)}
-      </Anchored>
+      {frames.map((id) => (
+        <Anchored key={id} bodyId={id} bodies={bodies} displayPositions={displayPositions}>
+          {legs.filter((leg) => leg.frameBodyId === id).map((leg, i) => <Dashed key={i} points={leg.points} faint={!plan.committed} />)}
+          {plan.places.filter((p) => p.frameBodyId === id).map((p) => <WillBe key={p.when} at={p.position} transform={transform} testId={`planned-${p.when}-label`}>{p.label}</WillBe>)}
+          {nodes(id)}
+        </Anchored>
+      ))}
     </>
   );
 };

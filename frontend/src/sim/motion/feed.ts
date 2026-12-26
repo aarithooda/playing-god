@@ -8,8 +8,9 @@ export function cutIdsOf(events: readonly SimulationEventDto[]): Set<string> {
   const ids = new Set<string>();
   for (const e of events) {
     // a contact that stopped the simulation left the pair exactly where it touched, on the path it was flying: the arc up to there is
-    // smooth. A burn changes a spacecraft's velocity inside the step: that arc is not.
-    if (e.type === "contact") continue;
+    // smooth. A stage that drops off takes the velocity it had, so the spacecraft flies on unchanged. A burn changes a spacecraft's
+    // velocity inside the step: that arc is not smooth.
+    if (e.type === "contact" || e.type === "separation") continue;
     for (const id of e.bodyIds) ids.add(id);
     if (e.type === "merger") ids.add(e.resultBodyId);
     else if (e.type === "collision") for (const id of [...e.survivingBodyIds, ...e.createdBodyIds, ...e.removedBodyIds]) ids.add(id);

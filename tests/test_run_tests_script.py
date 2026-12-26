@@ -47,7 +47,9 @@ def test_browser_spec_does_not_write_tracked_evidence_by_default():
 
 
 def test_node_is_declared_once_and_ci_reads_it():
-    assert rt.pinned_node_major() == 20 and rt.node_major("v20.20.2\n") == 20 and rt.node_major("v24.18.0") == 24
+    assert rt.pinned_node_major() == 26 and rt.node_major("v26.15.1\n") == 26 and rt.node_major("v24.18.0") == 24
+    for name in ("package.json", "package-lock.json"):
+        assert '"node": ">=26 <27"' in (ROOT / "frontend" / name).read_text(encoding="utf-8")
     for wf in ("ci.yml", "clean-clone.yml"):
         text = (ROOT / ".github" / "workflows" / wf).read_text(encoding="utf-8")
-        assert "node-version-file: .nvmrc" in text and "node-version: 20" not in text
+        assert "node-version-file: .nvmrc" in text and "node-version: " not in text

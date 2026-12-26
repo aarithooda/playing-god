@@ -39,6 +39,8 @@ describe("useSimulation: a collision halt", () => {
     expect(result.current.sim?.simulationTimeS).toBe(300);
     expect(result.current.events.map((e) => e.type)).toEqual(["contact"]);
     expect(result.current.actionError).toBeNull(); // a halt is a reported state, not an error
+    // the picture reaches the contact instead of freezing a step before it
+    expect(result.current.motion.displayTime(performance.now() + 60_000)).toBe(300);
     await advance(1000);
     expect(calls).toBe(3);
   });
@@ -46,9 +48,10 @@ describe("useSimulation: a collision halt", () => {
   it("carries manoeuvre nodes, missions and the halt of a state into the view, and empty lists when there are none", () => {
     const plain = toSimulationView(state([earth]));
     expect([plain.maneuvers, plain.missions, plain.halt]).toEqual([[], [], null]);
-    const view = toSimulationView({ ...state([earth, craft()]), spaceflight: { maneuvers: [maneuver()], missions: [mission()] }, halt });
+    const view = toSimulationView({ ...state([earth, craft()]), spaceflight: { maneuvers: [maneuver()], missions: [mission()], forces: null }, halt });
     expect(view.maneuvers[0]?.id).toBe("mnv-1");
     expect(view.missions[0]?.status).toBe("draft");
+    expect([plain.forces, view.forces]).toEqual([null, null]);
     expect(view.halt?.message).toContain("collided");
     expect(view.bodies[1]?.kind).toBe("spacecraft");
     expect(view.bodies[1]?.spacecraft?.orbit?.referenceBodyName).toBe("Earth");
@@ -78,6 +81,8 @@ describe("motion feed with spacecraft", () => {
       referenceBodyId: earth.id, commandedDeltaVMPerS: 150, deliveredDeltaVMPerS: 150, propellantUsedKg: 501, missionId: null, label: "" };
     expect([...cutIdsOf([burn])]).toEqual(["craft-111111111111"]); // the reference body keeps its smooth motion
     const contact = { id: "halt-2", type: "contact" as const, simulationTimeS: 99, estimatedContactTimeS: 99, bodyIds: ["craft-111111111111", earth.id], relativeSpeedMPerS: 7933, refined: true, involvesSpacecraft: true };
+    const separation = { id: "stage-1", type: "separation" as const, simulationTimeS: 5, bodyIds: ["craft-111111111111"], stageName: "S-IVB", stageMassKg: 41_000, propellantLeftKg: 27_500, reason: "asked" as const, maneuverId: null };
+    expect([...cutIdsOf([separation])]).toEqual([]); // the spacecraft flies on with the velocity it had
     expect([...cutIdsOf([contact])]).toEqual([]); // the state is the contact itself, on the path it was flying (D-072)
   });
 

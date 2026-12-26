@@ -707,3 +707,129 @@ Supersedes D-071 (stop on contact in every universe) and the material part (M1) 
   orbits were a few pixels. This was the cause of the failing Experiment 01 journey (`npm run e2e`), which passes now.
 - **Reconnect.** When the backend answers again, the page re-reads the universes, so the first Play after a restart works.
 - **Not done.** Tidal deformation and craters (offered, not chosen). The outcome models remain provisional and unreviewed.
+
+## D-073 — Missions between planets: surveyed as two-body arcs, designed and flown as N-body (2026-12-25)
+
+Extends D-070, whose planner knew one geometry (a planet to its own moon).
+
+- **Two models, each for what it is good at.** A launch-window survey is 3,456 Lambert arcs between N-body positions of the bodies (0.7 s with
+  the integration). The chosen window is then designed by shooting with every body's gravity on a private copy. The survey is labelled a
+  survey; a mission is judged on the simulated state only, as before.
+- **Checked against a publication.** The survey reproduces five minimum launch energies of JPL Publication 82-43 to 0.074 %. Nothing was
+  tuned to them.
+- **Windows a flight can hold.** Near half a revolution the two-body cost is low but depends violently on the date. Such points are left out of
+  the recommended windows by their sensitivity, and can still be asked for: the plan then says what they really cost.
+- **Targets.** Three burn components against the two B-plane coordinates and the arrival time. A periapsis radius alone, the target of the
+  lunar planner, leaves the approach plane and the date open.
+- **Corrections are asked for, never automatic.** The user sees the miss first. A correction becomes part of the plan, so the flight is compared
+  with what was last intended.
+- **Planning budget** raised from 25 s to 60 s; typical Mars designs take 2 to 5 s.
+- **Not done:** gravity assists, deep-space manoeuvres, more than one revolution, low thrust.
+
+## D-074 — Spacecraft and manoeuvres by intent; vehicles with sources; what the picture may do (2026-12-25)
+
+- **Orbit changes by goal.** Theory chooses the burns; flying them on a copy sets the numbers. The assistant uses the engine's own burn code,
+  so the orbit it promises is the one the simulation gives. A proposal is drawn dashed, like a mission's.
+- **Vehicles.** A figure enters the list only with its source, printed number and unit. A vehicle whose specific impulse is not stated is left
+  out rather than guessed.
+- **Performance comes from the backend** (`orbit-preview`), so that the interface holds no rocket equation.
+- **Advancing to a time** runs the ordinary step queue in bounded steps: burns, collisions and missions on the way happen as in Play.
+- **A pause freezes the picture; an arrival does not.** The display runs a step behind the committed state. Pause must stop what the eye sees.
+  When an advance arrives or a contact stops the run, the picture runs on to that state, or it would show another moment than the clock.
+- **The camera's near plane follows the displayed positions**, not the committed ones: they can differ by millions of kilometres.
+- **Trails keep the points their shape needs** (a turn of 0.05 rad), not every sample: 200,000 line segments per frame held the scene at 4.5
+  frames per second on an integrated GPU.
+
+## D-075 — Rendezvous: a place on the target's own path, and a verdict measured a revolution later (2026-12-26)
+
+- **A mission objective, not a new kind of tool.** The destination may be a spacecraft. The proposal, its dashed path, the timeline, corrections and
+  the comparison of plan and simulation are those of every mission.
+- **The arrival point lies on the target's path**, on the side the spacecraft comes from. There it stays without burns, and never flies past
+  the target. Matching the target's position itself would end in a collision, which stops the simulation.
+- **"Stays there" is measured.** Speed relative to the target says little: two spacecraft 1 km apart on one circular orbit have 1.1 m/s between them in
+  inertial axes and keep their distance for ever. So the engine observes the distance twice, one revolution apart.
+- **Convergence to a centimetre**, because a radial offset drifts by 19 times its size every revolution.
+- **No arc below a third of the lower orbit's altitude.** The simulation has no air. The cheapest phasing orbits skimmed Earth at 5 to 70 km, which would
+  teach something false. The fraction is a convention, not physics.
+- **A target must coast.** Where it will be after burns of its own is not known to the planner; that is said, not guessed.
+
+## D-076 — The way home; finite burns that end in the orbit asked for (2026-12-26)
+
+- **A return is planned as its own kind.** The arrival is a fall on an ellipse, which has no B-plane. The angular momentum about the planet takes its place as the
+  target of the shooting: it answers almost linearly to the burn, and stays defined when the first guess would hit the ground.
+- **Waiting instead of a plane change.** Out of a polar lunar orbit the way home lies in the orbit's plane twice a month. The planner takes the earliest departure
+  that is nearly the cheapest (5 m/s and 0.5 %), so an orbit that can leave now leaves now.
+- **A finite insertion is solved for the whole orbit**, not for its size alone. The old plans predicted the wrong orbit correctly and did not say that it was
+  not the one asked for. Radial thrust and timing are the missing unknowns; the engine already flew both.
+- **A plan says when it does not deliver** the orbit, or when a long burn costs over 5 % more than an instant one.
+- **Corrections on the way to a moon** were possible all along and only hidden. They are offered now.
+
+## D-077 — Vehicles in stages: one number says which stage burns (2026-12-26)
+
+- **The propellant left in the whole vehicle is the state.** A stage is dropped the moment it is empty, and the next goes on without a gap. So the total
+  propellant alone gives the active stage, the mass and the remaining delta-v. The planners, which carry one number for the propellant through
+  hundreds of trial flights, needed no second one, and use the engine's own arithmetic (`drive.py`).
+- **A burn may run through several stages.** It is flown in legs, one per stage, and each boundary is an integration target: the result does not depend on the
+  step size. The rocket equation is exact in every leg.
+- **Dropping a stage that is not empty is asked for**, by hand, after a burn, or after the departure of a mission. It is never decided for the user, and
+  the plan says what is thrown away. A spacecraft that keeps its stage brakes with it first.
+- **A dropped stage leaves the simulation.** Following it as a body would put a second object at the same place, which the collision rule would
+  report at once, and it matters to nobody's orbit. An event records its mass and what was left in it.
+- **Spacecraft without stages go through the old formulas**, and their flights are identical bit for bit.
+- **At most four stages**, in series. Engines that burn side by side (boosters) are not modelled.
+- **Planned paths are sampled where they bend**, and drawn round between the samples like the trails. The samples themselves are untouched.
+
+## D-078 — Long coasts: what cannot meet is not watched (2026-12-26)
+
+- **The integrator was not the problem.** Of 46 s for a simulated year with 21 bodies and a spacecraft, REBOUND needed 8. The rest went into stopping every 19 minutes to look for
+  contacts, because Phobos circles 6,000 km above Mars. A symplectic integrator, the plan until now, would have bought little and needed its own validation.
+- **Closed orbits whose shells do not touch cannot meet**, for as long as the bound on every disturbance says. Until now the argument was used for spacecraft
+  only. It covers all satellites now, neighbours in the same family included. The year takes 13 s, and the spacecraft ends 0.6 m
+  from where it ended before.
+- **The bound is proved piece by piece**, not by the absence of collisions: real disturbances cancel, and an integration does not notice a bound a hundred times too
+  generous. Each piece has a test that fails when that piece is weakened.
+- **Only in universes with a spacecraft.** Without one the chunks, and with them the trajectories, stay as validated to the last bit. Such a year still takes 40 s.
+- **Price:** where the argument buys nothing, looking for it still costs: a low orbit about Europa takes 20 % longer than before, a crowd of 40 crossing rocks with a
+  spacecraft 40 to 80 % longer.
+
+## D-079 — Flights past a third body (2026-12-26)
+
+- **The flyby makes no burn.** Real missions seldom burn there, and without one the arrival date follows from the other two: a search over two dates, not three.
+- **Every survey shows the direct way too.** For Mars, Venus and Jupiter nothing beats it, and the answer says so. Past Venus, Mercury costs 1.8 km/s less.
+- **The plan contains a trim it does not size.** A flyby turns the last digit of a position into a hundred kilometres. The alternatives were a mission that fails
+  now and then for no reason the user could see, or looser tolerances for all. The engine works the trim out from the actual state, at most 5 m/s; beyond that it leaves
+  the course alone and says so. It is the only burn in the application whose size is not known beforehand.
+- **The plan corrects itself at the same place.** The flight that becomes the plan stops at other times than the ones that aimed, and missed the altitude by up to 10 km for it.
+- **Moons are followed where they matter**: those of the body left from the start, all of them near the flyby, the destination's after it. Merging the Moon into Earth for the whole flight,
+  tried first, put the spacecraft 414 km off at the departure and a billion kilometres off at Saturn.
+
+## D-080 — A lopsided ring of fragments is drawn again (2026-12-26)
+
+- One disruption in a few hundred ended as a perfect merge. The fragments start in random directions; when they came out so lopsided that closing the momentum would
+  have thrown the remnant out faster than its escape speed, the result was rejected and the documented fallback for failures, a merge, took its place.
+- Now the ring is drawn again from the same generator, up to 50 times. A replay draws the same rings. A collision whose first ring was accepted, which is nearly all of them, is unchanged.
+- The rejection stays for what no draw can balance: one product heavier than all the rest.
+
+## D-081 — Flattened planets and air, for spacecraft only, off by default (2026-12-26)
+
+- **Off by default**, because every plan, test and picture so far was made with the gravity of points, and because a universe should change only when somebody asks.
+  The choice is part of the universe's state: a reset or a snapshot brings the old one back, and existing plans become stale.
+- **On spacecraft only.** The inner moons feel their planets' bulges in reality, and would follow their ephemerides better with them. But the presets are validated as
+  points, bit for bit; the force would need its reaction on the planet, and the comparison with the ephemerides would have to be made again. That is work of its own.
+- **The force itself, not averaged rates.** The averages are shown to the user, computed from first-order theory; the flight does not use them. That makes them a check on each other.
+- **Only for bodies that are what the table describes**: a planet of the presets within 2 % of its mass and radius. "Earth with twice the mass" has no known J2, and
+  guessing one would be a figure without a source.
+- **Nothing falls slower than 98 m/s.** The braking is limited to a tenth of the speed per second. The alternative was a simulation that stands still over a sail near the ground.
+- **No drag at Mars and Venus**: no density table with the standing of the US Standard Atmosphere was found. The interface says that the air is known for Earth only.
+- **The planners needed no new method.** They fly copies of the universe; the copies feel the same forces. The price is time: the flight to the Moon among 21 bodies
+  is designed in 5.7 s instead of 1.1.
+- **The contact search had to learn both** (D-078): an orbit that sinks leaves its shell. Drag is a disturbance that grows on the way down; flattening widens the shell by a
+  measured amount with a margin of two. Without the forces its answers are the same to the last bit.
+
+## D-082 — Node 26, and no other (2026-12-26)
+
+- **Owner's decision.** Node 20 has had no support since 2026-04-30. Node 26 is the long-term release since 2026-10-28 and is supported until 2029-04-30. `.nvmrc`, `engines`,
+  CI and `scripts/run_tests.py` say 26; it replaces the pin to 20 (D-068). npm only warns on another version, `run_tests.py` refuses it.
+- **One thing broke:** ten unit tests about the stored theme and the entry sequence. Node now has a `localStorage` of its own, undefined unless it is given a file, and Vitest does
+  not put the one of jsdom over it. The test processes run with `--no-experimental-webstorage`. The application was never affected: a browser has its own.
+- **GitHub's actions** (`checkout`, `setup-node`, `setup-python`, `upload-artifact`) went to v7, which runs on Node 24. The versions before were built for Node 20, and GitHub warned of it.

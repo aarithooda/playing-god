@@ -25,6 +25,7 @@ EJECTION_FACTOR_RANGE = (1.05, 1.10)  # PROVISIONAL (D-048): multiple of the mut
 TRACKED_SHARE = 0.5  # PROVISIONAL engineering: the tracked fragments hold at most this fraction of the debris mass
 PARCEL_DMIN_RATIO = 1.0e-3  # PROVISIONAL engineering: lower diameter cut of the untracked population, relative to its upper cut
 MAX_RECOIL_IN_ESCAPE_SPEEDS = 1.0  # a momentum closure that would throw the remnant out faster than this is rejected
+MAX_LAYOUT_DRAWS = 50  # a pair of equal bodies needs a second one in a few hundred collisions
 
 
 @dataclass(frozen=True)
@@ -101,29 +102,38 @@ def ring_layout(remnant_kg: float, remnant_radius: float, masses: Sequence[float
 
     The pair distances all scale with the ring radius rho (products at rho * unit vectors, the remnant at the ring centre), so the
     smallest rho with no overlap and a clear separation (1 + eps) is exact: rho = max over pairs of (r_a + r_b)(1 + eps) / |a - b|.
+    A ring that came out so lopsided that the shift would be absurd is drawn again, from the same generator (so a replay draws the same ones);
+    only when no draw will do, as with one product heavier than the rest, is there no layout.
     """
     n = len(masses)
     e, p = basis
-    phase = rng.random() * 2.0 * math.pi
-    order = list(range(n))
-    rng.shuffle(order)  # which product gets which sector (so the largest is not always downrange)
-    dirs: list[Vec] = [(0.0, 0.0, 0.0)] * n
-    for slot, idx in enumerate(order):
-        theta = phase + 2.0 * math.pi * (slot + 0.25 + 0.5 * rng.random()) / n  # neighbours stay at least half a sector apart
-        c, s = math.cos(theta), math.sin(theta)
-        dirs[idx] = (c * e[0] + s * p[0], c * e[1] + s * p[1], c * e[2] + s * p[2])
-    factors = [EJECTION_FACTOR_RANGE[0] + (EJECTION_FACTOR_RANGE[1] - EJECTION_FACTOR_RANGE[0]) * rng.random() for _ in range(n)]
     total = remnant_kg + math.fsum(masses)
+
+    def draw() -> tuple[list[Vec], list[float]]:
+        phase = rng.random() * 2.0 * math.pi
+        order = list(range(n))
+        rng.shuffle(order)  # which product gets which sector (so the largest is not always downrange)
+        dirs: list[Vec] = [(0.0, 0.0, 0.0)] * n
+        for slot, idx in enumerate(order):
+            theta = phase + 2.0 * math.pi * (slot + 0.25 + 0.5 * rng.random()) / n  # neighbours stay at least half a sector apart
+            c, s = math.cos(theta), math.sin(theta)
+            dirs[idx] = (c * e[0] + s * p[0], c * e[1] + s * p[1], c * e[2] + s * p[2])
+        return dirs, [EJECTION_FACTOR_RANGE[0] + (EJECTION_FACTOR_RANGE[1] - EJECTION_FACTOR_RANGE[0]) * rng.random() for _ in range(n)]
+
+    for _ in range(MAX_LAYOUT_DRAWS):
+        dirs, factors = draw()
+        wsum = [math.fsum(masses[i] * factors[i] * v_esc * dirs[i][a] for i in range(n)) for a in range(3)]
+        dv: Vec = (-wsum[0] / total, -wsum[1] / total, -wsum[2] / total)
+        recoil = math.sqrt(sum(c * c for c in dv))
+        if recoil <= MAX_RECOIL_IN_ESCAPE_SPEEDS * v_esc:
+            break
+    else:
+        raise ValueError(f"the momentum closure shift {recoil:.6g} m/s exceeds {MAX_RECOIL_IN_ESCAPE_SPEEDS} v_esc")
     # the ring is centred on the remnant; one uniform shift (position and velocity) of ALL bodies then closes the centre of mass and the
     # momentum exactly. (The plan closes on the largest remnant alone; a remnant much lighter than the debris would absorb an unbounded
     # velocity, so the closure is spread over all bodies. Same totals, reported as `recoil`.)
     msum = [math.fsum(masses[i] * dirs[i][a] for i in range(n)) for a in range(3)]
-    wsum = [math.fsum(masses[i] * factors[i] * v_esc * dirs[i][a] for i in range(n)) for a in range(3)]
     shift_dir: Vec = (-msum[0] / total, -msum[1] / total, -msum[2] / total)
-    dv: Vec = (-wsum[0] / total, -wsum[1] / total, -wsum[2] / total)
-    recoil = math.sqrt(sum(c * c for c in dv))
-    if recoil > MAX_RECOIL_IN_ESCAPE_SPEEDS * v_esc:
-        raise ValueError(f"the momentum closure shift {recoil:.6g} m/s exceeds {MAX_RECOIL_IN_ESCAPE_SPEEDS} v_esc")
     points = [*dirs, (0.0, 0.0, 0.0)]
     rads = [*radii, remnant_radius]
     mass_all = [*masses, remnant_kg]

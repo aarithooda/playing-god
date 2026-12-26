@@ -345,3 +345,145 @@ Checked on Windows 11, Python 3.11, Node 24 (the project pins Node 20, which CI 
 | Backend killed under an open page and started again | same universe and state, no false notice, first Play works (checked by a throw-away script; the backend half is `tests/smoke/`) |
 
 Not verified: the outcome models against an independent review; the visuals on more than one machine.
+
+## 17. Missions between planets, orbit changes, vehicles (2026-12-25)
+
+Branch `feature/space-mission-design`, on top of `6d060b1` (pull request #28). Decisions D-073 and D-074; what was built and why, in order:
+[DEVLOG.md](DEVLOG.md). Measured on Windows 11, Python 3.11, Node 24 (the project pins Node 20, which CI uses), installed Chrome.
+
+| Check | Result |
+|---|---|
+| Backend suite (88 files), on the last backend change (`69fca01`) | 1883 passed, 1 failed: the timing comparison in `test_performance_stage1.py` (below) |
+| `tsc`, Vitest (83 files), build | clean; 827 passed; OK |
+| Playwright, stubbed API, one worker as configured | 21 passed |
+| `npm run e2e:interplanetary` (graphics card) | all 8 steps passed |
+| `npm run e2e:mission` (software rendering) | all steps passed |
+| `npm run e2e:collision`, Experiment 01 | both passed (all 11 steps of Experiment 01) |
+| New routes with hostile and edge input (throw-away script) | no server error, no non-finite number; it found the refused Neptune survey, since fixed |
+
+**The timing comparison** fails now and then because it compares two wall-clock times. It failed in 4 of the 5 full runs on this machine, also fails on
+`6d060b1`, and passes most times when run alone. Alternating single steps of the two modes (over 130 pairs, run on both versions) gives a median ratio of
+1.00 and 0.96 here, 1.00 and 0.99 on `6d060b1`: there is no slowdown.
+
+**Runs that do not count.** One full backend run spanned a night in standby (eight time-outs, no wrong value) and was repeated. A Playwright run with three
+workers starved itself (4 failed) and was repeated as configured. One Vitest test timed out while two shards and the build ran at once; its shard passed alone.
+
+Scene on an Intel Iris Xe GPU, 21 bodies with trails: 4.5 frames per second while playing before, 27 to 39 after; paused 60.
+
+CI on GitHub, pull request #29 at `e36e48c`: backend, frontend, stubbed browser tests and the Moon journey passed.
+
+Not verified: any browser but Chrome; the published delta-v of Orion, Centaur III and S-IVB, for which no single
+figure for these masses was found.
+
+## 18. Rendezvous (2026-12-26)
+
+Decision D-075, reference in SPACE_MISSION_DESIGN.md §5.13. Same machine as §17.
+
+| Check | Result |
+|---|---|
+| Backend suite (89 files, six parts at once) | 1915 passed, 1 failed: the timing comparison of §17; alone it then passed in 2 of 3 runs |
+| `tsc`, Vitest (84 files), build | clean; 841 passed; OK |
+| Playwright, stubbed API, one worker | 21 passed |
+| `npm run e2e:rendezvous` (new, software rendering) | passed: 68.62 m/s against Hohmann's 68.60; pushed off course and corrected; 1000.0 m from the station at the arrival and a revolution later |
+| `npm run e2e:mission`, `e2e:interplanetary` (graphics card), `e2e:collision` | passed. The Mars journey first failed on its own locator: the text "Course correction" now stands in two places of the card |
+
+Not verified: a rendezvous about bodies other than Earth through the interface (Moon, Mars and Europa were flown by script).
+
+## 19. The way home, finite burns into orbit (2026-12-26)
+
+Decision D-076, reference in SPACE_MISSION_DESIGN.md §5.14 and §5.15. Same machine as §17.
+
+| Check | Result |
+|---|---|
+| Backend suite (90 files, six parts at once) | 1937 passed; the three timing tests run apart: one failed while the six parts were running, all three passed when repeated |
+| `tsc`, Vitest (84 files), build | clean; 845 passed; OK. A first run had one failure: an older test of the motion buffer read the clock after the step and so depended on the load. It reads it before the step now |
+| Playwright, stubbed API, one worker | 21 passed |
+| `npm run e2e:homeward` (new, graphics card) | passed: 803.3 m/s against 808 to 839 in two-body theory; pushed off course by 2.2 m/s and corrected; 400.6 x 35,785 km about Earth |
+| `npm run e2e:rendezvous`, `e2e:mission`, `e2e:interplanetary`, `e2e:collision` (graphics card) | passed, with the shared start-up of the journeys |
+
+Not verified through the interface: the way home from other satellites (Io and Titan were flown by the test suite, Europa by script); a finite burn on the way home (test suite only).
+
+## 20. Vehicles in stages (2026-12-26)
+
+Decision D-077, reference in SPACE_MISSION_DESIGN.md §5.16. Same machine as §17.
+
+| Check | Result |
+|---|---|
+| Backend suite (92 files, six parts at once), then the three timing tests | 1985 passed; 3 passed |
+| `tsc`, Vitest (84 files), build | clean; 860 passed; OK. Beside the backend suite three tests of the whole app ran into their limit of five seconds; it is thirty now |
+| Playwright, stubbed API, one worker | 21 passed. Three failed first: the stub answered without the two fields a spacecraft has gained |
+| `npm run e2e:apollo` (new, graphics card) | passed: 3,154 and 819 m/s on two engines; home 120.0 km above Earth at 10.99 km/s |
+| `e2e:homeward`, `e2e:rendezvous`, `e2e:interplanetary`, `e2e:collision` | passed |
+| `e2e` (Experiment 01) | failed in three of four runs, then passed four times. It pressed Reset between the backend's restore and the page's reload, which drops a reset asked for on the old state. It waits for the restored clock now |
+| `e2e:mission` | failed twice, then passed three times. The journey looked at the mission once a second and expected to catch a phase that lasts less; and it paused before the screen had reached the end. It now reads from the record how long the orbit was watched, and waits for the screen. The flight was right each time |
+| A flight saved in the middle of a burn by the versions of #28 and of `d247da2`, read by this one | continues and ends in the same place to the last digit. Before the fix every step failed |
+
+Found on the way: a test that starts the whole application opened the universes saved on the machine it ran on. All tests now run with saving off.
+
+## 21. Long coasts (2026-12-26)
+
+Decision D-078, reference in SPACE_MISSION_DESIGN.md §5.8. Same machine as §17. Times are of one process on an otherwise idle machine, 21 bodies.
+
+| Check | Result |
+|---|---|
+| Backend suite (six parts at once), then the three timing tests | 2002 passed; 3 passed, trajectory baseline included |
+| Seven deliberate errors in the bound (constants, sensitivity, disturbance, satellites of satellites, what the drift rests on) | each fails a test |
+| `e2e:interplanetary`, `e2e:rendezvous`, `e2e:homeward`, `e2e:apollo`, `e2e:mission`, `e2e:collision`, `e2e` | passed |
+| A year between planets | 46.5 s before, 12.7 s now; REBOUND alone needs 8.1 s. The end positions differ by 0.55 m |
+| A year in low Earth orbit; a year without a spacecraft | 45.9 s; 40.2 s |
+| Ten days in low orbit about Earth, the Moon, Mars, Europa | 2.9, 2.6, 5.2, 2.4 s before; 1.3, 1.0, 1.0, 2.9 s now |
+| Half a day of a spacecraft among 40 crossing rocks (two runs) | 1.2 and 1.4 s before; 1.8 and 2.4 s now |
+
+The frontend is unchanged, so its own suites were not run again.
+
+## 22. Flights past a third body; disruptions that merged (2026-12-26)
+
+Decisions D-079 and D-080, reference in SPACE_MISSION_DESIGN.md §5.17. Same machine as §17.
+
+| Check | Result |
+|---|---|
+| Backend suite (six parts at once), then the three timing tests | 2053 passed; 3 passed, trajectory baseline included. One test was made stricter afterwards; its file was run again: 25 passed |
+| `tsc`, Vitest (85 files), build | clean; 884 passed; OK |
+| Playwright, stubbed API, one worker | 21 passed |
+| `npm run e2e:gravity-assist` (new, graphics card) | passed: past Venus at 1,718.7 km as planned, orbit about Mercury 399.7 × 400.4 km. An earlier run was marked failed because the page could not load its font from the network |
+| `e2e:interplanetary`, `e2e:homeward`, `e2e:rendezvous`, `e2e:mission`, `e2e:apollo`, `e2e:collision`, `e2e` | passed |
+| Among 21 bodies, by script: Mercury past Venus, Saturn and Uranus past Jupiter | all three arrive; designed in 1.4, 13.7 and 25.0 s alone, in 4.4, 49.7 and 59.6 s with four other jobs running |
+| The altitude test without the plan's own trim | fails: 385.3 km instead of 400 |
+| Head-on collisions of equal bodies at 10 km/s with random ids | 4 merged by mistake of about 1,815 before the fix; none of 1,359 after it. The pair whose ids are in the test merged every time and does no longer |
+
+The first full run of this work had two failures. One was a step that ran into its ten seconds of wall-clock time while other scripts were running. The other was the fault of D-080.
+
+## 23. Flattened planets and air (2026-12-26)
+
+Decision D-081, reference in SPACE_MISSION_DESIGN.md §5.18. Same machine as §17.
+
+| Check | Result |
+|---|---|
+| Backend suite (six parts at once), then the three timing tests | 2091 and 3 passed |
+| Nine errors put into the forces and their bounds on purpose (wrong sign, no wind, axis upright, bounds too small, planner without the forces, …) | each makes at least one test fail |
+| `tsc`, Vitest (86 files), build | clean; 896 passed; OK |
+| Playwright, stubbed API, one worker | 21 passed |
+| `npm run e2e:satellites` (new, graphics card) | all passed |
+| `e2e:gravity-assist`, `e2e:interplanetary`, `e2e:homeward`, `e2e:rendezvous`, `e2e:mission`, `e2e:apollo`, `e2e:collision`, `e2e` | all passed. The first of them had failed before: its trim took 0.119 m/s where the journey allowed 0.1 |
+| Ten days in a low orbit, among 9 and 21 bodies | 0.2 and 0.5 s without the forces, 2.0 and 2.4 s with both |
+| By script, both forces on: to the Moon among 21 bodies, home from it, rendezvous, Mars, Mercury past Venus | all completed; 0.05 to 49 m from their plans; designed in up to 9 s |
+
+The satellite journey first passed with one step refused after ten seconds (HTTP 503). Following it up found two faults of the new code, both fixed before it was published:
+a light spacecraft floating to the ground took more than a minute to compute, and the touch-down was looked for along a path without air. In one of six runs the first click of
+that journey timed out for a reason that was not found; the page still waited for its typefaces from the network then. It has not happened since they are served locally.
+
+**The trim behind a flyby** (§22) was measured again for that failure. Old and new code give the same trims to the last bit. Over 160 flights to Mercury, stepped differently, it
+takes 0.026 m/s in the median and 0.147 at most, 12.6 m/s per metre of error at the departure to within 0.01 m/s; the eight flights with the largest trims were flown on, and all reached
+their orbit. The error comes from the last digit of the positions (30 µm at 1 AU): with the origin at Earth, the scatter after a day in a low orbit falls from 2.0 mm to
+0.0004 mm. The journey now compares the trim with the error it corrects.
+
+## 24. Node 26 (2026-12-26)
+
+Decision D-082. A fresh clone from GitHub with this change, Node 26.15.1 and npm 11.21.3, on the machine of §17.
+
+| Check | Result |
+|---|---|
+| The code as it was, on Node 26 | `npm ci`, `tsc` and build OK; 10 of 896 unit tests failed (Node's own `localStorage`) |
+| With the change: `tsc`, Vitest, build | clean; 896 passed; OK |
+| Playwright, stubbed API, one worker | 21 passed |
+| All nine journeys against the real backend (graphics card) | all passed |

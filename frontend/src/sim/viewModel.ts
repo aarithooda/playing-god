@@ -1,6 +1,6 @@
 // DTO -> view model mapping. Physical quantities keep their SI names and values; the view model only
 // adds derived read-only values (speed). Scene (render) values are produced separately by toSceneBody.
-import type { BodyDto, BodyKind, BodyType, DiagnosticsDto, HaltDto, ManeuverDto, MissionDto, SimulationEventDto, SimulationStateDto, SimulationStatus, SpacecraftDto, Vec3 } from "../api/types";
+import type { BodyDto, BodyKind, BodyType, DiagnosticsDto, HaltDto, ManeuverDto, MissionDto, SimulationEventDto, SimulationStateDto, SimulationStatus, SpacecraftDto, SpacecraftForcesDto, Vec3 } from "../api/types";
 import {
   DEFAULT_SIZE_MODE,
   SIZE_LAWS,
@@ -49,6 +49,8 @@ export interface SimulationView {
   /** Manoeuvre nodes and missions of the universe (empty arrays when it has none). */
   maneuvers: ManeuverDto[];
   missions: MissionDto[];
+  /** What acts on spacecraft besides the gravity of points; null when nothing is switched on. */
+  forces: SpacecraftForcesDto | null;
   /** Set while the simulation is stopped at a contact. */
   halt: HaltDto | null;
 }
@@ -128,6 +130,7 @@ export function toSimulationView(dto: SimulationStateDto): SimulationView {
     ...(dto.revision !== undefined ? { revision: dto.revision } : {}),
     maneuvers: dto.spaceflight?.maneuvers ?? [],
     missions: dto.spaceflight?.missions ?? [],
+    forces: dto.spaceflight?.forces ?? null,
     halt: dto.halt ?? null,
   };
 }
@@ -232,10 +235,23 @@ export interface ContactEventView {
   involvesSpacecraft: boolean;
 }
 
-export type EventView = MergerEventView | CollisionEventView | ManeuverEventView | ContactEventView;
+/** A stage left a spacecraft; it is not followed any further. */
+export interface SeparationEventView {
+  id: string;
+  type: "separation";
+  simulationTimeS: number;
+  bodyIds: string[];
+  stageName: string;
+  stageMassKg: number;
+  propellantLeftKg: number;
+  reason: "empty" | "asked";
+  maneuverId: string | null;
+}
+
+export type EventView = MergerEventView | CollisionEventView | ManeuverEventView | ContactEventView | SeparationEventView;
 
 /** The body to highlight for an event, if any: a merger's survivor, a collision's first surviving or created body, the spacecraft
- *  of a burn, the first body of a contact. */
+ *  of a burn or a separation, the first body of a contact. */
 export function eventFocusBodyId(event: EventView): string | undefined {
   if (event.type === "merger") return event.resultBodyId;
   if (event.type === "collision") return event.survivingBodyIds[0] ?? event.createdBodyIds[0];
@@ -243,7 +259,7 @@ export function eventFocusBodyId(event: EventView): string | undefined {
 }
 
 export function toEventView(dto: SimulationEventDto): EventView {
-  if (dto.type === "maneuver" || dto.type === "contact") return { ...dto, bodyIds: [...dto.bodyIds] };
+  if (dto.type === "maneuver" || dto.type === "contact" || dto.type === "separation") return { ...dto, bodyIds: [...dto.bodyIds] };
   if (dto.type === "collision") {
     return {
       id: dto.id, type: "collision", outcome: dto.outcome, simulationTimeS: dto.simulationTimeS,

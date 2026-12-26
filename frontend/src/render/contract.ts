@@ -133,14 +133,11 @@ export interface SpacecraftPathInput {
 export interface PlannedTrajectoryInput {
   /** `${missionId}:${planRevision}`. */
   key: string;
-  originBodyId: string;
-  destinationBodyId: string;
-  /** The planned path about the origin body up to the arrival, and about the destination from its approach on. */
-  aboutOrigin: readonly RelativePoint[];
-  aboutDestination: readonly RelativePoint[];
-  /** Where the destination will be at the arrival, relative to the origin body. */
-  destinationAtArrival: RelativePoint | null;
-  destinationName: string;
+  /** The planned path in pieces, each about the body it belongs to: the origin at first, the destination from the approach on, and between
+   *  planets the body both circle (and the one flown past). */
+  legs: readonly { frameBodyId: string; points: readonly RelativePoint[] }[];
+  /** Where a body will be when it matters, for the picture shows where it is now. */
+  places: readonly { when: 'departure' | 'flyby' | 'arrival'; label: string; frameBodyId: string; position: RelativePoint }[];
   /** Planned burns: where they happen (relative to `frameBodyId`) and what they are called. */
   nodes: readonly { label: string; frameBodyId: string; position: RelativePoint }[];
   /** The plan's nodes are scheduled in the simulation (otherwise it is only a proposal). */

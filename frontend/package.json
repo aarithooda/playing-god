@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "engines": { "node": ">=20 <21" },
+  "engines": { "node": ">=26 <27" },
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
@@ -12,10 +12,19 @@
     "e2e": "node e2e/experiment01.e2e.mjs",
     "e2e:collision": "node e2e/collision.real-backend.e2e.mjs",
     "e2e:mission": "node e2e/mission.real-backend.e2e.mjs",
+    "e2e:interplanetary": "node e2e/interplanetary.real-backend.e2e.mjs",
+    "e2e:rendezvous": "node e2e/rendezvous.real-backend.e2e.mjs",
+    "e2e:homeward": "node e2e/homeward.real-backend.e2e.mjs",
+    "e2e:apollo": "node e2e/apollo.real-backend.e2e.mjs",
+    "e2e:gravity-assist": "node e2e/gravity-assist.real-backend.e2e.mjs",
+    "e2e:satellites": "node e2e/satellites.real-backend.e2e.mjs",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@fontsource/cormorant-garamond": "^6.0.0",
+    "@fontsource/geist": "^6.0.0",
+    "@fontsource/geist-mono": "^6.0.0",
     "@react-three/drei": "^9.122.0",
     "@react-three/fiber": "^8.18.0",
     "@types/three": "^0.186.0",

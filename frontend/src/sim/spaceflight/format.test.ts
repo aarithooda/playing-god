@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatAngle, formatCountdown, formatLength, formatMass, formatSpan, formatSpeed, parseNumber } from "./format";
+import { formatAngle, formatCountdown, formatFlight, plainName, formatLength, formatMass, formatSpan, formatSpeed, parseNumber } from "./format";
 
 describe("mission-design formatting", () => {
   it("lengths choose m or km and never invent precision", () => {
@@ -29,11 +29,28 @@ describe("mission-design formatting", () => {
   it("spans use two parts at most and countdowns say which side of the epoch", () => {
     expect(formatSpan(42)).toBe("42 s");
     expect(formatSpan(5544.9)).toBe("1 h 32 min");
-    expect(formatSpan(344_235)).toBe("3 d 24 h");
+    expect(formatSpan(344_235)).toBe("4 d 0 h"); // 3 d 23.6 h: never "3 d 24 h"
+    expect(formatSpan(3599.7)).toBe("1 h 0 min");
+    expect(formatSpan(86_390)).toBe("1 d 0 h");
+    expect(formatSpan(59.97)).toBe("1 min 0 s");
     expect(formatSpan(250)).toBe("4 min 10 s");
     expect(formatSpan(null)).toBe("—");
     expect(formatCountdown(5000, 0)).toBe("T − 1 h 23 min");
     expect(formatCountdown(0, 250)).toBe("T + 4 min 10 s");
+  });
+
+  it("shortens a name that explains itself in brackets", () => {
+    expect(plainName("Jupiter (system barycentre)")).toBe("Jupiter");
+    expect(plainName("Earth (Earth–Moon barycentre)")).toBe("Earth");
+    expect(plainName("Venus")).toBe("Venus");
+    expect(plainName("(42) Isis")).toBe("(42) Isis");
+    expect(plainName("(unnamed)")).toBe("(unnamed)");
+  });
+
+  it("gives a flight in the unit it is compared in: hours between moons, days between planets, years to the outer ones", () => {
+    expect(formatFlight(3.5 * 86400)).toBe("3 d 12 h");
+    expect(formatFlight(265.5 * 86400)).toBe("266 d");
+    expect(formatFlight(5155 * 86400)).toBe("14.1 years");
   });
 
   it("parses what a person types and refuses what is not a number", () => {

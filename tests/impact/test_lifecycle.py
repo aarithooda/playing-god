@@ -232,7 +232,21 @@ def test_the_lineage_of_a_contact_follows_the_creating_events():
 
 
 def secondary_impact_service(**config):
-    """A first event leaves fragments; a projectile is then aimed at one of them from the fragment's own committed state."""
+    """A first event leaves fragments; a projectile is then aimed at one of them from the fragment's own committed state.
+
+    The fragments differ from run to run (random body ids seed them), and in about one realisation of fifty the main remnant catches the projectile
+    first: a correct event of generation 0, but not the scenario these tests are about. The premise is checked on a copy, and another realisation is
+    drawn if it does not hold."""
+    for _ in range(10):
+        svc, first, target = _secondary_impact_realisation(**config)
+        trial = SimulationService.from_snapshot(svc.capture_snapshot(), history_mode="step", collision_config=svc.collision_config)
+        hit = next((e for e in trial.step(2.0 * svc.hunter_gap_s).events if e.type == "collision"), None)
+        if hit is not None and target.id in hit.bodyIds:
+            return svc, first, target
+    pytest.fail("the projectile reached the fragment in none of ten realisations")
+
+
+def _secondary_impact_realisation(**config):
     svc = deferred(**config)
     pair_service(3.0, 0.0, svc=svc)
     out = svc.step(svc.approach_s)
@@ -260,6 +274,15 @@ def secondary_impact_service(**config):
         pytest.skip("no free spot ahead of the fragment for this realisation")
     svc.hunter_gap_s = gap / closing
     return svc, first, target
+
+
+def test_a_copy_made_after_a_collision_numbers_its_next_event_like_the_original():
+    """An id used twice would make a fragment its own event's remnant (distance zero, a failed step) and lose the parent link."""
+    svc, first, target = secondary_impact_service()
+    copy = SimulationService.from_snapshot(svc.capture_snapshot(), history_mode="step", collision_config=svc.collision_config)
+    original, copied = (s.step(2.0 * svc.hunter_gap_s) for s in (svc, copy))
+    assert [e.model_dump() for e in copied.events] == [e.model_dump() for e in original.events]
+    assert len({e.id for e in copied.events} | {first.id}) == len(copied.events) + 1 and copied.events[0].parentEventId == first.id
 
 
 def test_a_secondary_impact_is_a_new_event_with_a_parent_link_and_everything_conserves():

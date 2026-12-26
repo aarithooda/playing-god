@@ -11,13 +11,19 @@ sub-stepping. The direction either follows the craft's VNB frame about a referen
 force is then velocity dependent, which IAS15 is told) or is a fixed inertial unit vector. The particle's gravitational mass is
 brought up to date whenever the integrator returns (its own gravity is negligible, but the state must say what is on board).
 Thrust is an external force: the exhaust is not simulated, so the system's total momentum changes by the impulse delivered.
+
+The same callback adds what else acts on a spacecraft in a universe that asks for it (flattened planets, air: environment.py). The engine gives it to
+its own integrations, the planner to those of a design (`surrounded`, `coast`).
 """
 import math
+import threading
 import traceback
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Optional
 
 from backend.spaceflight import orbits
+from backend.spaceflight.environment import Surroundings
 from backend.spaceflight.propulsion import exhaust_velocity
 
 Vec = tuple[float, float, float]
@@ -62,12 +68,15 @@ def burn_vector(frame: str, components: Vec, r: Optional[Vec], v: Optional[Vec])
 
 
 class ThrustForce:
-    """The `additional_forces` callback while one or more engines burn. `bind` before every `integrate`, `release` after it (particle
+    """The `additional_forces` callback while one or more engines burn, or the surroundings act on a spacecraft. `bind` before every `integrate`, `release` after it (particle
     indices can change between integrations). Exceptions inside a ctypes callback are swallowed by REBOUND, so they are recorded in
     `errors` and stop the integration; the caller must treat a non-empty `errors` as a failed step."""
 
-    def __init__(self) -> None:
+    def __init__(self, surroundings: Optional[Surroundings] = None) -> None:
         self.errors: list[str] = []
+        self.surroundings = surroundings or None  # nothing that acts: None
+        self._pairs: list = []  # of the surroundings, for the present particle indices
+        self._numbers = None  # the particles as one array, while they are bound
         self._burns: list[tuple] = []
         self._count = 0  # particle count the indices were resolved for
         self._lost: dict = {}  # craft id -> time its burn lost the craft or the reference body inside an integration
@@ -88,19 +97,21 @@ class ThrustForce:
                 continue
             rows.append((i, j, b))
         self._burns = rows
+        self._pairs = [] if self.surroundings is None else self.surroundings.pairs(sim.particles)
+        self._numbers = self.surroundings.numbers(sim.particles) if self._pairs else None
         self._count = sim.N
 
     def bind(self, sim, burns: list[ActiveBurn]) -> None:
         self._lost = {}
         self._resolve(sim, burns, sim.t)
         sim.additional_forces = self._force
-        sim.force_is_velocity_dependent = 1 if any(j >= 0 for _, j, _ in self._burns) else 0
+        sim.force_is_velocity_dependent = 1 if any(j >= 0 for _, j, _ in self._burns) or (self._pairs and self.surroundings.forces.drag) else 0
 
     def release(self, sim) -> dict:
         """Remove the force. Returns {craft id: time} for burns that stopped pushing during the integration because a particle
         they need was removed inside it (a merge in the collision callback)."""
         lost, self._lost = self._lost, {}
-        self._burns = []
+        self._burns, self._pairs, self._numbers = [], [], None
         sim.additional_forces = 0  # NULL: no additional force
         sim.force_is_velocity_dependent = 0
         return lost
@@ -111,7 +122,9 @@ class ThrustForce:
             t = sim.t
             if sim.N != self._count:  # a particle was removed inside this integration (a merge in the collision callback): the
                 self._resolve(sim, [b for _, _, b in self._burns], t)  # indices moved; never push a bystander
-            ps = sim.particles
+            if self._pairs:
+                self.surroundings.push(self._numbers, self._pairs, {b.craft_id: b.mass_at(t) for _, _, b in self._burns} if self._burns else {})
+            ps = sim.particles if self._burns else ()
             for i, j, b in self._burns:
                 p = ps[i]
                 a = b.thrust_n / b.mass_at(t)
@@ -130,6 +143,39 @@ class ThrustForce:
                 sim_ptr.contents.stop()
             except Exception:  # noqa: BLE001
                 pass
+
+
+_DESIGNING = threading.local()  # .surroundings: of the universe a design in this thread is made for
+
+
+@contextmanager
+def surrounded(surroundings: Optional[Surroundings]):
+    """While a design runs in this thread, what acts on the spacecraft in its universe acts in every copy it flies."""
+    _DESIGNING.surroundings = surroundings or None
+    try:
+        yield
+    finally:
+        _DESIGNING.surroundings = None
+
+
+def surroundings_here() -> Optional[Surroundings]:
+    return getattr(_DESIGNING, "surroundings", None)
+
+
+def coast(sim, t: float) -> None:
+    """`sim.integrate(t)` of a design's copy without a burn."""
+    surroundings = surroundings_here()
+    if surroundings is None:
+        sim.integrate(t)
+        return
+    force = ThrustForce(surroundings)
+    force.bind(sim, [])
+    try:
+        sim.integrate(t)
+    finally:
+        force.release(sim)
+    if force.errors:
+        raise RuntimeError("a force on the spacecraft failed in a design:\n" + force.errors[-1])
 
 
 # ---------- who is the craft orbiting ----------
@@ -228,12 +274,26 @@ def plan_impulse(commanded: Vec, mass_kg: float, propellant_kg: float, isp_s: fl
 
 
 @dataclass(frozen=True)
+class Leg:
+    """The part of a burn that one stage flies (drive.py). A spacecraft without stages burns in one leg."""
+
+    start_s: float
+    end_s: float
+    mass_kg: float  # of the whole vehicle at the start of the leg
+    propellant_kg: float  # used in it
+    thrust_n: float
+    isp_s: float
+    delivered: float
+
+
+@dataclass(frozen=True)
 class BurnWindow:
     start_s: float
     end_s: float
     propellant_kg: float
     feasible: bool  # the propellant covers the commanded delta-v
     delivered: float  # delta-v the window delivers [m/s]
+    legs: tuple = ()  # filled in by drive.py
 
 
 def burn_window(dv: float, epoch_s: float, centered: bool, mass_kg: float, propellant_kg: float, thrust_n: float, isp_s: float) -> BurnWindow:

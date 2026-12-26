@@ -44,8 +44,16 @@ Spacecraft as simulation entities, orbits from elements, impulsive and finite bu
 the simulated state, stop-on-contact. Reference and limits: [SPACE_MISSION_DESIGN.md](SPACE_MISSION_DESIGN.md). Open items, in order:
 1. ~~Owner decision on the default collision mode~~ DONE 2026-12-23 (D-072): real outcomes in every universe; a spacecraft
    collision stops the simulation.
-2. Mission design inside the full Solar System presets through the UI (works by script; not yet covered by a browser test).
-3. More transfer geometries (interplanetary, return leg, plane change), each with its own validation; J2 and drag as optional models.
+2. ~~Mission design inside the full Solar System presets through the UI~~ DONE 2026-12-25 for the 9-body preset
+   (`npm run e2e:interplanetary`); the 21-body preset works but is slow over a year of flight.
+3. ~~Transfers between planets, plane changes, corrections~~ DONE 2026-12-25 (D-073, D-074). Next, in order of value:
+   a. ~~**Rendezvous** with another spacecraft~~ DONE 2026-12-26 (D-075). Docking is not modelled.
+   b. ~~**Return leg**: from a moon to its planet, then home from another planet~~ DONE 2026-12-26 (D-076).
+   c. ~~**Stages**: separate propulsion per stage~~ DONE 2026-12-26 (D-077). Boosters that burn side by side are not modelled.
+   d. ~~**Speed over long coasts** with moons~~ DONE 2026-12-26 (D-078): 13 s per simulated year of flight between planets, 46 s before. A universe without a spacecraft
+      keeps its validated chunks and takes 40 s.
+   e. ~~**Gravity assists**~~ DONE 2026-12-26 (D-079): one flyby per flight. Tours of several bodies are not modelled.
+   f. ~~J2 and drag as optional models~~ DONE 2026-12-26 (D-081), for spacecraft. Next would be the air of Mars and Venus (a sourced table is needed) and aerobraking on it.
 
 ## Then (in order)
 Performance (bundle splitting, >64-body frame pacing, 200+-body step latency under load); long-horizon integrator accuracy and energy-drift study;

@@ -55,14 +55,19 @@ def _copy(sim):
     return c
 
 
-def refine_contact(sim, id_a: str, id_b: str, t_lo: float, contact_distance: float) -> Optional[ContactState]:
+def _follow_gravity(sim, t: float) -> None:
+    sim.integrate(t, exact_finish_time=1)
+
+
+def refine_contact(sim, id_a: str, id_b: str, t_lo: float, contact_distance: float, integrate=_follow_gravity) -> Optional[ContactState]:
     """First time in [t_lo, sim.t] at which |x_b - x_a| = contact_distance on the integrated path, or None if the path does not
-    reach contact there (or the copy cannot be integrated). `sim` is at the detection time; it is copied, never changed."""
+    reach contact there (or the copy cannot be integrated). `sim` is at the detection time; it is copied, never changed.
+    `integrate(copy, t)` takes a copy to `t`: whoever puts the live bodies back to the contact must go the way they came, with every force on it."""
     t_d = sim.t
     if not (contact_distance > 0.0 and t_lo <= t_d):
         return None
     try:
-        base = _copy(sim)  # the copy only follows gravity; detection and resolution stay with the live simulation
+        base = _copy(sim)  # the copy follows gravity and what `integrate` adds; detection and resolution stay with the live simulation
     except Exception:  # noqa: BLE001 - a copy failure must not fail the step: the caller keeps the linear estimate
         return None
     cache: dict = {}
@@ -74,7 +79,7 @@ def refine_contact(sim, id_a: str, id_b: str, t_lo: float, contact_distance: flo
             evaluations += 1
             c = _copy(base)
             if t != t_d:
-                c.integrate(t, exact_finish_time=1)
+                integrate(c, t)
             cache[t] = {p.name: ((p.x, p.y, p.z), (p.vx, p.vy, p.vz)) for p in c.particles}
         return cache[t]
 
