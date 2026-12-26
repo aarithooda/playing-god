@@ -17,10 +17,14 @@
     "e2e:homeward": "node e2e/homeward.real-backend.e2e.mjs",
     "e2e:apollo": "node e2e/apollo.real-backend.e2e.mjs",
     "e2e:gravity-assist": "node e2e/gravity-assist.real-backend.e2e.mjs",
+    "e2e:satellites": "node e2e/satellites.real-backend.e2e.mjs",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@fontsource/cormorant-garamond": "^6.0.0",
+    "@fontsource/geist": "^6.0.0",
+    "@fontsource/geist-mono": "^6.0.0",
     "@react-three/drei": "^9.122.0",
     "@react-three/fiber": "^8.18.0",
     "@types/three": "^0.186.0",
