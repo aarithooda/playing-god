@@ -708,6 +708,21 @@ export interface OrbitDto {
   escapeSpeedMPerS: number;
   sphereOfInfluenceM: number | null;
   gravitationalParameterM3PerS2: number;
+  /** To the equator of the reference body, where that is known; the node is counted from where the equator goes down through the x-y plane. */
+  equatorInclinationDeg: number | null;
+  equatorRaanDeg: number | null;
+  /** How fast the flattened planet turns the plane and the long axis (first-order averages); null unless flattening is switched on. */
+  nodeDriftDegPerDay: number | null;
+  periapsisDriftDegPerDay: number | null;
+}
+
+/** The air a spacecraft flies through; only in a universe that counts it. */
+export interface AirDto {
+  bodyId: string;
+  densityKgPerM3: number;
+  dragMPerS2: number;
+  /** By how much a revolution at the present rate lowers the semi-major axis; null when there is no next one. */
+  sizeLostPerRevolutionM: number | null;
 }
 
 /** A propulsion stage as it is asked for: full, and dropped when it is empty. */
@@ -740,8 +755,21 @@ export interface SpacecraftDto {
   deltaVRemainingMPerS: number;
   thrusting: boolean;
   homeBodyId: string | null;
+  dragAreaM2: number;
+  dragCoefficient: number;
+  air: AirDto | null;
   orbit: OrbitDto | null;
 }
+
+/** What acts on spacecraft besides the gravity of points, and on which bodies of this universe it is known. */
+export interface SpacecraftForcesDto {
+  oblateness: boolean;
+  drag: boolean;
+  flattenedBodyIds: string[];
+  airBodyIds: string[];
+}
+
+export type SpacecraftForcesUpdateDto = Partial<Pick<SpacecraftForcesDto, "oblateness" | "drag">>;
 
 export type ManeuverStatus = "planned" | "executing" | "executed" | "failed";
 
@@ -945,6 +973,8 @@ export interface MissionDto {
 export interface SpaceflightDto {
   maneuvers: ManeuverDto[];
   missions: MissionDto[];
+  /** Null: neither is switched on. */
+  forces: SpacecraftForcesDto | null;
 }
 
 export interface HaltDto {
@@ -980,6 +1010,8 @@ export interface OrbitSpecDto {
   argPeriapsisDeg?: number;
   trueAnomalyDeg?: number;
   matchPlaneOfBodyId?: string;
+  /** What inclination and node are measured from; the equator only where it is known. */
+  anglesFrom?: "reference" | "equator";
 }
 
 export interface SpacecraftCreateDto {
@@ -992,6 +1024,9 @@ export interface SpacecraftCreateDto {
   ispS?: number;
   /** Below the spacecraft, in the order they burn. */
   stages?: StageSpecDto[];
+  /** What the air pushes against; the backend's default when left out. */
+  dragAreaM2?: number;
+  dragCoefficient?: number;
   /** Exactly one of `orbit` and `state`. */
   orbit?: OrbitSpecDto;
   state?: StateSpecDto;
@@ -1004,7 +1039,7 @@ export interface StateSpecDto {
   relativeToBodyId?: string;
 }
 
-export type SpacecraftUpdateDto = Partial<Pick<SpacecraftDto, "dryMassKg" | "propellantKg" | "thrustN" | "ispS">>;
+export type SpacecraftUpdateDto = Partial<Pick<SpacecraftDto, "dryMassKg" | "propellantKg" | "thrustN" | "ispS" | "dragAreaM2" | "dragCoefficient">>;
 
 /** Where a spacecraft would be (exactly one of `orbit` and `state`) and what its propulsion could do; creates nothing. */
 export interface OrbitPreviewRequestDto {

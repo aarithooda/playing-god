@@ -7,13 +7,13 @@ export const leoOrbit: OrbitDto = {
   semiMajorAxisM: 6.771e6, eccentricity: 0, inclinationDeg: 51.6, raanDeg: 0, argPeriapsisDeg: 0, trueAnomalyDeg: 0,
   periapsisRadiusM: 6.771e6, apoapsisRadiusM: 6.771e6, periapsisAltitudeM: 400e3, apoapsisAltitudeM: 400e3, periodS: 5544.9,
   timeToPeriapsisS: 0, timeToApoapsisS: 2772.4, specificEnergyJPerKg: -2.94e7, circularSpeedMPerS: 7672.6, escapeSpeedMPerS: 10850.7,
-  sphereOfInfluenceM: null, gravitationalParameterM3PerS2: 3.986e14,
+  sphereOfInfluenceM: null, gravitationalParameterM3PerS2: 3.986e14, equatorInclinationDeg: null, equatorRaanDeg: null, nodeDriftDegPerDay: null, periapsisDriftDegPerDay: null,
 };
 
 export function spacecraftBlock(o: Partial<SpacecraftDto> = {}): SpacecraftDto {
   return {
     dryMassKg: 3000, propellantKg: 12000, propellantCapacityKg: 12000, thrustN: 50000, ispS: 450, massFlowKgPerS: 11.33, stages: [], totalPropellantKg: 12000,
-    deltaVRemainingMPerS: 7102.4, thrusting: false, homeBodyId: earth.id, orbit: leoOrbit, ...o,
+    deltaVRemainingMPerS: 7102.4, thrusting: false, homeBodyId: earth.id, dragAreaM2: 10, dragCoefficient: 2.2, air: null, orbit: leoOrbit, ...o,
   };
 }
 

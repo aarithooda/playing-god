@@ -33,6 +33,7 @@ import {
   parseStepResponse,
   parseUniverseList,
   parseUniverseSummary,
+  parseSpacecraftForces,
 } from "./parse";
 import type {
   ActivationDto,
@@ -78,6 +79,8 @@ import type {
   UniverseListDto,
   UniverseScope,
   UniverseSummaryDto,
+  SpacecraftForcesDto,
+  SpacecraftForcesUpdateDto,
 } from "./types";
 
 const V1 = "/api/v1";
@@ -122,6 +125,9 @@ export interface ScopedClient extends SimulationClient {
   updateSpacecraft(id: string, patch: SpacecraftUpdateDto): Promise<BodyDto>;
   /** Drops the stage that would burn next, with whatever is left in it. */
   separateStage(id: string): Promise<BodyDto>;
+  /** What acts on spacecraft besides the gravity of points, and where it is known. */
+  getSpacecraftForces(): Promise<SpacecraftForcesDto>;
+  updateSpacecraftForces(patch: SpacecraftForcesUpdateDto): Promise<SpacecraftForcesDto>;
   /** What an orbit request would give; creates nothing. */
   previewOrbit(request: OrbitPreviewRequestDto): Promise<OrbitPreviewDto>;
   createManeuver(spacecraftId: string, request: ManeuverCreateDto): Promise<ManeuverDto>;
@@ -337,6 +343,12 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       },
       async separateStage(id) {
         return parseBodyDto(await call("POST", `${root}/spacecraft/${encodeURIComponent(id)}/separate?${epoch}`, writeTimeoutMs));
+      },
+      async getSpacecraftForces() {
+        return parseSpacecraftForces(await call("GET", `${root}/spacecraft-forces`, readTimeoutMs));
+      },
+      async updateSpacecraftForces(patch) {
+        return parseSpacecraftForces(await call("PATCH", `${root}/spacecraft-forces?${epoch}`, writeTimeoutMs, patch));
       },
       async previewOrbit(request) {
         return parseOrbitPreview(await call("POST", `${root}/spacecraft/orbit-preview`, writeTimeoutMs, request));

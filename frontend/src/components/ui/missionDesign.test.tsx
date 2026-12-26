@@ -32,7 +32,7 @@ const ok = async () => ({ ok: true as const, value: undefined as never });
 
 function fakeApi(o: Partial<SpaceflightApi> = {}): SpaceflightApi {
   return {
-    spacecraft: [], maneuvers: [], missions: [], trajectories: {}, planning: false,
+    spacecraft: [], maneuvers: [], missions: [], trajectories: {}, planning: false, forcesOn: null, readForces: vi.fn(async () => ({ ok: false as const, error: "" })), changeForces: vi.fn(ok),
     createSpacecraft: vi.fn(async () => ({ ok: true as const, value: { body: craft(), warnings: [] } })),
     updateSpacecraft: vi.fn(ok), addManeuver: vi.fn(ok), deleteManeuver: vi.fn(ok), createMission: vi.fn(ok), planMission: vi.fn(ok),
     commitMission: vi.fn(ok), abortMission: vi.fn(ok), deleteMission: vi.fn(ok),

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ScopedClient } from "../../api/client";
 import type {
   FlybyRouteRequestDto, FlybyRoutesDto, ManeuverCreateDto, ManeuverPreviewDto, MissionCorrectionDto, MissionCreateDto, MissionDto, MissionPlanRequestDto, MissionTrajectoryDto, OrbitChangeDto,
-  OrbitChangeRequestDto, OrbitPreviewDto, OrbitPreviewRequestDto, SpacecraftCreateDto, SpacecraftUpdateDto, TransferPlanDto, TransferWindowRequestDto, TransferWindowsDto,
+  OrbitChangeRequestDto, OrbitPreviewDto, OrbitPreviewRequestDto, SpacecraftCreateDto, SpacecraftForcesDto, SpacecraftForcesUpdateDto, SpacecraftUpdateDto, TransferPlanDto, TransferWindowRequestDto, TransferWindowsDto,
 } from "../../api/types";
 import type { PlannedTrajectoryInput, RelativePoint, SpaceflightSceneInput, SpacecraftPathInput } from "../../render/contract";
 import type { HistoryCache } from "../history/historyModel";
@@ -68,6 +68,7 @@ export function useSpaceflight(client: ScopedClient, simulation: SimulationApi) 
   const createSpacecraft = useCallback((request: SpacecraftCreateDto) => run(() => client.createSpacecraft(request)), [client, run]);
   const updateSpacecraft = useCallback((id: string, patch: SpacecraftUpdateDto) => run(() => client.updateSpacecraft(id, patch)), [client, run]);
   const separateStage = useCallback((id: string) => run(() => client.separateStage(id)), [client, run]);
+  const changeForces = useCallback((patch: SpacecraftForcesUpdateDto) => run(() => client.updateSpacecraftForces(patch)), [client, run]);
   const addManeuver = useCallback((craftId: string, request: ManeuverCreateDto) => run(() => client.createManeuver(craftId, request)), [client, run]);
   const deleteManeuver = useCallback((id: string) => run(() => client.deleteManeuver(id)), [client, run]);
   const createMission = useCallback((request: MissionCreateDto) => run(() => client.createMission(request)), [client, run]);
@@ -85,6 +86,7 @@ export function useSpaceflight(client: ScopedClient, simulation: SimulationApi) 
   }, [client, run, simulation.pause]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Read-only questions.
+  const readForces = useCallback((): Promise<Result<SpacecraftForcesDto>> => ask(() => client.getSpacecraftForces()), [client]);
   const previewOrbit = useCallback((request: OrbitPreviewRequestDto): Promise<Result<OrbitPreviewDto>> => ask(() => client.previewOrbit(request)), [client]);
   const previewManeuver = useCallback((craftId: string, request: ManeuverCreateDto): Promise<Result<ManeuverPreviewDto>> => ask(() => client.previewManeuver(craftId, request)), [client]);
   const surveyRoutes = useCallback((request: FlybyRouteRequestDto): Promise<Result<FlybyRoutesDto>> => ask(() => client.surveyFlybyRoutes(request)), [client]);
@@ -101,9 +103,9 @@ export function useSpaceflight(client: ScopedClient, simulation: SimulationApi) 
   }, [client, run, simulation.pause]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return {
-    spacecraft, maneuvers, missions, trajectories, planning,
+    spacecraft, maneuvers, missions, trajectories, planning, forcesOn: sim?.forces ?? null,
     createSpacecraft, updateSpacecraft, separateStage, addManeuver, deleteManeuver, createMission, planMission, commitMission, abortMission, deleteMission,
-    previewOrbit, previewManeuver, surveyWindows, surveyRoutes, changeOrbit, correctMission,
+    readForces, changeForces, previewOrbit, previewManeuver, surveyWindows, surveyRoutes, changeOrbit, correctMission,
   };
 }
 

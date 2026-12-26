@@ -17,7 +17,7 @@ const orbit = {
 const craft = {
   id: "craft-e2e000000001", name: "Explorer 1", massKg: 15000, radiusM: 5, positionM: { x: -4.7e6 + 6.671e6, y: 0, z: 0 }, velocityMPerS: { x: 0, y: 7729.9, z: 0 },
   colorHex: "#8fd3ff", kind: "spacecraft", catalogueEntryId: null, bodyType: "spacecraft", assetKey: null,
-  spacecraft: { dryMassKg: 3000, propellantKg: 12000, propellantCapacityKg: 12000, thrustN: 50000, ispS: 450, massFlowKgPerS: 11.33, stages: [], totalPropellantKg: 12000, deltaVRemainingMPerS: 7102.4, thrusting: false, homeBodyId: "body-earth", orbit },
+  spacecraft: { dryMassKg: 3000, propellantKg: 12000, propellantCapacityKg: 12000, thrustN: 50000, ispS: 450, massFlowKgPerS: 11.33, stages: [], totalPropellantKg: 12000, deltaVRemainingMPerS: 7102.4, thrusting: false, homeBodyId: "body-earth", dragAreaM2: 10, dragCoefficient: 2.2, air: null, orbit },
 };
 const plan = {
   originBodyId: "body-earth", destinationBodyId: "body-moon", designedAtS: 0,
@@ -69,6 +69,7 @@ async function serve(page: Page, options: { missions?: unknown[]; haltOnStep?: b
     if (url.pathname === `/api/v1/universes/${UNIVERSE_ID}/missions/msn-1/trajectory`) return route.fulfill({ json: trajectory });
     const path = legacyPath(url.pathname);
     if (path === "/api/v1/simulation/state") return route.fulfill({ json: state() });
+    if (path.endsWith("/spacecraft-forces")) return route.fulfill({ json: { oblateness: false, drag: false, flattenedBodyIds: ["body-earth"], airBodyIds: ["body-earth"] } });
     if (path === "/api/v1/events") return route.fulfill({ json: { events: [] } });
     if (path === "/api/v1/simulation/step" && method === "POST") {
       calls.step += 1;

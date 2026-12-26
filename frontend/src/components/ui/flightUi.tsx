@@ -1,6 +1,7 @@
 // Small shared pieces of the mission-design panels (labelled number fields, fact rows, the mission status badge).
 import React from 'react';
 import type { MissionStatus } from '../../api/types';
+import { splitSmall } from '../../sim/spaceflight/format';
 import { errorTextStyle, inputStyle, labelStyle, noteTextStyle } from './styles';
 import { theme } from './theme';
 
@@ -47,6 +48,12 @@ export const Fact: React.FC<{ label: string; value: React.ReactNode; testId?: st
     }}>{value}</dd>
   </div>
 );
+
+/** A very small quantity, written 2.2 × 10 to a raised power (the typeface has no raised digits of its own for all ten). */
+export const Small: React.FC<{ value: number; unit: string }> = ({ value, unit }) => {
+  const { digits, power } = splitSmall(value);
+  return <>{digits}{power !== null && <> × 10<sup style={{ fontSize: '0.75em', lineHeight: 0 }}>{String(power).replace('-', '−')}</sup></>} {unit}</>;
+};
 
 export const Facts: React.FC<{ children: React.ReactNode; label?: string }> = ({ children, label }) => (
   <dl aria-label={label} style={{ margin: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>{children}</dl>

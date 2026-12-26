@@ -56,7 +56,9 @@ import type {
   FlybyRouteDto,
   FlybyRoutesDto,
   SeparationEventDto,
+  AirDto,
   SpacecraftDto,
+  SpacecraftForcesDto,
   SpaceflightDto,
   StageDto,
   SimulationEventDto,
@@ -311,6 +313,10 @@ export function parseOrbit(v: unknown, what = "orbit"): OrbitDto {
     escapeSpeedMPerS: num(o.escapeSpeedMPerS, `${what}.escapeSpeedMPerS`),
     sphereOfInfluenceM: optNum(o.sphereOfInfluenceM, `${what}.sphereOfInfluenceM`),
     gravitationalParameterM3PerS2: num(o.gravitationalParameterM3PerS2, `${what}.gravitationalParameterM3PerS2`),
+    equatorInclinationDeg: optNum(o.equatorInclinationDeg, `${what}.equatorInclinationDeg`),
+    equatorRaanDeg: optNum(o.equatorRaanDeg, `${what}.equatorRaanDeg`),
+    nodeDriftDegPerDay: optNum(o.nodeDriftDegPerDay, `${what}.nodeDriftDegPerDay`),
+    periapsisDriftDegPerDay: optNum(o.periapsisDriftDegPerDay, `${what}.periapsisDriftDegPerDay`),
   };
 }
 
@@ -331,6 +337,21 @@ const parseDropped = (v: unknown, what: string): DroppedStageDto[] => list(v, wh
   return { name: str(o.name, `${what}[].name`), propellantLeftKg: num(o.propellantLeftKg, `${what}[].propellantLeftKg`) };
 });
 
+function parseAir(v: unknown): AirDto {
+  const what = "spacecraft.air";
+  const o = obj(v, what);
+  return { bodyId: str(o.bodyId, `${what}.bodyId`), ...nums(o, what, ["densityKgPerM3", "dragMPerS2"] as const), sizeLostPerRevolutionM: optNum(o.sizeLostPerRevolutionM, `${what}.sizeLostPerRevolutionM`) };
+}
+
+export function parseSpacecraftForces(v: unknown): SpacecraftForcesDto {
+  const what = "forces";
+  const o = obj(v, what);
+  return {
+    oblateness: bool(o.oblateness, `${what}.oblateness`), drag: bool(o.drag, `${what}.drag`),
+    flattenedBodyIds: strArray(o.flattenedBodyIds, `${what}.flattenedBodyIds`), airBodyIds: strArray(o.airBodyIds, `${what}.airBodyIds`),
+  };
+}
+
 function parseSpacecraft(v: unknown): SpacecraftDto {
   const o = obj(v, "body.spacecraft");
   return {
@@ -345,6 +366,9 @@ function parseSpacecraft(v: unknown): SpacecraftDto {
     deltaVRemainingMPerS: num(o.deltaVRemainingMPerS, "spacecraft.deltaVRemainingMPerS"),
     thrusting: bool(o.thrusting, "spacecraft.thrusting"),
     homeBodyId: optStr(o.homeBodyId, "spacecraft.homeBodyId"),
+    dragAreaM2: num(o.dragAreaM2, "spacecraft.dragAreaM2"),
+    dragCoefficient: num(o.dragCoefficient, "spacecraft.dragCoefficient"),
+    air: o.air === null || o.air === undefined ? null : parseAir(o.air),
     orbit: o.orbit === null || o.orbit === undefined ? null : parseOrbit(o.orbit, "spacecraft.orbit"),
   };
 }
@@ -591,7 +615,10 @@ function parseSpaceflight(v: unknown): SpaceflightDto {
   const o = obj(v, "state.spaceflight");
   if (!Array.isArray(o.maneuvers)) bad("spaceflight.maneuvers");
   if (!Array.isArray(o.missions)) bad("spaceflight.missions");
-  return { maneuvers: (o.maneuvers as unknown[]).map(parseManeuver), missions: (o.missions as unknown[]).map(parseMission) };
+  return {
+    maneuvers: (o.maneuvers as unknown[]).map(parseManeuver), missions: (o.missions as unknown[]).map(parseMission),
+    forces: o.forces === null || o.forces === undefined ? null : parseSpacecraftForces(o.forces),
+  };
 }
 
 function parseHalt(v: unknown): HaltDto {

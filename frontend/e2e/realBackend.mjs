@@ -134,6 +134,8 @@ export async function journey({ title, folder, presetId, backendPort, vitePort }
     const problems = [];
     page.on("console", (m) => { if (m.type() === "error") problems.push(m.text().slice(0, 600)); });
     page.on("pageerror", (e) => problems.push(`PAGEERROR ${e.message}`));
+    // the application brings everything it needs (typefaces and pictures included): nothing may be asked of another machine
+    page.on("request", (r) => { const u = new URL(r.url()); if (/^(http|ws)s?:$/.test(u.protocol) && !["localhost", "127.0.0.1"].includes(u.hostname)) problems.push(`request to ${u.hostname}`); });
     page.on("response", (r) => { if (r.status() >= 400 && r.url().includes("/api/")) problems.push(`${r.status()} ${r.request().method()} ${new URL(r.url()).pathname}`); });
     const shot = async (name) => {
       await page.waitForTimeout(800);

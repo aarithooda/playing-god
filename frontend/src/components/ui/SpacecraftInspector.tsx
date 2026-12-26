@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import type { MissionDto, SpacecraftUpdateDto } from '../../api/types';
-import { formatAngle, formatLength, formatMass, formatSpan, formatSpeed, parseNumber } from '../../sim/spaceflight/format';
+import { formatAngle, formatDrift, formatLength, formatMass, formatSpan, formatSpeed, parseNumber } from '../../sim/spaceflight/format';
 import type { ActionResult } from '../../sim/useSimulation';
 import type { BodyView } from '../../sim/viewModel';
-import { CraftGlyph, ErrorText, Fact, Facts, MissionStatusBadge, NumberField, grid2 } from './flightUi';
+import { CraftGlyph, ErrorText, Fact, Facts, MissionStatusBadge, NumberField, Small, grid2 } from './flightUi';
 import { Icon } from './Icon';
 import { StageStack, Tank } from './StageStack';
 import { btnStyle, noteTextStyle, primaryBtnStyle } from './styles';
@@ -46,7 +46,7 @@ const Readout: React.FC<{ label: string; value: string; testId?: string }> = ({ 
 export const SpacecraftInspector: React.FC<SpacecraftInspectorProps> = ({ craft, mission, focused = false, editBlockedReason, onUpdate, onDelete, onSeparate, onFocus, onOpenMissions, onClose }) => {
   const sc = craft.spacecraft!;
   const orbit = sc.orbit;
-  const [draft, setDraft] = useState({ dryMassKg: '', propellantKg: '', thrustN: '', ispS: '' });
+  const [draft, setDraft] = useState({ dryMassKg: '', propellantKg: '', thrustN: '', ispS: '', dragAreaM2: '', dragCoefficient: '' });
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -58,17 +58,18 @@ export const SpacecraftInspector: React.FC<SpacecraftInspectorProps> = ({ craft,
   }, [craft.id]);
 
   const startEdit = () => {
-    setDraft({ dryMassKg: String(sc.dryMassKg), propellantKg: String(Number(sc.propellantKg.toFixed(3))), thrustN: String(sc.thrustN), ispS: String(sc.ispS) });
+    setDraft({ dryMassKg: String(sc.dryMassKg), propellantKg: String(Number(sc.propellantKg.toFixed(3))), thrustN: String(sc.thrustN), ispS: String(sc.ispS), dragAreaM2: String(sc.dragAreaM2), dragCoefficient: String(sc.dragCoefficient) });
     setEditing(true);
     setError(null);
   };
-  const parsed = { dryMassKg: parseNumber(draft.dryMassKg), propellantKg: parseNumber(draft.propellantKg), thrustN: parseNumber(draft.thrustN), ispS: parseNumber(draft.ispS) };
+  const parsed = { dryMassKg: parseNumber(draft.dryMassKg), propellantKg: parseNumber(draft.propellantKg), thrustN: parseNumber(draft.thrustN), ispS: parseNumber(draft.ispS), dragAreaM2: parseNumber(draft.dragAreaM2), dragCoefficient: parseNumber(draft.dragCoefficient) };
   const draftValid = Object.values(parsed).every((n) => n !== null && n >= 0) && (parsed.dryMassKg ?? 0) > 0;
   const save = async () => {
     if (!draftValid) return;
     setBusy(true);
     setError(null);
-    const result = await onUpdate(craft.id, { dryMassKg: parsed.dryMassKg!, propellantKg: parsed.propellantKg!, thrustN: parsed.thrustN!, ispS: parsed.ispS! });
+    const result = await onUpdate(craft.id, { dryMassKg: parsed.dryMassKg!, propellantKg: parsed.propellantKg!, thrustN: parsed.thrustN!, ispS: parsed.ispS!,
+      ...(parsed.dragAreaM2 !== sc.dragAreaM2 ? { dragAreaM2: parsed.dragAreaM2! } : {}), ...(parsed.dragCoefficient !== sc.dragCoefficient ? { dragCoefficient: parsed.dragCoefficient! } : {}) });
     setBusy(false);
     if (result.ok) setEditing(false);
     else setError(result.error);
@@ -130,6 +131,10 @@ export const SpacecraftInspector: React.FC<SpacecraftInspectorProps> = ({ craft,
                   <Fact label="Semi-major axis" value={formatLength(orbit.semiMajorAxisM)} testId="element-sma" />
                   <Fact label="Inclination" value={formatAngle(orbit.inclinationDeg)} testId="element-inclination" />
                   <Fact label="Ascending node" value={formatAngle(orbit.raanDeg)} />
+                  {orbit.equatorInclinationDeg !== null && <Fact label={`Inclination to ${orbit.referenceBodyName}'s equator`} value={formatAngle(orbit.equatorInclinationDeg)} testId="element-equator-inclination" />}
+                  {orbit.equatorRaanDeg !== null && <Fact label="Ascending node on the equator" value={formatAngle(orbit.equatorRaanDeg)} />}
+                  {orbit.nodeDriftDegPerDay !== null && <Fact label="The bulge turns the plane by" value={formatDrift(orbit.nodeDriftDegPerDay)} testId="element-node-drift" />}
+                  {orbit.periapsisDriftDegPerDay !== null && <Fact label="… and the long axis by" value={formatDrift(orbit.periapsisDriftDegPerDay)} />}
                   <Fact label="Argument of periapsis" value={formatAngle(orbit.argPeriapsisDeg)} />
                   <Fact label="True anomaly" value={formatAngle(orbit.trueAnomalyDeg)} />
                   <Fact label="Time to periapsis" value={formatSpan(orbit.timeToPeriapsisS)} />
@@ -141,12 +146,23 @@ export const SpacecraftInspector: React.FC<SpacecraftInspectorProps> = ({ craft,
               </div>
             </details>
             <p style={{ ...noteTextStyle, marginTop: 8, fontSize: 11 }}>
-              The osculating two-body orbit of the present state about {orbit.referenceBodyName}, computed by the backend. Other bodies perturb it, so the
+              The osculating two-body orbit of the present state about {orbit.referenceBodyName}, computed by the backend. Other bodies{orbit.nodeDriftDegPerDay !== null ? ` and the bulge of ${orbit.referenceBodyName}` : ''} perturb it, so the
               elements drift; angles are measured from the simulation&apos;s x-y plane.
             </p>
           </section>
         ) : (
           <p style={noteTextStyle}>There is no body in this universe to describe an orbit about.</p>
+        )}
+
+        {sc.air && (
+          <section aria-label="Air" style={{ borderTop: `1px solid ${theme.border}`, paddingTop: 12 }}>
+            <Facts label="Air resistance">
+              {sc.air.sizeLostPerRevolutionM !== null && <Fact label="Height lost per revolution" value={formatLength(sc.air.sizeLostPerRevolutionM)} testId="air-loss" />}
+              <Fact label="Density of the air here" value={<Small value={sc.air.densityKgPerM3} unit="kg/m³" />} testId="air-density" />
+              <Fact label="Slowed by" value={<Small value={sc.air.dragMPerS2} unit="m/s²" />} testId="air-drag" />
+              <Fact label="Area and drag coefficient" value={`${sc.dragAreaM2} m², ${sc.dragCoefficient}`} />
+            </Facts>
+          </section>
         )}
 
         <section aria-label="Propulsion" style={{ borderTop: `1px solid ${theme.border}`, paddingTop: 12 }}>
@@ -169,6 +185,8 @@ export const SpacecraftInspector: React.FC<SpacecraftInspectorProps> = ({ craft,
                 <NumberField id="sc-prop" label="Propellant" unit="kg" value={draft.propellantKg} onChange={(x) => setDraft((d) => ({ ...d, propellantKg: x }))} invalid={parsed.propellantKg === null} />
                 <NumberField id="sc-thrust" label="Thrust" unit="N" value={draft.thrustN} onChange={(x) => setDraft((d) => ({ ...d, thrustN: x }))} invalid={parsed.thrustN === null} />
                 <NumberField id="sc-isp" label="Specific impulse" unit="s" value={draft.ispS} onChange={(x) => setDraft((d) => ({ ...d, ispS: x }))} invalid={parsed.ispS === null} />
+                <NumberField id="sc-drag-area" label="Area facing the air" unit="m²" value={draft.dragAreaM2} onChange={(x) => setDraft((d) => ({ ...d, dragAreaM2: x }))} invalid={parsed.dragAreaM2 === null} />
+                <NumberField id="sc-drag-coefficient" label="Drag coefficient" value={draft.dragCoefficient} onChange={(x) => setDraft((d) => ({ ...d, dragCoefficient: x }))} invalid={parsed.dragCoefficient === null} />
               </div>
               <div style={{ display: 'flex', gap: 6 }}>
                 <button type="submit" style={primaryBtnStyle} disabled={busy || !draftValid}>Apply</button>

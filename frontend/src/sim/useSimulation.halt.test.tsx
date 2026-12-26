@@ -48,9 +48,10 @@ describe("useSimulation: a collision halt", () => {
   it("carries manoeuvre nodes, missions and the halt of a state into the view, and empty lists when there are none", () => {
     const plain = toSimulationView(state([earth]));
     expect([plain.maneuvers, plain.missions, plain.halt]).toEqual([[], [], null]);
-    const view = toSimulationView({ ...state([earth, craft()]), spaceflight: { maneuvers: [maneuver()], missions: [mission()] }, halt });
+    const view = toSimulationView({ ...state([earth, craft()]), spaceflight: { maneuvers: [maneuver()], missions: [mission()], forces: null }, halt });
     expect(view.maneuvers[0]?.id).toBe("mnv-1");
     expect(view.missions[0]?.status).toBe("draft");
+    expect([plain.forces, view.forces]).toEqual([null, null]);
     expect(view.halt?.message).toContain("collided");
     expect(view.bodies[1]?.kind).toBe("spacecraft");
     expect(view.bodies[1]?.spacecraft?.orbit?.referenceBodyName).toBe("Earth");

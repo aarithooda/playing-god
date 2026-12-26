@@ -1,6 +1,6 @@
 // DTO -> view model mapping. Physical quantities keep their SI names and values; the view model only
 // adds derived read-only values (speed). Scene (render) values are produced separately by toSceneBody.
-import type { BodyDto, BodyKind, BodyType, DiagnosticsDto, HaltDto, ManeuverDto, MissionDto, SimulationEventDto, SimulationStateDto, SimulationStatus, SpacecraftDto, Vec3 } from "../api/types";
+import type { BodyDto, BodyKind, BodyType, DiagnosticsDto, HaltDto, ManeuverDto, MissionDto, SimulationEventDto, SimulationStateDto, SimulationStatus, SpacecraftDto, SpacecraftForcesDto, Vec3 } from "../api/types";
 import {
   DEFAULT_SIZE_MODE,
   SIZE_LAWS,
@@ -49,6 +49,8 @@ export interface SimulationView {
   /** Manoeuvre nodes and missions of the universe (empty arrays when it has none). */
   maneuvers: ManeuverDto[];
   missions: MissionDto[];
+  /** What acts on spacecraft besides the gravity of points; null when nothing is switched on. */
+  forces: SpacecraftForcesDto | null;
   /** Set while the simulation is stopped at a contact. */
   halt: HaltDto | null;
 }
@@ -128,6 +130,7 @@ export function toSimulationView(dto: SimulationStateDto): SimulationView {
     ...(dto.revision !== undefined ? { revision: dto.revision } : {}),
     maneuvers: dto.spaceflight?.maneuvers ?? [],
     missions: dto.spaceflight?.missions ?? [],
+    forces: dto.spaceflight?.forces ?? null,
     halt: dto.halt ?? null,
   };
 }

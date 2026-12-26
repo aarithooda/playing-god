@@ -62,6 +62,21 @@ export function formatAngle(deg: number | null | undefined): string {
   return `${Number(deg.toFixed(3))}°`;
 }
 
+/** A quantity that can be many orders of magnitude below one, two figures: "0.031", or "2.2" and the power of ten it is multiplied by. */
+export function splitSmall(x: number): { digits: string; power: number | null } {
+  if (x === 0 || Math.abs(x) >= 0.01) return { digits: String(Number(x.toPrecision(2))), power: null };
+  const [digits, power] = x.toExponential(1).split("e") as [string, string];
+  return { digits, power: Number(power) };
+}
+
+/** How fast an orbit's plane or long axis turns. */
+export function formatDrift(degPerDay: number | null | undefined): string {
+  if (degPerDay === null || degPerDay === undefined || !Number.isFinite(degPerDay)) return "—";
+  const a = Math.abs(degPerDay);
+  if (a < 5e-4) return a === 0 ? "0° a day" : "less than 0.001° a day";
+  return `${degPerDay < 0 ? "−" : "+"}${a.toFixed(a < 10 ? 3 : 1)}° a day`;
+}
+
 /** Parses a user-typed number; empty or non-numeric text is null. */
 export function parseNumber(text: string): number | null {
   const t = text.trim().replace(/,/g, "");
