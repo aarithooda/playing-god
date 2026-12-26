@@ -20,10 +20,12 @@ import os
 import pickle
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from backend.orbit_lab import Experiment, get_orbit_lab
 from backend.simulation import SimulationService
+from backend.spaceflight.drive import Drive
 from backend.universes import StoredSnapshot, Universe, UniverseRegistry
 
 logger = logging.getLogger(__name__)
@@ -196,8 +198,22 @@ def _blob(snap) -> bytes:
     return snap.saved_bytes
 
 
+def _upgraded(snap):
+    """A burn that was under way when a version without stages saved it has no legs: it is one leg, on the only engine there was. (Every other
+    field that came later has a default, which a record without it takes from its class.)"""
+    book = snap.flight
+    for burn in book.executing():
+        craft = book.craft.get(burn.craft_id)
+        if craft is None or burn.legs or burn.ignition_mass_kg is None:
+            continue
+        propellant = burn.ignition_mass_kg - craft.dry_mass_kg
+        window = Drive.of(replace(craft, propellant_kg=propellant)).window(burn.dv_magnitude, burn.started_at_s, False, propellant)  # as at the ignition
+        book.amend(burn, ignition_propellant_kg=propellant, legs=window.legs)
+    return snap
+
+
 def _unblob(raw: bytes):
-    snap = _Unpickler(io.BytesIO(raw)).load()
+    snap = _upgraded(_Unpickler(io.BytesIO(raw)).load())
     snap.saved_bytes = raw
     return snap
 
@@ -205,7 +221,7 @@ def _unblob(raw: bytes):
 def _universe(data: dict) -> Universe:
     state = data["engine"]
     snapshots = {sid: StoredSnapshot(sid, name, at, _unblob(raw)) for sid, name, at, raw in data["snapshots"]}
-    engine = SimulationService.from_state({**state, "initial": _unblob(state["initial"])}, [s.snap for s in snapshots.values()])
+    engine = SimulationService.from_state({**state, "initial": _unblob(state["initial"]), "current": _upgraded(state["current"])}, [s.snap for s in snapshots.values()])
     return Universe(data["id"], data["name"], data["role"], engine, preset_id=data["presetId"], experiment_id=data["experimentId"],
                     provenance=data["provenance"], created_at=data["createdAt"], snapshots=snapshots)
 

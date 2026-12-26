@@ -9,7 +9,7 @@ from backend import orbit_lab, storage, universes
 from backend.api_universes import create_preset_universe
 from backend.models import BodyCreate
 from backend.simulation import STOP_ON_CONTACT_CONFIG, SimulationService
-from backend.spaceflight.requests import MissionCreate, MissionObjective
+from backend.spaceflight.requests import ManeuverCreate, MissionCreate, MissionObjective, StageSpec
 from tests.spaceflight.helpers import craft_request, earth_moon_service
 
 
@@ -103,6 +103,57 @@ def test_spacecraft_missions_and_the_collision_mode_survive(registry, monkeypatc
     same(engine, again.engine)
     assert again.engine._stop_mode and again.engine._flight.missions == engine._flight.missions and engine._flight.missions
     assert engine.step(3000.0).bodies == again.engine.step(3000.0).bodies
+
+
+STACK = {"name": "Upper stage", "dryMassKg": 2_000.0, "propellantKg": 9_000.0, "thrustN": 300_000.0, "ispS": 420.0}
+
+
+def burning(stages=()):
+    """An engine stopped 60 s into a finite burn. It takes 517 s, or with STACK 124 s on the stage and 127 s on the spacecraft's own engine."""
+    engine = earth_moon_service()
+    request = craft_request("body-earth", 300e3, dry=3_000.0, propellant=9_000.0, thrust=40_000.0, isp=320.0)
+    craft, _ = engine.add_spacecraft(request.model_copy(update={"stages": [StageSpec(**s) for s in stages]}))
+    node = engine.add_maneuver(craft.id, ManeuverCreate(at="epoch", epochS=500.0, mode="finite", centered=False, progradeMPerS=2_500.0))
+    engine.step(560.0)
+    assert engine._flight.maneuvers[node.id].status == "executing"
+    return engine
+
+
+def test_a_vehicle_in_stages_is_saved_in_the_middle_of_a_burn(registry, monkeypatch, tmp_path):
+    engine = burning([STACK])
+    u = registry.create("flight", engine=engine)
+    again = restart(monkeypatch, tmp_path, registry).get(u.id)
+    same(engine, again.engine)
+    for _ in range(4):
+        assert engine.step(100.0) == again.engine.step(100.0)
+    assert [e.type for e in again.engine.events()] == ["maneuver", "separation", "maneuver"]
+
+
+def test_a_burn_saved_before_there_were_stages_goes_on(registry, monkeypatch, tmp_path):
+    """A record of 2026-12-26 or older knows one engine: no `stages`, no `legs`, and the mass flow in the manoeuvre itself."""
+    engine = burning()
+    u = registry.create("flight", engine=engine)
+    stored = registry.add_snapshot(u, "mid-burn", engine.capture_snapshot())
+    records = [r for book in (engine._flight, stored.snap.flight) for r in (*book.craft.values(), *book.maneuvers.values())]
+    kept = [dict(r.__dict__) for r in records]
+    for r in records:
+        for new in ("stages", "legs", "separate_after", "ignition_propellant_kg", "ignition_stages"):
+            r.__dict__.pop(new, None)
+    storage.Store(registry, tmp_path).save()
+    for r, attributes in zip(records, kept):
+        r.__dict__.update(attributes)
+    again = restart(monkeypatch, tmp_path).get(u.id)
+    for _ in range(5):
+        assert engine.step(100.0) == again.engine.step(100.0)
+    assert [m.status for m in engine._flight.maneuvers.values()] == ["executed"]
+    assert again.engine._flight.maneuvers == engine._flight.maneuvers
+    again.engine.restore_snapshot(next(iter(again.snapshots.values())).snap)
+    engine.restore_snapshot(stored.snap)
+    assert engine.step(400.0).bodies == again.engine.step(400.0).bodies
+
+
+def test_the_tests_do_not_use_the_universes_saved_on_this_machine():
+    assert storage.data_dir() is None
 
 
 def test_history_survives_under_a_new_generation(registry, monkeypatch, tmp_path):

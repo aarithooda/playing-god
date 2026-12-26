@@ -402,3 +402,20 @@ Decision D-076, reference in SPACE_MISSION_DESIGN.md §5.14 and §5.15. Same mac
 | `npm run e2e:rendezvous`, `e2e:mission`, `e2e:interplanetary`, `e2e:collision` (graphics card) | passed, with the shared start-up of the journeys |
 
 Not verified through the interface: the way home from other satellites (Io and Titan were flown by the test suite, Europa by script); a finite burn on the way home (test suite only).
+
+## 20. Vehicles in stages (2026-12-26)
+
+Decision D-077, reference in SPACE_MISSION_DESIGN.md §5.16. Same machine as §17.
+
+| Check | Result |
+|---|---|
+| Backend suite (92 files, six parts at once), then the three timing tests | 1985 passed; 3 passed |
+| `tsc`, Vitest (84 files), build | clean; 860 passed; OK. Beside the backend suite three tests of the whole app ran into their limit of five seconds; it is thirty now |
+| Playwright, stubbed API, one worker | 21 passed. Three failed first: the stub answered without the two fields a spacecraft has gained |
+| `npm run e2e:apollo` (new, graphics card) | passed: 3,154 and 819 m/s on two engines; home 120.0 km above Earth at 10.99 km/s |
+| `e2e:homeward`, `e2e:rendezvous`, `e2e:interplanetary`, `e2e:collision` | passed |
+| `e2e` (Experiment 01) | failed in three of four runs, then passed four times. It pressed Reset between the backend's restore and the page's reload, which drops a reset asked for on the old state. It waits for the restored clock now |
+| `e2e:mission` | failed twice, then passed three times. The journey looked at the mission once a second and expected to catch a phase that lasts less; and it paused before the screen had reached the end. It now reads from the record how long the orbit was watched, and waits for the screen. The flight was right each time |
+| A flight saved in the middle of a burn by the versions of #28 and of `d247da2`, read by this one | continues and ends in the same place to the last digit. Before the fix every step failed |
+
+Found on the way: a test that starts the whole application opened the universes saved on the machine it ran on. All tests now run with saving off.

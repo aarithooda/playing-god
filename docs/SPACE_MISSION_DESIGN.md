@@ -5,7 +5,7 @@ from classical elements, manoeuvres that change the simulated state, and mission
 judged on what the simulation actually did.
 
 This document is the reference for the feature: how to use it, how it is built, the physics and its assumptions, what was verified
-and to what tolerance, and what is not implemented. Decision records: D-070, D-073 and D-074 in [`context/DECISIONS.md`](../context/DECISIONS.md).
+and to what tolerance, and what is not implemented. Decision records: D-070 and D-073 to D-077 in [`context/DECISIONS.md`](../context/DECISIONS.md).
 Endpoint contract: the "Space Mission Design" section of [`context/API_CONTRACT.md`](../context/API_CONTRACT.md).
 
 **Maturity.** Implemented and verified for the cases listed in section 7. Two transfer geometries are supported (a planet to its own
@@ -22,10 +22,12 @@ Open the **Missions** tool in the left rail. It has three sections: Spacecraft, 
    burn time, thrust to weight, and the propellant a chosen transfer needs. It is placed by position and velocity, or by an orbit about a
    body of the universe: periapsis altitude (or semi-major axis), eccentricity, inclination, longitude of the ascending node,
    argument of periapsis and true anomaly, or "match the plane of" another body (useful for a lunar transfer: the parking orbit is
-   placed in the Moon's orbit plane). The form shows a **preview computed by the backend** (speed, period, periapsis and apoapsis
+   placed in the Moon's orbit plane). **Stages** can be added below it, from a real upper stage or your own figures; the form says what each
+   adds (section 5.16). The form shows a **preview computed by the backend** (speed, period, periapsis and apoapsis
    altitudes, warnings such as "periapsis is below the surface") before anything is created.
 2. **Inspect it.** Selecting a spacecraft opens the Spacecraft Inspector: the body it is orbiting now, altitude, speed, the osculating
-   elements about that body, masses, propellant gauge, remaining delta-v, and its manoeuvre nodes. In the scene a spacecraft is a
+   elements about that body, masses, propellant gauge, remaining delta-v, and its manoeuvre nodes. A vehicle in stages is shown as it
+   stands, the stage that burns next at the bottom, with a button to separate it. In the scene a spacecraft is a
    diamond marker with a label (never a sphere), with its present orbit drawn about the body it is orbiting.
 3. **Change the orbit.** Say what it should become (circular, another apsis, another orbit, another inclination, the plane of a body, or
    escape). "Work out the burns" shows the burns, their cost and the orbit they lead to, dashed in the scene; nothing is scheduled
@@ -37,7 +39,7 @@ Open the **Missions** tool in the left rail. It has three sections: Spacecraft, 
 4. **Design a mission.** "New mission…" picks the spacecraft, the destination and the objective (an orbit of given periapsis and
    apoapsis altitude, prograde or retrograde, or a flyby at a given altitude). "Design transfer" asks the backend for a plan. The
    result is a **proposal**: delta-v per burn, propellant, flight time, the predicted orbit, and a dashed violet path in the scene.
-   Nothing is scheduled and the simulation is untouched.
+   Nothing is scheduled and the simulation is untouched. With a stage below the spacecraft, "Drop … after the departure burn" leaves it behind.
    **Between planets** the time of departure decides the cost. "Find launch windows…" surveys it: departure date across, flight time up,
    colour for the cost, the best opportunities numbered. Choose one, "Advance to the window", create a spacecraft in the plane the
    departure needs, and design the transfer (sections 5.9 and 5.10).
@@ -64,6 +66,7 @@ Screenshots of this journey, taken by the automated browser test against the rea
 backend/spaceflight/
   orbits.py       two-body mathematics (pure functions, no REBOUND): elements <-> state, Kepler's equation, vis-viva, Hohmann, SOI, VNB
   propulsion.py   rocket equation, exhaust velocity, mass flow, burn duration
+  drive.py        the propulsion of a whole vehicle: which stage burns, the mass, the remaining delta-v, a burn in legs
   craft.py        the records: Spacecraft, Maneuver, Mission, Halt, and SpaceflightBook (one per universe)
   dynamics.py     burns on a REBOUND simulation (impulse arithmetic, the finite-thrust force), body hierarchy and spheres of influence
   planner.py      transfer design: patched-conic first guess, then N-body shooting on a private copy of the universe
@@ -141,7 +144,8 @@ Routes (all under `/api/v1/universes/{id}`; mutations take the usual `?activatio
 | `POST /spacecraft` | create (orbit from elements, or a state vector) → 201 `{body, warnings}` |
 | `POST /spacecraft/orbit-preview` | what an orbit or a state vector would give, and what the propulsion can do; creates nothing |
 | `GET /api/v1/catalogue/vehicles` (not under a universe) | real vehicles with sources |
-| `PATCH /spacecraft/{craftId}` | dry mass, propellant, thrust, specific impulse |
+| `PATCH /spacecraft/{craftId}` | dry mass, propellant, thrust, specific impulse (of the spacecraft itself, not of its stages) |
+| `POST /spacecraft/{craftId}/separate` | drop the stage that burns next, with what is in it |
 | `POST /spacecraft/{craftId}/maneuvers` | schedule a manoeuvre node → 201 |
 | `POST /spacecraft/{craftId}/maneuvers/preview` | the orbit after a manoeuvre (two-body about the reference body); changes nothing |
 | `POST /spacecraft/{craftId}/orbit-change` | the burns for a goal; schedules them only with `execute` |
@@ -152,7 +156,7 @@ Routes (all under `/api/v1/universes/{id}`; mutations take the usual `?activatio
 | `GET /missions/{id}/trajectory` | the planned path (samples relative to origin and destination) |
 
 `SimulationState` gains two optional keys, absent when there is nothing to say: `spaceflight` (`maneuvers`, `missions`) and `halt`.
-Events gain `maneuver` (a node executed or failed) and `contact` (the simulation stopped at a collision). A step that stops at a
+Events gain `maneuver` (a node executed or failed), `separation` (a stage left) and `contact` (the simulation stopped at a collision). A step that stops at a
 contact carries the warning `collision_stopped`. Error codes are listed in `context/API_CONTRACT.md`.
 
 ## 5. Physics
@@ -356,6 +360,21 @@ of its eccentricity) by Newton iterations on the N-body copy. A long burn is app
 below half the periapsis altitude on the way is rejected. The plan says so when the burn costs over 5 % more than an instant one, or cannot reach
 the orbit.
 
+### 5.16 Vehicles in stages (`drive.py`)
+Up to four stages can stand below a spacecraft, each with its own dry mass, propellant, thrust and specific impulse. The lowest burns first. When it is empty
+it is dropped, in the middle of a burn if need be, and the next goes on at once. The last to burn is the spacecraft itself.
+
+One number therefore describes the vehicle: the total propellant left, `P`. The stage that burns is the first one whose propellant is not yet covered by what
+stands above it; the mass is `P` plus the dry masses of everything still attached; the remaining delta-v is the sum of the rocket equations
+of the parts, each pushing all that is above it. The planners and the engine use the same functions.
+
+A burn that runs through several stages is flown in **legs**. Within a leg thrust and mass flow are constant and the rocket equation is exact; each change of
+stage is an integration target, so the result does not depend on the step size. A finite burn is centred on its node over all its legs.
+
+A stage with propellant left can be separated by hand, after a burn (`separateAfter`) or after the departure of a mission (`separateAfterDeparture`). Only the
+stage that began the burn is dropped: if the burn has emptied it, the next one stays. Its velocity is the spacecraft's, so the flight goes on unchanged. The
+stage itself is not followed any further. The plan lists what is dropped, where, and with how much propellant.
+
 ## 6. Collision policy
 
 A contact that involves a **spacecraft** stops the simulation, in every universe: **stop, report, keep a consistent state.** All other
@@ -412,6 +431,10 @@ results, a separate Kepler propagator, and a fixed-step RK4 integrator that shar
 | V24 | Among 21 bodies: Moon → Earth, Io → Jupiter, Titan → Saturn | closest approach observed | as asked for | 2 km |
 | V25 | Finite insertion at Mars, 214 s | orbit elements after the burn | 400.0 × 400.0 km for 8 m/s more (before: 348 × 452) | 100 m |
 | V26 | A push of 2 to 5 m/s on the way to the Moon, corrected | orbit after the insertion | 100.0 × 100.0 km | 100 m |
+| V27 | A burn through two stages in free space, in 1, 4 and 137 steps | closed forms for mass, speed and distance, leg by leg | agree | 1e-9 or better |
+| V28 | A stage without dry mass and with the same engine | a spacecraft with the propellant of both | the same flight | 1e-9 |
+| V29 | Apollo spacecraft on an S-IVB from 185 km to lunar orbit at 110 km, finite burns, stage dropped after the departure; and home, past Earth at 120 km | rocket equation from the published figures; positions from state vectors | 3,154 m/s in 327 s and 819 m/s in 239 s, propellant and duration as the equation says; 110.0 km above the Moon; home with 799 of the 2,060 m/s left, 120.0 km above Earth at 10.99 km/s | 1e-6; 20 km; 5 km |
+| V30 | A departure that empties the first stage and ends on the second; a stage that is kept and brakes first; a correction, a rendezvous and an orbit change on stages | the plan; orbit from state vectors | as planned | 2 km for the orbits; 1 m impulsive and 50 m finite against the plan |
 
 Reading these honestly:
 - V1–V4 and V6 show the propagation and the burn arithmetic agree with independent calculations to far better than any user-visible
@@ -436,7 +459,8 @@ the whole workflow of section 1, recomputing the final lunar orbit from the stat
 into the Earth and checks the halt. `frontend/e2e/interplanetary.real-backend.e2e.mjs` (`npm run e2e:interplanetary`) flies V13 and V14
 through the interface, from the launch-window chart to an orbit change about Mars, and `frontend/e2e/rendezvous.real-backend.e2e.mjs`
 (`npm run e2e:rendezvous`) flies V17 with a push off course and its correction; `frontend/e2e/homeward.real-backend.e2e.mjs` (`npm run e2e:homeward`)
-flies home from a polar lunar orbit. Counts and results of the last full run are in `docs/ENGINEERING_STATUS.md` §18.
+flies home from a polar lunar orbit; `frontend/e2e/apollo.real-backend.e2e.mjs` (`npm run e2e:apollo`) flies V29. Counts and results of the last full
+run are in `docs/ENGINEERING_STATUS.md` §20.
 
 ## 8. Assumptions and limitations
 
@@ -446,8 +470,10 @@ flies home from a polar lunar orbit. Counts and results of the last full run are
   spin axis in this model, so "equatorial" and "polar" orbits in the planetary sense cannot be specified.
 - **Surfaces are spheres** of the body's radius; "impact" means the centre-to-centre distance reached the sum of the radii. A
   spacecraft has a nominal radius of 5 m.
-- **Engine model:** constant thrust and specific impulse, instant start and stop, perfect pointing, no throttling, no staging, no
-  ullage or boil-off, one engine. Impulsive burns ignore thrust.
+- **Engine model:** constant thrust and specific impulse, instant start and stop, perfect pointing, no throttling, no
+  ullage or boil-off, one engine per stage. Impulsive burns ignore thrust.
+- **Stages** (section 5.16) burn one after another without a pause. A dropped stage is not a body of the universe: it can neither be tracked nor hit
+  anything, and it takes no push from the separation. No boosters that burn side by side, no propellant moved between stages.
 - **Transfer planner:** only the geometries of sections 5.6, 5.9 and 5.14; one departure burn and one insertion burn. To a moon there is no plane
   change (the parking orbit should be in or near the destination's orbit plane: "match the plane of" does this; an inclined one is
   handled only as far as a solution exists within the scan). Between planets there are no gravity assists,
@@ -486,6 +512,6 @@ all were reachable through the API.
 ## 9. Not implemented
 
 Gravity assists and other transfer geometries; atmospheric flight, aerobraking and re-entry; J2 and other perturbation models;
-low-thrust (spiral) trajectory design; attitude dynamics; multiple stages or engines; constellation tools; landing and surface
+low-thrust (spiral) trajectory design; attitude dynamics; boosters and other engines that burn side by side; launch; constellation tools; landing and surface
 operations; docking; corrections made without being asked for. Asking for any transfer outside the
 supported geometry returns `unsupported`; none of these is approximated silently.

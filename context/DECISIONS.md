@@ -763,3 +763,18 @@ Extends D-070, whose planner knew one geometry (a planet to its own moon).
   not the one asked for. Radial thrust and timing are the missing unknowns; the engine already flew both.
 - **A plan says when it does not deliver** the orbit, or when a long burn costs over 5 % more than an instant one.
 - **Corrections on the way to a moon** were possible all along and only hidden. They are offered now.
+
+## D-077 — Vehicles in stages: one number says which stage burns (2026-12-26)
+
+- **The propellant left in the whole vehicle is the state.** A stage is dropped the moment it is empty, and the next goes on without a gap. So the total
+  propellant alone gives the active stage, the mass and the remaining delta-v. The planners, which carry one number for the propellant through
+  hundreds of trial flights, needed no second one, and use the engine's own arithmetic (`drive.py`).
+- **A burn may run through several stages.** It is flown in legs, one per stage, and each boundary is an integration target: the result does not depend on the
+  step size. The rocket equation is exact in every leg.
+- **Dropping a stage that is not empty is asked for**, by hand, after a burn, or after the departure of a mission. It is never decided for the user, and
+  the plan says what is thrown away. A spacecraft that keeps its stage brakes with it first.
+- **A dropped stage leaves the simulation.** Following it as a body would put a second object at the same place, which the collision rule would
+  report at once, and it matters to nobody's orbit. An event records its mass and what was left in it.
+- **Spacecraft without stages go through the old formulas**, and their flights are identical bit for bit.
+- **At most four stages**, in series. Engines that burn side by side (boosters) are not modelled.
+- **Planned paths are sampled where they bend**, and drawn round between the samples like the trails. The samples themselves are untouched.

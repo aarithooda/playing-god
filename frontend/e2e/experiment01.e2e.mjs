@@ -307,6 +307,8 @@ try {
     await page.getByRole("button", { name: /Restore \(discards the current state\)/ }).click();
     await until(async () => (await state(exp.mod)).simulationTimeS === 5e6, "the restore to commit");
     assert.notEqual((await j(`/api/v1/universes/${exp.mod}/history?limit=1`)).body.generation, gen0, "restore starts a new history generation");
+    // the page reads the restored state after that, and a reset asked for on the old one is dropped: wait for the clock
+    await until(async () => (await page.getByTestId("sim-time").innerText()) === "57.9 d", "the page to show the restored time");
     await page.getByRole("button", { name: "Reset Universe" }).click();
     await page.getByRole("button", { name: /Confirm reset/ }).click();
     await until(async () => (await state(exp.mod)).simulationTimeS === 0, "the reset to commit");

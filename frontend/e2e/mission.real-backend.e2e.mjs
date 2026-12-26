@@ -257,17 +257,20 @@ try {
     }, "the mission to complete", 420000, 1000);
     log(`phases seen: ${[...seen].join(" -> ")}`);
     assert.ok(seen.has("in_progress:coasting to Moon"));
-    assert.ok(seen.has("in_progress:verifying the orbit"));
+    // the page shows the moment on screen, up to a step behind the backend, and Pause holds that moment: look first, then pause
+    await until(async () => (await page.getByTestId("mission-status").first().innerText()) === "Completed", "the UI to show the mission completed");
     await page.getByRole("button", { name: "Pause" }).click().catch(() => {});
   });
 
   // ------------------------------------------------------------------ 10: the actual outcome
   await step("10. the outcome is the ACTUAL orbit about the Moon: recomputed here from the state vectors", async () => {
-    await until(async () => (await page.getByTestId("mission-status").first().innerText()) === "Completed", "the UI to show the mission completed");
+    assert.equal(await page.getByTestId("mission-status").first().innerText(), "Completed");
     const state = await stateOf(uid);
     const done = state.spaceflight.missions[0];
     assert.equal(done.status, "completed");
     assert.equal(done.phase, "orbit verified");
+    // the orbit was watched for a whole revolution first (the phase itself can pass between two looks at a fast machine)
+    assert.ok(done.outcome.verifiedForS >= done.outcome.periodS && done.outcome.periodS > 6000, JSON.stringify(done.outcome));
     assert.ok(done.checks.length >= 5 && done.checks.every((c) => c.ok), JSON.stringify(done.checks));
     assert.deepEqual(done.agreement.map((a) => a.role), ["departure", "insertion"]);
     for (const a of done.agreement) assert.ok(a.ok && a.positionDifferenceM < 1 && a.velocityDifferenceMPerS < 1e-3, JSON.stringify(a));

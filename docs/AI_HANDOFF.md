@@ -55,7 +55,8 @@ Standing requirements from the owner that apply to all future work:
 | Orbit changes by goal (apsides, plane, inclination, escape); real vehicles | Implemented and verified against closed forms and published figures |
 | Rendezvous with another spacecraft | Implemented (D-075); no docking |
 | The way back from a satellite to the body it orbits | Implemented (D-076); no atmosphere on arrival |
-| Gravity assists, landing, docking, stages, low thrust, atmosphere, J2 | Not implemented; refused with a reason |
+| Vehicles in up to four stages, one after another | Implemented and verified against closed forms (D-077); a dropped stage is not followed |
+| Gravity assists, landing, docking, boosters, low thrust, atmosphere, J2 | Not implemented; refused with a reason |
 | Tidal deformation, crater shapes | Not implemented |
 | Scientific Exploration pillar; AI Universe Assistant pillar | Not started |
 
@@ -430,6 +431,7 @@ npm run e2e:mission                                  # real backend :8014 + Vite
 npm run e2e:interplanetary                           # real backend :8015 + Vite :5187: Earth to Mars, with a correction
 npm run e2e:rendezvous                               # real backend :8016 + Vite :5188: meet another spacecraft
 npm run e2e:homeward                                 # real backend :8017 + Vite :5189: from a polar lunar orbit to Earth
+npm run e2e:apollo                                   # real backend :8018 + Vite :5190: a vehicle in stages to the Moon and back
 npm run e2e:collision                                # real backend :8012 + Vite :5184: a collision stops the simulation
 npm run e2e                                          # Experiment 01 journey
 ```
@@ -446,7 +448,7 @@ target), `PW_CHROMIUM_PATH` (Playwright specs) and `E2E_CHROMIUM` (the three jou
 Playwright's pinned one is missing, `E2E_PYTHON`, `E2E_BACKEND_PORT`, `E2E_VITE_PORT`, `PG_UPDATE_EVIDENCE=1` (refresh committed
 screenshots on purpose).
 
-Later results: `ENGINEERING_STATUS.md` §16 to §18. `E2E_GPU=1` runs the mission journeys on the graphics card.
+Later results: `ENGINEERING_STATUS.md` §16 to §20. `E2E_GPU=1` runs the mission journeys on the graphics card.
 
 **Expected results at `62e96df`** (measured locally and identical in CI):
 
@@ -476,6 +478,7 @@ the commands one by one (they pass on Node 22).
 | Step-collapse guard | `tests/spaceflight/test_step_collapse.py` (8) |
 | Lambert, launch windows, transfers between planets, corrections | `tests/spaceflight/test_lambert.py`, `test_windows.py`, `test_interplanetary.py`; against JPL: `tests/validation/test_launch_windows.py` |
 | Rendezvous; the way back from a satellite, finite burns into orbit | `tests/spaceflight/test_rendezvous.py`, `test_homeward.py` |
+| Vehicles in stages | `tests/spaceflight/test_drive.py`, `test_stages.py` |
 | Orbit changes by goal; vehicles | `tests/spaceflight/test_assist.py`, `test_api_design.py`, `test_vehicles.py` |
 | Scientific validation V1–V8 against independent references | `tests/validation/test_spaceflight_validation.py` (8) |
 | Shared helpers | `tests/spaceflight/helpers.py` (`earth_service`, `earth_moon_service`, `add_craft`, `node`, `rel`) |
@@ -544,7 +547,7 @@ An agent continuing before step 1 is done should branch from the newest branch o
 the checkpoint nor the mission-design work.
 
 **Stacked on #27 since then:** pull request #28 (collision outcomes everywhere, persistence; D-072; tip `6d060b1`), and on top of it the
-branch `feature/space-mission-design` (D-073 to D-076), pull request #29. What each commit did: [DEVLOG.md](DEVLOG.md).
+branch `feature/space-mission-design` (D-073 to D-077), pull request #29. What each commit did: [DEVLOG.md](DEVLOG.md).
 
 ## 20. Before you modify a subsystem
 

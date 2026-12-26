@@ -96,3 +96,20 @@ The branch is pull request #29, stacked on #28. Its checks passed on GitHub (bac
 - Mars to Earth after 385 days in a low parking orbit missed by 196 km: 4,700 revolutions amplify round-off. Designed near its window it arrives. That limit was known; the
   test does it the intended way.
 - A launch window given for a flight to the Moon was ignored without a word. It is refused with a reason now.
+
+## 2026-12-26 — Vehicles in stages (D-077)
+
+- Up to four stages below a spacecraft, from published figures or typed in. The lowest burns first, is dropped when empty, and the next goes on without a gap. `drive.py` holds the
+  arithmetic for the engine and all planners.
+- The inspector shows the vehicle as it stands and separates a stage; a burn or the departure of a mission can end with the separation.
+- `npm run e2e:apollo`: the Apollo spacecraft on an S-IVB, 3,154 m/s to the Moon on one engine, 819 m/s into lunar orbit on the other, home past Earth at 120 km and 11 km/s.
+
+*What the closed forms and the pictures showed:*
+- One number, the propellant left in the whole vehicle, is enough to say which stage burns. Every planner already carried that number, so none of them had to be rebuilt.
+- The event list said that the stage had left before it said that the burn had ended. The order was wrong in the engine, not in the list.
+- Near a planet the planned path had corners: a coast was sampled evenly in time, and a spacecraft turns by half a revolution in minutes there. It is now sampled where it bends.
+- The journey pressed "Advance to the outcome" after a pass by Earth, and nothing came. A flyby is judged at its closest approach; the timeline had promised a stop that does not exist.
+- A universe saved in the middle of a burn by the version before could not go on: the burn had no legs. Found by writing one with the old code and reading it with the new;
+  the files of both earlier versions now continue to the last digit.
+- A test started the whole application and with it opened the universes saved on this machine. Only a start counter had changed. No test can reach them now.
+- Three tests of the whole app failed whenever something else used the machine: they had five seconds. The limit only ends a test that hangs, so it is thirty now.

@@ -21,7 +21,9 @@ def _plain_merges(request):
 
 @pytest.fixture(autouse=True)
 def registry(monkeypatch, _plain_merges):
-    """A fresh registry (and so a fresh default universe) for every test: no state leaks between tests."""
+    """A fresh registry (and so a fresh default universe) for every test: no state leaks between tests, and none of them opens the
+    universes saved on this machine (a test that starts the whole app would load them and write them back)."""
+    monkeypatch.setenv("PG_DATA_DIR", "off")
     fresh = universes.UniverseRegistry()
     monkeypatch.setattr(universes, "_registry", fresh)
     return fresh
