@@ -4,8 +4,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ScopedClient } from "../../api/client";
 import type {
-  ManeuverCreateDto, ManeuverPreviewDto, MissionCreateDto, MissionDto, MissionPlanRequestDto, MissionTrajectoryDto, OrbitPreviewDto,
-  OrbitSpecDto, SpacecraftCreateDto, SpacecraftUpdateDto,
+  ManeuverCreateDto, ManeuverPreviewDto, MissionCorrectionDto, MissionCreateDto, MissionDto, MissionPlanRequestDto, MissionTrajectoryDto, OrbitChangeDto,
+  OrbitChangeRequestDto, OrbitPreviewDto, OrbitPreviewRequestDto, SpacecraftCreateDto, SpacecraftUpdateDto, TransferWindowRequestDto, TransferWindowsDto,
 } from "../../api/types";
 import type { PlannedTrajectoryInput, RelativePoint, SpaceflightSceneInput, SpacecraftPathInput } from "../../render/contract";
 import type { HistoryCache } from "../history/historyModel";
@@ -15,6 +15,17 @@ import { conicPoints, plannedPaths, relativeRecordedPath } from "./orbitGeometry
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
+
+/** A read-only request (it changes nothing, so it does not wait in the queue): its answer or its error message. */
+async function ask<T>(task: () => Promise<T>): Promise<Result<T>> {
+  try {
+    return { ok: true, value: await task() };
+  } catch (e) {
+    return { ok: false, error: message(e) };
+  }
 }
 
 export function useSpaceflight(client: ScopedClient, simulation: SimulationApi) {
@@ -47,7 +58,7 @@ export function useSpaceflight(client: ScopedClient, simulation: SimulationApi) 
     }
   }, [client, planKeys]);
 
-  const run = useCallback(async <T,>(task: () => Promise<T>, layout = false): Promise<{ ok: true; value: T } | { ok: false; error: string }> => {
+  const run = useCallback(async <T,>(task: () => Promise<T>, layout = false): Promise<Result<T>> => {
     let value: T | undefined;
     const result: ActionResult = await mutate(async () => { value = await task(); }, { layout });
     if (!result.ok) simulation.dismissError(); // the panel that asked shows the message next to its form
@@ -72,26 +83,25 @@ export function useSpaceflight(client: ScopedClient, simulation: SimulationApi) 
     }
   }, [client, run, simulation.pause]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** Read-only previews (no queue: they change nothing). */
-  const previewOrbit = useCallback(async (orbit: OrbitSpecDto, massKg: number): Promise<{ ok: true; value: OrbitPreviewDto } | { ok: false; error: string }> => {
-    try {
-      return { ok: true, value: await client.previewOrbit(orbit, massKg) };
-    } catch (e) {
-      return { ok: false, error: message(e) };
-    }
-  }, [client]);
-  const previewManeuver = useCallback(async (craftId: string, request: ManeuverCreateDto): Promise<{ ok: true; value: ManeuverPreviewDto } | { ok: false; error: string }> => {
-    try {
-      return { ok: true, value: await client.previewManeuver(craftId, request) };
-    } catch (e) {
-      return { ok: false, error: message(e) };
-    }
-  }, [client]);
+  // Read-only questions.
+  const previewOrbit = useCallback((request: OrbitPreviewRequestDto): Promise<Result<OrbitPreviewDto>> => ask(() => client.previewOrbit(request)), [client]);
+  const previewManeuver = useCallback((craftId: string, request: ManeuverCreateDto): Promise<Result<ManeuverPreviewDto>> => ask(() => client.previewManeuver(craftId, request)), [client]);
+  const surveyWindows = useCallback((request: TransferWindowRequestDto): Promise<Result<TransferWindowsDto>> => ask(() => client.surveyTransferWindows(request)), [client]);
+
+  // Designs made for the present state (like a transfer): the simulation is paused first. With `execute` they schedule burns, so they wait their turn.
+  const changeOrbit = useCallback((craftId: string, request: OrbitChangeRequestDto): Promise<Result<OrbitChangeDto>> => {
+    simulation.pause();
+    return request.execute ? run(() => client.changeOrbit(craftId, request)) : ask(() => client.changeOrbit(craftId, request));
+  }, [client, run, simulation.pause]); // eslint-disable-line react-hooks/exhaustive-deps
+  const correctMission = useCallback((id: string, execute: boolean): Promise<Result<MissionCorrectionDto>> => {
+    simulation.pause();
+    return execute ? run(() => client.correctMission(id, true)) : ask(() => client.correctMission(id, false));
+  }, [client, run, simulation.pause]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return {
     spacecraft, maneuvers, missions, trajectories, planning,
     createSpacecraft, updateSpacecraft, addManeuver, deleteManeuver, createMission, planMission, commitMission, abortMission, deleteMission,
-    previewOrbit, previewManeuver,
+    previewOrbit, previewManeuver, surveyWindows, changeOrbit, correctMission,
   };
 }
 
@@ -105,11 +115,11 @@ function showsPlan(m: MissionDto): boolean {
 /**
  * What the canvas draws for spacecraft (render contract `SpaceflightSceneInput`): the osculating conic from the backend's
  * elements, the recorded path from the backend's history, the planned path from the planner's samples. `showRecorded`: the
- * user's "Show paths" choice. Returns undefined when there is nothing to draw.
+ * user's "Show paths" choice. `proposal`: the orbits a proposed orbit change leads to, planned lines like a mission's. Returns undefined when there is nothing to draw.
  */
 export function buildSpaceflightScene(
   bodies: readonly BodyView[], missions: readonly MissionDto[], trajectories: Record<string, MissionTrajectoryDto>,
-  history: HistoryCache | null, showRecorded: boolean, nowS: number,
+  history: HistoryCache | null, showRecorded: boolean, nowS: number, proposal: OrbitChangeDto | null = null,
 ): SpaceflightSceneInput | undefined {
   const names = new Map(bodies.map((b) => [b.id, b.name]));
   const craft: SpacecraftPathInput[] = [];
@@ -138,19 +148,38 @@ export function buildSpaceflightScene(
     const t = trajectories[`${m.id}:${m.planRevision}`];
     if (!showsPlan(m) || !m.plan || !t || !names.has(m.plan.originBodyId) || !names.has(m.plan.destinationBodyId)) continue;
     const plan = m.plan;
+    const meeting = plan.kind === "rendezvous";
     const nodeTimes = [plan.departure.epochS, ...(plan.insertion ? [plan.insertion.epochS] : [plan.arrival.epochS])];
     // what lies behind the present time has been flown (or not): only the part still ahead is a plan
-    const paths = plannedPaths(t, plan.arrival.epochS, 0.5 * plan.arrival.sphereOfInfluenceM, nodeTimes, m.committed ? nowS : -Infinity);
+    // On the way to another spacecraft many revolutions lie on top of one another: the last one before the arrival shows them all.
+    const from = meeting ? Math.max(plan.departure.epochS, plan.arrival.epochS - plan.parkingOrbit.periodS) : -Infinity;
+    const home = plan.kind === "return" ? { leavesS: plan.departure.epochS, reachM: 0.5 * (plan.departure.sphereOfInfluenceM ?? Infinity) } : null;
+    const paths = plannedPaths(t, plan.arrival.epochS, plan.kind === "rendezvous" ? -1 : 0.5 * (plan.arrival.sphereOfInfluenceM ?? Infinity), nodeTimes,
+      Math.max(from, m.committed ? nowS : -Infinity), home);
     const destinationName = names.get(plan.destinationBodyId) ?? plan.destinationBodyId;
     const nodes: { label: string; frameBodyId: string; position: RelativePoint }[] = [];
     if (paths.nodes[0] && plan.departure.epochS >= nowS) nodes.push({ label: "Departure burn", frameBodyId: plan.originBodyId, position: paths.nodes[0].aboutOrigin });
     if (paths.nodes[1] && nodeTimes[1]! >= nowS) {
-      nodes.push({ label: plan.insertion ? "Insertion burn" : "Closest approach", frameBodyId: plan.destinationBodyId, position: paths.nodes[1].aboutDestination });
+      if (meeting) nodes.push({ label: `Arrival burn at ${destinationName}`, frameBodyId: plan.originBodyId, position: paths.nodes[1].aboutOrigin });
+      else nodes.push({ label: plan.insertion ? "Insertion burn" : "Closest approach", frameBodyId: plan.destinationBodyId, position: paths.nodes[1].aboutDestination });
     }
     plans.push({
       key: `${m.id}:${m.planRevision}`, originBodyId: plan.originBodyId, destinationBodyId: plan.destinationBodyId,
       aboutOrigin: paths.aboutOrigin, aboutDestination: paths.aboutDestination,
-      destinationAtArrival: plan.arrival.epochS >= nowS ? paths.destinationAtArrival : null, destinationName, nodes, committed: m.committed,
+      destinationAtArrival: !meeting && !home && plan.arrival.epochS >= nowS ? paths.destinationAtArrival : null, destinationName, nodes, committed: m.committed,
+      originAtDeparture: home && paths.nodes[0] && plan.departure.epochS >= nowS ? {
+        name: names.get(plan.originBodyId) ?? plan.originBodyId,
+        position: paths.nodes[0].aboutDestination.map((x, k) => x - paths.nodes[0]!.aboutOrigin[k]!) as unknown as RelativePoint,
+      } : null,
+    });
+  }
+  if (proposal && names.has(proposal.referenceBodyId)) {
+    proposal.burns.forEach((burn, i) => {
+      const { orbit, last } = { orbit: burn.after, last: i === proposal.burns.length - 1 };
+      const about = orbit.referenceBodyId;
+      const points = conicPoints(orbit, 180, orbit.sphereOfInfluenceM ?? (orbit.periapsisRadiusM !== null ? orbit.periapsisRadiusM * 40 : undefined));
+      // the final orbit is drawn clearly, the ones on the way to it faintly
+      if (names.has(about)) plans.push({ key: `orbit-change:${i}`, originBodyId: about, destinationBodyId: about, aboutOrigin: points, aboutDestination: [], destinationAtArrival: null, originAtDeparture: null, destinationName: names.get(about)!, nodes: [], committed: last });
     });
   }
   return craft.length || plans.length ? { craft, plans } : undefined;

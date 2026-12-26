@@ -7,7 +7,7 @@ this file should be corrected.
 
 **Read in this order:** this file → [`ENGINEERING_STATUS.md`](ENGINEERING_STATUS.md) §15 (what was verified, exact counts) →
 [`SPACE_MISSION_DESIGN.md`](SPACE_MISSION_DESIGN.md) (physics, equations, validation) → [`ARCHITECTURE.md`](ARCHITECTURE.md) →
-[`../context/DECISIONS.md`](../context/DECISIONS.md) D-070, D-071 and D-072 → [`../context/API_CONTRACT.md`](../context/API_CONTRACT.md).
+[`../context/DECISIONS.md`](../context/DECISIONS.md) D-070 to D-074 → [`../context/API_CONTRACT.md`](../context/API_CONTRACT.md).
 Files under `context/` other than `DECISIONS.md`, `API_CONTRACT.md` and `PRESETS.md` are historical logs and are partly stale; where
 they disagree with `docs/`, `docs/` is newer.
 
@@ -22,7 +22,7 @@ extension of the same simulation rather than a separate application:
 | # | Pillar | What it means | State |
 |---|---|---|---|
 | 1 | **Universe Sandbox** | Create celestial bodies, build systems, change physical parameters, simulate gravity, watch the universe evolve | Exists (the foundation; must be preserved) |
-| 2 | **Space Mission Design** | Create spacecraft, place them in orbit, design manoeuvres, plan lunar and interplanetary missions, simulate trajectories | Delivered in PR #27 for planet → moon missions; interplanetary missions are not implemented (section 2) |
+| 2 | **Space Mission Design** | Create spacecraft, place them in orbit, design manoeuvres, plan lunar and interplanetary missions, simulate trajectories | Delivered: planet → moon missions (PR #27); missions between planets, orbit changes by goal and corrections (D-073, D-074, branch `feature/space-mission-design`) |
 | 3 | **Scientific Exploration** | Understand the mathematics and physics behind the simulation: inspect equations and calculations, experiment with parameters, understand why outcomes occur | **Not started. Recommended next phase (section 21)** |
 | 4 | **AI Universe Assistant** | Control the universe through natural language: create objects, configure simulations, design and execute missions through validated commands | Not started. Explicitly out of scope until the owner says otherwise |
 
@@ -51,7 +51,11 @@ Standing requirements from the owner that apply to all future work:
 | A contact that involves a spacecraft stops the simulation | Implemented and verified |
 | Universes saved to disk and loaded after a backend restart | Implemented and tested (D-072, `backend/storage.py`) |
 | IAS15 step-collapse guard | Implemented and verified (section 15) |
-| Interplanetary transfers, plane changes, mid-course corrections, landing, rendezvous, atmosphere, J2 | Not implemented; refused with a reason |
+| Launch-window survey; transfers between bodies of one primary; mid-course corrections | Implemented and verified (JPL 82-43; backend tests; `npm run e2e:interplanetary`) |
+| Orbit changes by goal (apsides, plane, inclination, escape); real vehicles | Implemented and verified against closed forms and published figures |
+| Rendezvous with another spacecraft | Implemented (D-075); no docking |
+| The way back from a satellite to the body it orbits | Implemented (D-076); no atmosphere on arrival |
+| Gravity assists, landing, docking, stages, low thrust, atmosphere, J2 | Not implemented; refused with a reason |
 | Tidal deformation, crater shapes | Not implemented |
 | Scientific Exploration pillar; AI Universe Assistant pillar | Not started |
 
@@ -240,7 +244,7 @@ create_mission ──► plan_mission ──────────► commit_m
 
 - **`plan_mission`** (`engine.py`): takes the per-universe `_plan_slot` (one design at a time, else 409 `plan_in_progress`), copies
   the simulation under the lock, **releases the lock**, calls `planner.design_transfer` on the copy (bounded by
-  `PG_PLAN_TIME_LIMIT_S`, default 25 s), then stores the plan in a mutation only if `missions.fingerprint` and the craft are
+  `PG_PLAN_TIME_LIMIT_S`, default 60 s), then stores the plan in a mutation only if `missions.fingerprint` and the craft are
   unchanged (else 409 `plan_outdated`).
 - **`commit_mission`**: creates one `Maneuver` per plan node (`role` departure / insertion / observation), reschedules, sets
   `committed`.
@@ -261,7 +265,9 @@ time_budget_s, clock, names)` → `PlanResult(status ∈ ok | unsupported | no_s
 
 **Supported geometry, checked first:** a near-circular (`e < 0.02`), prograde parking orbit about a body P, well inside
 (`r < 0.5 d`) the orbit of the destination D, where D's parent is P. In short: **planet → one of its moons**. Anything else returns
-`unsupported` with a sentence saying why (interplanetary, moon → planet, eccentric parking orbit, pending nodes, no propellant).
+`unsupported` with a sentence saying why (eccentric parking orbit, pending nodes, no propellant). Two bodies that circle the
+same primary go to `interplanetary.py` (SPACE_MISSION_DESIGN.md §5.9), the way back from a satellite to `homeward.py` (§5.14): the same entry
+(`interplanetary.design`), result type and burn code, another method.
 
 Steps:
 1. **Patched-conic first guess** (`aim`): a transfer ellipse from the parking radius whose apoapsis lies beyond the destination's
@@ -298,10 +304,10 @@ Authoritative: `context/API_CONTRACT.md`; models in `backend/models.py`, `backen
 | State | `GET …/state`, `GET …/events`, `POST …/step`, `POST …/reset`, `GET …/history`, `GET …/provenance` | same |
 | Bodies | `POST …/bodies`, `PATCH, DELETE …/bodies/{bodyId}` | same |
 | Snapshots | `GET, POST …/snapshots`, `POST …/snapshots/{sid}/restore`, `DELETE …/snapshots/{sid}` | same |
-| Spacecraft | `POST …/spacecraft`, `POST …/spacecraft/orbit-preview`, `PATCH …/spacecraft/{craftId}` | `backend/api_spaceflight.py` |
+| Spacecraft | `POST …/spacecraft`, `POST …/spacecraft/orbit-preview`, `PATCH …/spacecraft/{craftId}`, `POST …/spacecraft/{craftId}/orbit-change` | `backend/api_spaceflight.py` |
 | Manoeuvres | `POST …/spacecraft/{craftId}/maneuvers`, `POST …/maneuvers/preview` (under the craft), `DELETE …/maneuvers/{id}` | same |
-| Missions | `POST …/missions`, `POST …/missions/{id}/plan`, `/commit`, `/abort`, `DELETE …/missions/{id}`, `GET …/missions/{id}/trajectory` | same |
-| Presets, catalogue | `GET /api/v1/presets`, `GET /api/v1/presets/{id}`, `GET /api/v1/catalogue` | `api_presets.py`, `api_catalogue.py` |
+| Missions | `POST …/missions`, `POST …/missions/{id}/plan`, `/commit`, `/abort`, `DELETE …/missions/{id}`, `GET …/missions/{id}/trajectory`, `POST …/missions/{id}/correction`, `POST …/transfer-windows` | same |
+| Presets, catalogue | `GET /api/v1/presets`, `GET /api/v1/presets/{id}`, `GET /api/v1/catalogue`, `GET /api/v1/catalogue/vehicles` | `api_presets.py`, `api_catalogue.py` |
 | Orbit Lab | `/api/v1/orbit-lab/systems`, `/experiments…` | `api_orbit_lab.py` |
 | Collision records | `GET /api/v1/materials`, `…/bodies/{id}/surface`, `…/collisions…` | `api_collisions.py` |
 | Legacy single-universe | `/api/v1/simulation/state|step|reset`, `/api/v1/bodies…`, `/api/v1/events` (act on `uni-default`) | `backend/main.py` |
@@ -421,8 +427,11 @@ cd frontend
 npm run typecheck && npm test && npm run build       # tsc, Vitest, production build
 npm run test:e2e                                     # Playwright with a stubbed API (starts Vite on :5178)
 npm run e2e:mission                                  # real backend :8014 + Vite :5186: the Earth-to-Moon journey
+npm run e2e:interplanetary                           # real backend :8015 + Vite :5187: Earth to Mars, with a correction
+npm run e2e:rendezvous                               # real backend :8016 + Vite :5188: meet another spacecraft
+npm run e2e:homeward                                 # real backend :8017 + Vite :5189: from a polar lunar orbit to Earth
 npm run e2e:collision                                # real backend :8012 + Vite :5184: a collision stops the simulation
-npm run e2e                                          # Experiment 01 journey: KNOWN TO FAIL, see section 18
+npm run e2e                                          # Experiment 01 journey
 ```
 
 Targeted backend runs:
@@ -432,10 +441,12 @@ python -m pytest tests/test_collision_policy.py tests/spaceflight/test_step_coll
 python -m pytest -m plain_merges                                                         # merges of bodies without a material
 ```
 
-Environment variables: `PG_STEP_TIME_LIMIT_S` (default 10), `PG_PLAN_TIME_LIMIT_S` (default 25), `BACKEND_URL` (Vite proxy
+Environment variables: `PG_STEP_TIME_LIMIT_S` (default 10), `PG_PLAN_TIME_LIMIT_S` (default 60), `BACKEND_URL` (Vite proxy
 target), `PW_CHROMIUM_PATH` (Playwright specs) and `E2E_CHROMIUM` (the three journeys) to point at an installed Chromium when
 Playwright's pinned one is missing, `E2E_PYTHON`, `E2E_BACKEND_PORT`, `E2E_VITE_PORT`, `PG_UPDATE_EVIDENCE=1` (refresh committed
 screenshots on purpose).
+
+Later results: `ENGINEERING_STATUS.md` §16 to §18. `E2E_GPU=1` runs the mission journeys on the graphics card.
 
 **Expected results at `62e96df`** (measured locally and identical in CI):
 
@@ -463,13 +474,16 @@ the commands one by one (they pass on Node 22).
 | Stop-on-contact | `tests/test_collision_policy.py` (17), `tests/spaceflight/test_collision_stop.py` (12), `tests/impact/test_mode_defaults.py` (20) |
 | Regression tests for the defects an independent review found | `tests/spaceflight/test_review_fixes.py` (91) |
 | Step-collapse guard | `tests/spaceflight/test_step_collapse.py` (8) |
+| Lambert, launch windows, transfers between planets, corrections | `tests/spaceflight/test_lambert.py`, `test_windows.py`, `test_interplanetary.py`; against JPL: `tests/validation/test_launch_windows.py` |
+| Rendezvous; the way back from a satellite, finite burns into orbit | `tests/spaceflight/test_rendezvous.py`, `test_homeward.py` |
+| Orbit changes by goal; vehicles | `tests/spaceflight/test_assist.py`, `test_api_design.py`, `test_vehicles.py` |
 | Scientific validation V1–V8 against independent references | `tests/validation/test_spaceflight_validation.py` (8) |
 | Shared helpers | `tests/spaceflight/helpers.py` (`earth_service`, `earth_moon_service`, `add_craft`, `node`, `rel`) |
 | Collision engine | `tests/impact/`; marker `plain_merges` for bodies without a material |
 | Engine, API, presets, history, snapshots, Orbit Lab | `tests/test_*.py`, `tests/validation/`, `tests/smoke/test_live_server.py` (starts a real uvicorn) |
 | Frontend unit and component tests | `frontend/src/**/*.test.ts(x)`; spaceflight: `sim/spaceflight/*.test.ts`, `api/parse.spaceflight.test.ts`, `components/ui/missionDesign.test.tsx`, `sim/useSimulation.halt.test.tsx` |
 | Browser, stubbed API | `frontend/e2e/*.spec.ts` (mission design: `mission-design.spec.ts`) |
-| Browser, real backend | `frontend/e2e/mission.real-backend.e2e.mjs`, `collision.real-backend.e2e.mjs`, `experiment01.e2e.mjs` |
+| Browser, real backend | `frontend/e2e/mission.real-backend.e2e.mjs`, `interplanetary.real-backend.e2e.mjs` (both use `realBackend.mjs`), `collision.real-backend.e2e.mjs`, `experiment01.e2e.mjs` |
 
 **CI** (`.github/workflows/ci.yml`, on every pull request and on pushes to `main`): `Backend (pytest)`, `Frontend (tsc, vitest,
 build)`, `Browser E2E (Playwright)`, `Mission journey (real backend, browser)`. All four were green on `62e96df`.
@@ -486,18 +500,19 @@ an id or an ordering that depends on one.
 | Item | Detail |
 |---|---|
 | Intermittent test (changed on 2026-12-23 to select the event of the hunter and the parcel, as proposed here) | `tests/impact/test_product_materials.py::test_a_parcel_hitting_a_same_material_spinning_body_keeps_the_bodys_material_and_spin_and_links_the_event` fails in roughly one run in ten, also on the untouched checkpoint `75abe67`. Cause: body ids are random and seed the debris realisation; sometimes the targeted parcel meets another fragment first and the test requires exactly one event. Proposed fix (not applied; owner's decision): select the event that involves both the hunter and the parcel instead of requiring a single parcel event. It can turn the backend CI job red by itself. |
+| Noisy timing test | `tests/impact/test_performance_stage1.py` compares two run times and fails now and then on a busy or throttled machine, also on `6d060b1`. Measured on 2026-12-26 by alternating single steps of both modes (over 130 pairs): the median ratio is 1.00. |
+| Wall-clock budgets | A step has 10 s and a plan 60 s of real time: a laptop that goes to sleep during the suite makes tests fail with a time-out. |
 | Gravity-only model | No atmosphere or drag, no J2, no radiation pressure, no relativity, no tides. A low orbit never decays and its plane never precesses. |
 | Inclination reference | The simulation's x-y plane (ecliptic in presets), not a planet's equator. |
 | Earth–Moon preset has no Sun | Measured: the Sun moves a lunar arrival by about 317 km. A plan made there is a plan for that two-body universe. |
-| One transfer geometry | Planet parking orbit → that planet's moon. No plane change, no mid-course correction, no return leg. Transfers faster than the fastest ellipse (about two days to the Moon) are refused. |
+| Three transfer geometries | Planet parking orbit → that planet's moon (no plane change), back from a moon to its planet, and between two bodies of one primary. No gravity assist. Transfers faster than the fastest ellipse (about two days to the Moon) are refused. |
 | Manoeuvre preview | Two-body about the reference body (labelled so in the UI); mission plans are N-body. |
-| Mission design in the full Solar System presets | Verified by script only. |
+| Mission design in the full Solar System presets | 9 bodies: browser journey. 21 bodies: works, but a year of flight takes about 45 s. |
 | Collision outcomes | Provisional models (D-059), not independently reviewed; at most 8 fragments and 2 debris parcels per event. |
-| Visual verification | Headless software WebGL screenshots only; never checked on a GPU or by eye on a display. |
+| Visual verification | Screenshots from Chrome on one machine, with software WebGL and (2026-12-25) with its graphics card. No other browser or GPU. |
 | Persistence | Saved every 3 s, so a killed backend can lose the last seconds. The files belong to one machine and version. |
 | Planner copies | Collisions are off in the planner's copies, so two bodies that would touch in the live universe can pass through each other's centre there; such a design ends at its time budget with that reason. |
 | Step-collapse threshold | Rests on a physical bound and on the suites staying bit-identical, not on a proof. If a healthy system ever stepped below it the cost would be speed, not accuracy. |
-| Dormant code | About 4,300 lines of collision engine and its tests are carried but unused. Owner decision open: delete or keep. |
 | `scripts/run_tests.py` | Requires Node 20 exactly. |
 | Stale documents | `context/HANDOFF.md`, `STATUS.md`, `TASKS.md`, `WORKLOG.md` and the collision plans describe earlier phases. |
 | Bundle size | The production build is one chunk above 500 kB. |
@@ -525,8 +540,11 @@ real-backend journey · `29bf056` frontend tests · `0c1b99a` docs, runner, CI j
    it when ready. Nothing in this repository depends on that order being fast.
 3. Start the next phase from the result on a new feature branch.
 
-An agent continuing before step 1 is done should branch from `claude/clever-curie-d7sf4k`, not from `main`: `main` has neither
+An agent continuing before step 1 is done should branch from the newest branch of the stack below, not from `main`: `main` has neither
 the checkpoint nor the mission-design work.
+
+**Stacked on #27 since then:** pull request #28 (collision outcomes everywhere, persistence; D-072; tip `6d060b1`), and on top of it the
+branch `feature/space-mission-design` (D-073 to D-076), pull request #29. What each commit did: [DEVLOG.md](DEVLOG.md).
 
 ## 20. Before you modify a subsystem
 

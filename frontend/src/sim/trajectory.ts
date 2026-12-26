@@ -123,11 +123,62 @@ export function trimToLatestOrbit(line: TrajectoryPolyline): TrajectoryPolyline 
   return line;
 }
 
+/** A trail keeps a point wherever its direction has turned by this much since the last kept one (about 3 degrees: ~125 points per orbit). */
+export const TRAIL_TURN_RAD = 0.05;
+/** The smoothed line is then drawn with a segment for every turn of this much: off the true curve by about 1/25,000 of its radius (1/6,000 at its ends). */
+export const SMOOTH_TURN_RAD = 0.02;
+/** Most points of a live trail before smoothing: about a dozen revolutions of a moon. An ordinary orbit never gets near it. */
+export const LIVE_TRAIL_POINTS = 1500;
+
+/** Cosine of the angle between two directions; 1 when either has no length. */
+function cosBetween(ax: number, ay: number, az: number, bx: number, by: number, bz: number): number {
+  const l = Math.hypot(ax, ay, az) * Math.hypot(bx, by, bz);
+  return l > 0 ? (ax * bx + ay * by + az * bz) / l : 1;
+}
+
+/**
+ * Drops the points a line does not need: only those where its direction has turned by more than `maxTurnRad` stay, and both ends. A trail is
+ * sampled as finely as the fastest moon on screen requires, which left thousands of points on a stretch of Neptune's orbit that is straight
+ * to the eye. The rule has no scale, so it holds at any zoom.
+ */
+export function simplifyByTurn(line: TrajectoryPolyline, maxTurnRad = TRAIL_TURN_RAD): TrajectoryPolyline {
+  const { points, simulationTimesS } = line;
+  const n = points.length;
+  if (n < 3) return line;
+  const limit = Math.cos(maxTurnRad);
+  const kept: ScenePosition[] = [points[0]!];
+  const times: number[] = [simulationTimesS[0]!];
+  let dx = 0, dy = 0, dz = 0; // the direction the line left the last kept point in
+  for (let i = 0; i < n - 1; i += 1) {
+    const a = points[i]!;
+    const b = points[i + 1]!;
+    const x = b[0] - a[0], y = b[1] - a[1], z = b[2] - a[2];
+    if (x === 0 && y === 0 && z === 0) continue;
+    if (dx === 0 && dy === 0 && dz === 0) {
+      dx = x; dy = y; dz = z;
+    } else if (cosBetween(dx, dy, dz, x, y, z) < limit) {
+      kept.push(a);
+      times.push(simulationTimesS[i]!);
+      dx = x; dy = y; dz = z;
+    }
+  }
+  kept.push(points[n - 1]!);
+  times.push(simulationTimesS[n - 1]!);
+  return { points: kept, simulationTimesS: times };
+}
+
+/** The newest `max` points of a line. */
+export function latestPoints(line: TrajectoryPolyline, max: number): TrajectoryPolyline {
+  const n = line.points.length;
+  return n <= max ? line : { points: line.points.slice(n - max), simulationTimesS: line.simulationTimesS.slice(n - max) };
+}
+
 /**
  * Smooths only the displayed line between recorded points. This is a bounded centripetal Catmull–Rom rendering interpolation,
- * not a prediction or additional simulation history; endpoints and their simulation times remain exact.
+ * not a prediction or additional simulation history; endpoints and their simulation times remain exact. With `turnRad`, each stretch is
+ * divided only as finely as it bends (a segment per that much turn), up to the usual number.
  */
-export function smoothTimedPolyline(line: TrajectoryPolyline): TrajectoryPolyline {
+export function smoothTimedPolyline(line: TrajectoryPolyline, turnRad?: number): TrajectoryPolyline {
   const { points, simulationTimesS } = line;
   if (points.length < 3) return { points: points.slice(), simulationTimesS: simulationTimesS.slice() };
 
@@ -154,8 +205,14 @@ export function smoothTimedPolyline(line: TrajectoryPolyline): TrajectoryPolylin
     const knot2 = knot1 + knotSpan(p1, p2);
     const knot3 = knot2 + knotSpan(p2, p3);
 
-    for (let step = 0; step < subdivisions; step += 1) {
-      const u = step / subdivisions;
+    let pieces = subdivisions;
+    if (turnRad !== undefined) {
+      const x = p2[0] - p1[0], y = p2[1] - p1[1], z = p2[2] - p1[2];
+      const least = Math.min(cosBetween(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2], x, y, z), cosBetween(x, y, z, p3[0] - p2[0], p3[1] - p2[1], p3[2] - p2[2]));
+      pieces = Math.min(subdivisions, Math.max(1, Math.ceil(Math.acos(Math.max(-1, Math.min(1, least))) / turnRad)));
+    }
+    for (let step = 0; step < pieces; step += 1) {
+      const u = step / pieces;
       const t = knot1 + (knot2 - knot1) * u;
       const point = [0, 1, 2].map((axis) => {
         const a1 = ((knot1 - t) / (knot1 - knot0)) * p0[axis]! + ((t - knot0) / (knot1 - knot0)) * p1[axis]!;

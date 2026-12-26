@@ -6,14 +6,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import type { ApiError } from "./api/errors";
 import type { ApiClient, ScopedClient } from "./api/client";
-import type { CatalogueDto, CatalogueEntryDto, UniverseSummaryDto } from "./api/types";
+import type { CatalogueDto, CatalogueEntryDto, OrbitChangeDto, UniverseSummaryDto, VehiclesDto } from "./api/types";
 import { UniverseCanvas, type FocusRequest } from "./components/canvas/UniverseCanvas";
 import { BodyInspector } from "./components/ui/BodyInspector";
 import { SpacecraftInspector } from "./components/ui/SpacecraftInspector";
 import { SpacecraftPanel } from "./components/ui/SpacecraftPanel";
 import { ManeuverPanel } from "./components/ui/ManeuverPanel";
 import { MissionPanel } from "./components/ui/MissionPanel";
+import { WindowExplorer, type CraftPrefill } from "./components/ui/WindowExplorer";
+import { useWindowExplorer } from "./sim/spaceflight/useWindowExplorer";
 import { buildSpaceflightScene, useSpaceflight } from "./sim/spaceflight/useSpaceflight";
+import { milestones } from "./sim/spaceflight/timeline";
+import { calendarFor } from "./sim/calendar";
 import { CataloguePanel } from "./components/ui/CataloguePanel";
 import { ComparisonPanel } from "./components/ui/ComparisonPanel";
 import { OrbitLabPanel } from "./components/ui/OrbitLabPanel";
@@ -67,6 +71,8 @@ export interface UniverseWorkspaceProps {
   notices: ReactNode;
   /** The sourced body catalogue (empty until loaded; the app works without it). */
   catalogue: CatalogueDto;
+  /** Real vehicles to start a spacecraft from (empty until loaded). */
+  vehicles?: VehiclesDto;
   /** Orbit Lab: the experiments and their actions (they span two universes, so App owns them). */
   orbitLab: OrbitLabApi;
   /** For the read-only Orbit Lab queries and for reading the other run's history. */
@@ -276,11 +282,11 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
   );
 
   // A selected moon or moon-bearing planet gets name tags for its whole system, so the moons can be told apart.
-  // So do the bodies a spacecraft or an open mission is about (the body it orbits, the origin and the destination).
+  // So do the bodies a spacecraft or an open mission is about (the body it orbits, the origin and the destination); a spacecraft has a tag of its own.
   const flightBodyKey = [
     ...bodies.map((b) => b.spacecraft?.orbit?.referenceBodyId ?? ""),
     ...(sim?.missions ?? []).filter((m) => m.status === "planned" || m.status === "in_progress").flatMap((m) => [m.originBodyId ?? "", m.destinationBodyId]),
-  ].filter(Boolean).join("|");
+  ].filter((id) => id && !bodies.some((b) => b.id === id && b.kind === "spacecraft")).join("|");
   const labeledBodyIds = useMemo(
     () => [...new Set([...systemIds(sceneBodies, selectedBodyId), ...(viewingHistory || !flightBodyKey ? [] : flightBodyKey.split("|"))])],
     [sceneBodies, selectedBodyId, flightBodyKey, viewingHistory],
@@ -425,10 +431,16 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
 
   // Space Mission Design: spacecraft, manoeuvre nodes, missions (all backend state) and what the scene draws for them.
   const flight = useSpaceflight(client, simulation);
+  const [orbitProposal, setOrbitProposal] = useState<OrbitChangeDto | null>(null);
   const spaceflightScene = useMemo(
-    () => buildSpaceflightScene(viewingHistory ? [] : bodies, viewingHistory ? [] : flight.missions, flight.trajectories, history.cache, showPaths, sim?.simulationTimeS ?? 0),
-    [viewingHistory, bodies, flight.missions, flight.trajectories, history.cache, showPaths, sim?.simulationTimeS],
+    () => buildSpaceflightScene(viewingHistory ? [] : bodies, viewingHistory ? [] : flight.missions, flight.trajectories, history.cache, showPaths, sim?.simulationTimeS ?? 0, orbitProposal),
+    [viewingHistory, bodies, flight.missions, flight.trajectories, history.cache, showPaths, sim?.simulationTimeS, orbitProposal],
   );
+  const calendar = calendarFor(universe?.epochLabel);
+  const nowS = sim?.simulationTimeS ?? 0;
+  const upcoming = useMemo(() => milestones(flight.missions, flight.maneuvers, simulation.bodyName, nowS), [flight.missions, flight.maneuvers, simulation.bodyName, nowS]);
+  const windows = useWindowExplorer(flight);
+  const [craftPrefill, setCraftPrefill] = useState<CraftPrefill | undefined>();
   const [pendingFocusId, setPendingFocusId] = useState<string | null>(null);
   const spacecraftCreated = useCallback((id: string) => {
     setSelectedBodyId(id);
@@ -478,7 +490,8 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
   const addFromCatalogue = (entry: CatalogueEntryDto) => {
     setCatalogueRequest((r) => ({ entry, nonce: (r?.nonce ?? 0) + 1 }));
   };
-  const inspectorVisible = sidebars.right && selectedBody !== null && !viewingHistory;
+  // the launch-window sheet needs the width; the inspector comes back when it closes
+  const inspectorVisible = sidebars.right && selectedBody !== null && !viewingHistory && !windows.isOpen;
   const edge = insets(sidebars, windowWidth, inspectorVisible);
   const shell = shellMetrics(windowWidth);
   const catalogueEntry = selectedBody?.catalogueEntryId
@@ -712,6 +725,8 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
                 onCreated={spacecraftCreated}
                 disabled={!ready || viewingHistory}
                 blockedReason={universe?.role === "baseline" ? BASELINE_LOCK : viewingHistory ? "Return to the live state to add a spacecraft." : undefined}
+                prefill={craftPrefill}
+                vehicles={props.vehicles}
               />
               <ManeuverPanel
                 api={flight}
@@ -720,6 +735,8 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
                 bodyName={simulation.bodyName}
                 disabled={!ready || viewingHistory || universe?.role === "baseline"}
                 halted={halt !== null}
+                bodies={bodies}
+                onProposal={setOrbitProposal}
               />
               <MissionPanel
                 api={flight}
@@ -731,6 +748,9 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
                 halted={halt !== null}
                 onPlay={simulation.play}
                 playing={simulation.playing}
+                onOpenWindows={windows.open}
+                calendar={calendar}
+                onRunTo={(targetS, label) => void simulation.runTo(targetS, label)}
               />
             </>
           ),
@@ -830,6 +850,16 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
         />
       </aside>
 
+      {windows.isOpen && ready && !viewingHistory && (
+        <WindowExplorer
+          state={windows} api={flight} bodies={bodies} nowS={nowS} calendar={calendar} bodyName={simulation.bodyName} selectedBodyId={selectedBodyId}
+          disabled={!ready || universe?.role === "baseline"} halted={halt !== null} moving={simulation.playing}
+          onRunTo={(targetS, label) => void simulation.runTo(targetS, label)}
+          onNewCraft={(prefill) => { setCraftPrefill((old) => ({ ...prefill, nonce: (old?.nonce ?? 0) + 1 })); openTool("missions"); }}
+          onPlanned={() => { windows.close(); openTool("missions"); }}
+        />
+      )}
+
       <SimulationBar
         playing={simulation.playing}
         stepping={simulation.stepping}
@@ -849,6 +879,10 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
         onReset={() => void simulation.reset()}
         historyView={viewingHistory}
         onReturnToLive={nav.returnToLive}
+        calendar={calendar}
+        warp={simulation.warp}
+        onRunTo={(targetS, label) => void simulation.runTo(targetS, label)}
+        timeTargets={upcoming}
         viewControls={viewControls}
         paths={showPaths}
         onPathsChange={setShowPaths}

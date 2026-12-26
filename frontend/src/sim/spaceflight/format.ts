@@ -6,9 +6,14 @@ const DAY = 86400;
 export function formatLength(m: number | null | undefined): string {
   if (m === null || m === undefined || !Number.isFinite(m)) return "—";
   const a = Math.abs(m);
-  if (a < 1000) return `${Number(m.toPrecision(3))} m`;
+  if (a < 999.5) return `${Number(m.toPrecision(3))} m`; // 999.9998 m reads "1 km"
   if (a < 1e7) return `${(m / 1000).toLocaleString("en-US", { maximumFractionDigits: a < 1e5 ? 2 : 1 })} km`;
   return `${(m / 1000).toLocaleString("en-US", { maximumFractionDigits: 0 })} km`;
+}
+
+/** How closely a search met its target. Below a millimetre the number says nothing about the flight. */
+export function formatResidual(m: number): string {
+  return Math.abs(m) < 1e-3 ? "less than 1 mm" : formatLength(m);
 }
 
 export function formatSpeed(mPerS: number | null | undefined): string {
@@ -29,10 +34,12 @@ export function formatSpan(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return "—";
   const s = Math.abs(seconds);
   const sign = seconds < 0 ? "−" : "";
-  if (s < 60) return `${sign}${Number(s.toPrecision(3))} s`;
-  if (s < 3600) return `${sign}${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
-  if (s < DAY) return `${sign}${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
-  return `${sign}${Math.floor(s / DAY)} d ${Math.round((s % DAY) / 3600)} h`;
+  if (s < 59.95) return `${sign}${Number(s.toPrecision(3))} s`;
+  // rounded to the smaller unit first, so that it never reads "59 min 60 s" or "1 d 24 h"
+  const whole = Math.round(s), minutes = Math.round(s / 60), hours = Math.round(s / 3600);
+  if (whole < 3600) return `${sign}${Math.floor(whole / 60)} min ${whole % 60} s`;
+  if (minutes < 1440) return `${sign}${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+  return `${sign}${Math.floor(hours / 24)} d ${hours % 24} h`;
 }
 
 /** "T − 1 h 32 min" before an epoch, "T + 4 min 10 s" after it. */

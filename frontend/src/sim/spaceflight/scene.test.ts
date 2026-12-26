@@ -4,6 +4,8 @@ import { craft, leoOrbit, mission, plan, spacecraftBlock } from "../../test/flig
 import { earth } from "../../test/fixtures";
 import type { HistoryCache } from "../history/historyModel";
 import { toBodyView } from "../viewModel";
+import { parseMission } from "../../api/parse";
+import wire from "../../test/flightWire.json";
 import { buildSpaceflightScene } from "./useSpaceflight";
 
 const moon = { ...earth, id: "body-moon", name: "Moon", massKg: 7.35e22, radiusM: 1.7374e6, positionM: { x: earth.positionM.x + 3.844e8, y: 0, z: 0 } };
@@ -83,5 +85,44 @@ describe("buildSpaceflightScene: what the canvas is given for spacecraft", () =>
       expect(buildSpaceflightScene(bodies, [{ ...proposed, status }], key, null, true, 0)!.plans).toEqual([]);
     }
     expect(buildSpaceflightScene(bodies, [proposed], {}, null, true, 0)!.plans).toEqual([]); // its samples have not arrived yet
+  });
+
+  it("the way home is a path about Earth from the departure on, and one about the Moon only near the Moon", () => {
+    const real = parseMission(wire.homeward.planned), p = real.plan!;
+    const moonView = { ...earth, id: "body-moon", name: "Moon", radiusM: 1.7374e6 };
+    const bodies = views({ ...earth, id: "body-earth" }, moonView, craft({ id: "craft-eagle", name: "Eagle" }));
+    const path = wire.homeward.trajectory as unknown as MissionTrajectoryDto;
+    const one = buildSpaceflightScene(bodies, [real], { [`${real.id}:${real.planRevision}`]: path }, null, true, 0)!.plans[0]!;
+    const far = (points: readonly (readonly number[])[]) => points.map((q) => Math.hypot(...q));
+    expect(one.aboutDestination).toHaveLength(path.timesS.filter((t) => t >= p.departure.epochS).length);
+    expect(far(one.aboutDestination)[0]! / 1e6).toBeGreaterThan(350); // it begins at the Moon's distance ...
+    expect(Math.min(...far(one.aboutDestination)) / 1e6).toBeCloseTo(6.771, 2); // ... and ends 400 km above Earth
+    expect(Math.max(...far(one.aboutOrigin))).toBeLessThanOrEqual(0.5 * p.departure.sphereOfInfluenceM!);
+    expect(one.destinationAtArrival).toBeNull(); // Earth is where it is
+    // the Moon will be somewhere else when it leaves: that place is marked until then
+    expect(one.originAtDeparture!.name).toBe("Moon");
+    expect(Math.hypot(...one.originAtDeparture!.position) / 1e6).toBeGreaterThan(350);
+    expect(Math.hypot(...one.originAtDeparture!.position.map((x, k) => x - one.aboutDestination[0]![k]!)) / 1e3).toBeLessThan(1850); // the spacecraft is in orbit about it there
+    const left = buildSpaceflightScene(bodies, [{ ...real, committed: true, status: "in_progress" }], { [`${real.id}:${real.planRevision}`]: path }, null, true, p.departure.epochS + 1)!.plans[0]!;
+    expect(left.originAtDeparture).toBeNull();
+    expect(one.nodes.map((n) => [n.label, n.frameBodyId])).toEqual([["Departure burn", "body-moon"], ["Insertion burn", "body-earth"]]);
+  });
+
+  it("a rendezvous is drawn about the body both spacecraft orbit, from the departure to the arrival and at most one revolution of it", () => {
+    const real = parseMission(wire.rendezvous.planned), p = real.plan!;
+    const chaser = craft({ id: "craft-chaser", name: "Chaser" }), station = craft({ id: "craft-station", name: "Station" });
+    const bodies = views({ ...earth, id: "body-earth" }, chaser, station);
+    const path = wire.rendezvous.trajectory as unknown as MissionTrajectoryDto;
+    const drawn = (plan: typeof p, now = 0) => buildSpaceflightScene(bodies, [{ ...real, plan }], { [`${real.id}:${real.planRevision}`]: path }, null, true, now)!.plans[0]!;
+    const inFlight = path.timesS.filter((t) => t >= p.departure.epochS && t <= p.arrival.epochS).length;
+    const one = drawn(p);
+    expect(one.aboutOrigin).toHaveLength(inFlight);
+    expect(one.aboutDestination).toEqual([]);
+    expect(one.destinationAtArrival).toBeNull(); // the arrival burn is marked there already
+    expect(one.nodes.map((n) => [n.label, n.frameBodyId])).toEqual([["Departure burn", "body-earth"], ["Arrival burn at Station", "body-earth"]]);
+    // many revolutions on a phasing orbit lie on top of one another: only the last one before the arrival is drawn
+    const long = drawn({ ...p, departure: { ...p.departure, epochS: 0, ignitionS: 0, cutoffS: 0 } });
+    expect(long.aboutOrigin.length).toBeGreaterThan(inFlight);
+    expect(long.aboutOrigin.length).toBeLessThan(path.timesS.filter((t) => t <= p.arrival.epochS).length);
   });
 });

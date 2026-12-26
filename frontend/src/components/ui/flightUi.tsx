@@ -11,7 +11,7 @@ export const NumberField: React.FC<{
     <label htmlFor={id} style={labelStyle}>{label}{unit ? <span style={{ color: theme.textFaint }}> ({unit})</span> : null}</label>
     <input id={id} type="text" inputMode="decimal" autoComplete="off" spellCheck={false} value={value} disabled={disabled}
       aria-invalid={invalid} onChange={(e) => onChange(e.target.value)}
-      style={{ ...inputStyle, ...(invalid ? { borderColor: theme.danger } : {}), ...(disabled ? { opacity: 0.55 } : {}) }} />
+      style={{ ...inputStyle, ...(invalid ? { border: `1px solid ${theme.danger}` } : {}), ...(disabled ? { opacity: 0.55 } : {}) }} />
     {hint && <span style={{ ...noteTextStyle, fontSize: 10.5 }}>{hint}</span>}
   </div>
 );

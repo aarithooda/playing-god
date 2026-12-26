@@ -752,3 +752,45 @@ describe("a Pause while still held (Resume pressed, no state arrived yet) change
     expect(f.positions.get("earth")).toEqual(shown.positions.get("earth"));
   });
 });
+
+describe("MotionBuffer.settle: stepping ended by itself (arrived, or stopped at a contact)", () => {
+  const stepS = 1e5;
+  /** Four paced states, 0.5 s apart; the last arrives at 1500 ms. */
+  const run = () => {
+    const buffer = new MotionBuffer();
+    buffer.push(sampleAt(0), { wallMs: 0, flush: true });
+    for (let k = 1; k <= 3; k++) {
+      buffer.push(sampleAt(k * stepS), { wallMs: k * 500, playing: true, intervalS: 0.5 });
+      buffer.sample(k * 500 + 1);
+    }
+    return buffer;
+  };
+
+  it("the picture runs on to the newest state and stops there; a hold would have left it a step short", () => {
+    const held = run();
+    held.hold(1502);
+    expect(held.sample(60_000)!.timeS).toBeLessThan(2.1 * stepS);
+    const buffer = run();
+    buffer.settle();
+    expect(buffer.sample(1502)!.timeS).toBeLessThan(2.1 * stepS); // no jump
+    expect(buffer.sample(60_000)!.timeS).toBe(3 * stepS);
+    expect(buffer.heldFrameWallMs).toBeNull();
+  });
+
+  it("the time until Play is pressed is not an arrival gap: the next state plays at its normal pace", () => {
+    const buffer = run();
+    buffer.settle();
+    buffer.sample(5000);
+    buffer.push(sampleAt(4 * stepS), { wallMs: 61_000, playing: true, intervalS: 0.5 });
+    expect(buffer.sample(61_500)!.timeS).toBeCloseTo(4 * stepS, 3);
+  });
+
+  it("nor is the time after a single step", () => {
+    const buffer = new MotionBuffer();
+    buffer.push(sampleAt(0), { wallMs: 0, flush: true });
+    buffer.push(sampleAt(stepS), { wallMs: 500, playing: false });
+    buffer.sample(5000);
+    buffer.push(sampleAt(2 * stepS), { wallMs: 60_500, playing: true, intervalS: 0.5 });
+    expect(buffer.sample(61_000)!.timeS).toBeCloseTo(2 * stepS, 3);
+  });
+});

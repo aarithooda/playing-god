@@ -39,6 +39,8 @@ describe("useSimulation: a collision halt", () => {
     expect(result.current.sim?.simulationTimeS).toBe(300);
     expect(result.current.events.map((e) => e.type)).toEqual(["contact"]);
     expect(result.current.actionError).toBeNull(); // a halt is a reported state, not an error
+    // the picture reaches the contact instead of freezing a step before it
+    expect(result.current.motion.displayTime(performance.now() + 60_000)).toBe(300);
     await advance(1000);
     expect(calls).toBe(3);
   });

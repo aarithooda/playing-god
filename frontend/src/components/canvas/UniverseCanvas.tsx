@@ -19,7 +19,7 @@ import { DisplayPositions } from '../../sim/motion/displayPositions';
 import type { MotionBuffer } from '../../sim/motion/MotionBuffer';
 import { clampPlacementDepth, rayPlaneIntersection } from '../../sim/placement';
 import { sceneShiftPx } from '../ui/layout';
-import { framingDistanceScale, nearPlaneForDistance } from '../../sim/framing';
+import { framingDistanceScale, nearestBodyDistance, nearPlaneForDistance } from '../../sim/framing';
 import {
   FOCUS_ANIMATION_S,
   focusDistanceForScreenHeight,
@@ -306,11 +306,7 @@ const CameraRig: React.FC<{
   // Keep the near plane in front of the nearest body (so focusing a tiny body does not clip it away) but as far out as
   // that allows: a needlessly small near plane ruins depth precision, and a moon would flicker against its planet.
   useFrame(() => {
-    let nearest = Infinity;
-    for (const b of bodiesRef.current) {
-      nearest = Math.min(nearest, Math.hypot(camera.position.x - b.position[0], camera.position.y - b.position[1], camera.position.z - b.position[2]));
-    }
-    const near = nearPlaneForDistance(nearest);
+    const near = nearPlaneForDistance(nearestBodyDistance(camera.position, bodiesRef.current, (id) => displayPositions.get(id)));
     if (camera.near !== near) {
       camera.near = near;
       camera.updateProjectionMatrix();
@@ -589,7 +585,8 @@ export const UniverseCanvas: React.FC<UniverseCanvasProps> = ({
   return (
     <Canvas
       camera={{ position: DEFAULT_CAMERA_POSITION, fov: 50, far: 2000 }}
-      style={{ width: '100vw', height: '100vh', background: 'black', cursor: placementMode ? 'crosshair' : 'auto' }}
+      // isolate: the labels inside the scene stack among themselves (by depth, up to 20) and never over the panels
+      style={{ width: '100vw', height: '100vh', background: 'black', cursor: placementMode ? 'crosshair' : 'auto', isolation: 'isolate' }}
       // Fires only for a click on the canvas that hit no body: R3F ignores drags (OrbitControls) and
       // events that start on panels, and it ray-casts the rendered meshes, so it agrees with the
       // enlarged minimum on-screen body size by construction.
@@ -644,7 +641,7 @@ export const UniverseCanvas: React.FC<UniverseCanvasProps> = ({
         </>
       )}
 
-      {bodies.filter((body) => body.kind === 'spacecraft').map((body) => (
+      {bodies.filter((body) => body.kind === 'spacecraft').map((body, k, craft) => (
         <SpacecraftMarker
           key={body.id}
           bodyId={body.id}
@@ -652,6 +649,7 @@ export const UniverseCanvas: React.FC<UniverseCanvasProps> = ({
           color={body.color}
           position={body.position}
           displayPositions={displayPositions}
+          before={craft.slice(0, k)}
           thrusting={body.thrusting}
           isSelected={selectedBodyId === body.id}
           onClick={placementMode ? undefined : () => onSelectBody(body.id)}

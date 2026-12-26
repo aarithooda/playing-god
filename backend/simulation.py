@@ -42,6 +42,7 @@ import json
 import logging
 import math
 import os
+import re
 import tempfile
 import threading
 import time
@@ -52,6 +53,7 @@ from typing import Any, Callable, NamedTuple
 
 import rebound
 
+from backend.chunking import chunk_limit
 from backend.collisions import MergeResolver, StepCollapseGuard, add_named_particle, select_ias15
 from backend.impact import lifecycle
 from backend.impact.config import CollisionConfig
@@ -77,6 +79,7 @@ logger = logging.getLogger(__name__)
 
 G_SI = 6.67430e-11  # m^3 kg^-1 s^-2
 RAND_SEED = 12345
+_EVENT_ID = re.compile(r"(?:col|evt)-(\d+)")  # the numbered events (SimulationService._event_seq)
 CURVATURE_FRACTION = 0.01  # max chord deviation per chunk as a fraction of the contact distance
 MAX_CHUNKS_PER_STEP = 2000  # bounds wall time; if reached, chunks are longer than the 1% criterion asks
 MAX_EVENTS_KEPT = 1000
@@ -89,7 +92,7 @@ DEFAULT_STEP_TIME_LIMIT_S = 10.0
 # A mutation waits this much longer than the step budget for the lock before answering 503 "busy".
 LOCK_WAIT_MARGIN_S = 5.0
 # Wall-clock budget of one transfer design (seconds); override with PG_PLAN_TIME_LIMIT_S. It runs on a copy, outside the lock.
-DEFAULT_PLAN_TIME_LIMIT_S = 25.0
+DEFAULT_PLAN_TIME_LIMIT_S = 60.0  # a year of waiting in a low parking orbit takes 5 to 30 s to fly on the copy
 
 
 class NotFoundError(Exception):
@@ -589,6 +592,9 @@ class SimulationService(SpaceflightMixin):
             engine._sites = dict(snap.sites)
             engine._escaped = _copy_escaped(snap.escaped)
             engine._flight = snap.flight.copy()
+            # go on numbering after the events the copy knows: an id used twice would give a fragment the wrong event
+            used = (_EVENT_ID.fullmatch(i) for i in (*(e.id for e in snap.events), *(r.event_id for r in snap.records)))
+            engine._event_seq = max((int(m[1]) for m in used if m), default=0)
             sim = _copy_sim(snap.sim)
             if transform is not None:
                 transform(sim)
@@ -1228,40 +1234,15 @@ class SimulationService(SpaceflightMixin):
         sim.t = target
 
     def _chunk_limit(self) -> float:
-        """Longest chunk keeping a_rel*dt^2/8 <= CURVATURE_FRACTION * contact distance for every pair, except that a
-        pair which provably cannot reach contact within a longer chunk (current gap, closing speed and relative
-        acceleration, with a factor-2 margin) is allowed that longer chunk instead. Without this relief a system of
-        moons, whose pairs are tiny in contact distance but never approach, is forced into ~500 s chunks."""
-        ps = [(p.m, p.r, (p.x, p.y, p.z), (p.vx, p.vy, p.vz)) for p in self._sim.particles]
-        n = len(ps)
-        if n < 2:
-            return math.inf
-        acc = [[0.0, 0.0, 0.0] for _ in range(n)]
-        for i in range(n):
-            for j in range(i + 1, n):
-                d = [ps[j][2][k] - ps[i][2][k] for k in range(3)]
-                r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
-                if r2 == 0.0:
-                    return 0.0  # coincident centres: caught by the finiteness check / floor
-                f = G_SI / (r2 * math.sqrt(r2))
-                for k in range(3):
-                    acc[i][k] += f * ps[j][0] * d[k]
-                    acc[j][k] -= f * ps[i][0] * d[k]
-        limit = math.inf
-        for i in range(n):
-            for j in range(i + 1, n):
-                a_rel = math.dist(acc[i], acc[j])
-                if a_rel > 0.0:
-                    contact = ps[i][1] + ps[j][1]
-                    pair = math.sqrt(8.0 * CURVATURE_FRACTION * contact / a_rel)
-                    gap = math.dist(ps[i][2], ps[j][2]) - contact
-                    if gap > 0.0:
-                        v_rel = math.dist(ps[i][3], ps[j][3])
-                        # latest time before which gap - v_rel*t - a_rel*t^2/2 stays positive, halved for margin
-                        clear = 0.5 * (-v_rel + math.sqrt(v_rel * v_rel + 2.0 * a_rel * gap)) / a_rel
-                        pair = max(pair, clear)
-                    limit = min(limit, pair)
-        return limit
+        """The longest chunk in which no contact can be missed (backend/chunking.py): short enough for the swept test, or shorter than any
+        pair needs to meet."""
+        particles = list(self._sim.particles)
+        coasting = frozenset()
+        if self._flight.craft:
+            burning = {m.craft_id for m in self._flight.executing()}
+            coasting = {k for k, p in enumerate(particles) if p.name in self._flight.craft and p.name not in burning}
+        return chunk_limit([(p.m, p.r, (p.x, p.y, p.z), (p.vx, p.vy, p.vz)) for p in particles], G_SI, CURVATURE_FRACTION,
+                           coasting)
 
     def _verify_finite(self) -> None:
         for p in self._sim.particles:

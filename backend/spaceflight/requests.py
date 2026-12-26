@@ -10,6 +10,7 @@ MAX_THRUST_N = 1.0e12
 MAX_ISP_S = 1.0e6
 MAX_CRAFT_RADIUS_M = 1.0e5
 MAX_TIME_S = 1.0e15
+MIN_RENDEZVOUS_M, MAX_RENDEZVOUS_M = 50.0, 1.0e5
 
 
 class OrbitSpec(BaseModel):
@@ -65,12 +66,34 @@ class SpacecraftCreate(BaseModel):
         return self
 
 
-class OrbitPreviewRequest(BaseModel):
+class PropulsionSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    orbit: OrbitSpec
-    massKg: float = Field(default=1000.0, gt=0, le=MAX_MASS_KG, allow_inf_nan=False)
+    dryMassKg: float = Field(gt=0, le=MAX_MASS_KG, allow_inf_nan=False)
+    propellantKg: float = Field(ge=0, le=MAX_MASS_KG, allow_inf_nan=False)
+    thrustN: float = Field(ge=0, le=MAX_THRUST_N, allow_inf_nan=False)
+    ispS: float = Field(ge=0, le=MAX_ISP_S, allow_inf_nan=False)
+
+
+class OrbitPreviewRequest(BaseModel):
+    """Where a spacecraft would be (exactly one of `orbit` and `state`) and, with `propulsion`, what it could do."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    orbit: Optional[OrbitSpec] = None
+    state: Optional[StateSpec] = None
+    massKg: float = Field(default=1000.0, gt=0, le=MAX_MASS_KG, allow_inf_nan=False)  # ignored when `propulsion` gives the masses
     radiusM: float = Field(default=5.0, gt=0, le=MAX_CRAFT_RADIUS_M, allow_inf_nan=False)
+    propulsion: Optional[PropulsionSpec] = None
+    requiredDeltaVMPerS: Optional[float] = Field(default=None, gt=0, le=MAX_DELTA_V_M_PER_S, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _one_placement(self) -> "OrbitPreviewRequest":
+        if (self.orbit is None) == (self.state is None):
+            raise ValueError("give exactly one of orbit and state")
+        if self.requiredDeltaVMPerS is not None and self.propulsion is None:
+            raise ValueError("requiredDeltaVMPerS needs propulsion")
+        return self
 
 
 class SpacecraftUpdate(BaseModel):
@@ -131,23 +154,42 @@ class MissionObjective(BaseModel):
     """What the mission must achieve at the destination, judged on the ACTUAL simulated state.
     orbit: a bound orbit whose periapsis and apoapsis altitudes are within `toleranceM` of the targets (apoapsis = periapsis when
     `apoapsisAltitudeM` is omitted: a circular orbit), kept for one full revolution. flyby: a closest approach within `toleranceM`
-    of `periapsisAltitudeM`."""
+    of `periapsisAltitudeM`. rendezvous (the destination is another spacecraft): `distanceM` from the target on its own path (behind
+    or ahead of it: the side it comes from), within `toleranceM` at the arrival and still so one revolution later."""
 
     model_config = ConfigDict(extra="forbid")
 
-    type: Literal["orbit", "flyby"] = "orbit"
-    periapsisAltitudeM: float = Field(gt=0, le=MAX_POSITION_M, allow_inf_nan=False)
+    type: Literal["orbit", "flyby", "rendezvous"] = "orbit"
+    periapsisAltitudeM: Optional[float] = Field(default=None, gt=0, le=MAX_POSITION_M, allow_inf_nan=False)  # orbit and flyby: required
     apoapsisAltitudeM: Optional[float] = Field(default=None, gt=0, le=MAX_POSITION_M, allow_inf_nan=False)
     direction: Literal["prograde", "retrograde"] = "prograde"
-    toleranceM: float = Field(default=50_000.0, gt=0, le=MAX_POSITION_M, allow_inf_nan=False)
+    distanceM: Optional[float] = Field(default=None, ge=MIN_RENDEZVOUS_M, le=MAX_RENDEZVOUS_M, allow_inf_nan=False)  # rendezvous only; default 1 km
+    toleranceM: Optional[float] = Field(default=None, gt=0, le=MAX_POSITION_M, allow_inf_nan=False)  # default 50 km; a rendezvous: a fifth of the distance
 
     @model_validator(mode="after")
-    def _apsides(self) -> "MissionObjective":
+    def _by_type(self) -> "MissionObjective":
+        if self.type == "rendezvous":
+            if self.periapsisAltitudeM is not None or self.apoapsisAltitudeM is not None or self.direction != "prograde":
+                raise ValueError("a rendezvous has a distance from its target, not an altitude or a direction")
+            self.distanceM = 1000.0 if self.distanceM is None else self.distanceM
+            self.toleranceM = 0.2 * self.distanceM if self.toleranceM is None else self.toleranceM
+            if self.toleranceM >= self.distanceM:
+                raise ValueError("toleranceM must be less than distanceM")
+            return self
+        if self.distanceM is not None:
+            raise ValueError("distanceM belongs to a rendezvous")
+        if self.periapsisAltitudeM is None:
+            raise ValueError("periapsisAltitudeM is required")
+        self.toleranceM = 50_000.0 if self.toleranceM is None else self.toleranceM
         if self.apoapsisAltitudeM is not None and self.apoapsisAltitudeM < self.periapsisAltitudeM:
             raise ValueError("apoapsisAltitudeM must not be below periapsisAltitudeM")
         if self.type == "flyby" and self.apoapsisAltitudeM is not None:
             raise ValueError("a flyby has no apoapsis altitude")
         return self
+
+    def record(self) -> dict:
+        """The objective as it is stored and reported: only what belongs to its type."""
+        return self.model_dump(include={"type", "distanceM", "toleranceM"}) if self.type == "rendezvous" else self.model_dump(exclude={"distanceM"})
 
 
 class MissionCreate(BaseModel):
@@ -165,7 +207,95 @@ class MissionPlanRequest(BaseModel):
     transferTimeS: Optional[float] = Field(default=None, gt=0, le=MAX_TIME_S, allow_inf_nan=False)
     burnMode: Literal["impulsive", "finite"] = "impulsive"
     earliestDepartureS: Optional[float] = Field(default=None, ge=-MAX_TIME_S, le=MAX_TIME_S, allow_inf_nan=False)
+    # A launch window chosen from the survey (transfers between bodies with the same primary only). Without them the cheapest window of
+    # the next synodic period is used.
+    departureS: Optional[float] = Field(default=None, ge=-MAX_TIME_S, le=MAX_TIME_S, allow_inf_nan=False)
+    arrivalS: Optional[float] = Field(default=None, ge=-MAX_TIME_S, le=MAX_TIME_S, allow_inf_nan=False)
+    # Rendezvous only, and the only one of these times it takes: arrive at most this long from now (default: eight revolutions of the target).
+    withinS: Optional[float] = Field(default=None, gt=0, le=MAX_TIME_S, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _window(self) -> "MissionPlanRequest":
+        if self.arrivalS is not None and self.departureS is None:
+            raise ValueError("arrivalS needs departureS")
+        if self.departureS is not None and self.earliestDepartureS is not None:
+            raise ValueError("give departureS or earliestDepartureS, not both")
+        if self.arrivalS is not None and self.transferTimeS is not None:
+            raise ValueError("give arrivalS or transferTimeS, not both")
+        if self.arrivalS is not None and not self.arrivalS > self.departureS:
+            raise ValueError("arrivalS must be after departureS")
+        return self
 
 
-__all__ = ["OrbitSpec", "StateSpec", "SpacecraftCreate", "SpacecraftUpdate", "OrbitPreviewRequest", "ManeuverCreate", "MissionObjective",
-           "MissionCreate", "MissionPlanRequest", "MAX_SPEED_M_PER_S"]
+class OrbitChangeRequest(BaseModel):
+    """An orbit change by goal, about the body the spacecraft orbits now. `execute` false: only design it; true: schedule its burns.
+
+    circularize: at the next periapsis / apoapsis, now, or where it is cheapest ("best"). apoapsis, periapsis: move that apsis to
+    `altitudeM`. orbit: to `altitudeM` x `apoapsisAltitudeM` (circular when omitted). plane: into the orbit plane of `planeOfBodyId` (a body
+    or spacecraft). inclination: to `inclinationDeg` from the simulation's x-y plane. escape: with `excessSpeedMPerS` left far away."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    goal: Literal["circularize", "apoapsis", "periapsis", "orbit", "plane", "inclination", "escape"]
+    at: Literal["best", "periapsis", "apoapsis", "now"] = "best"
+    altitudeM: Optional[float] = Field(default=None, gt=0, le=MAX_POSITION_M, allow_inf_nan=False)
+    apoapsisAltitudeM: Optional[float] = Field(default=None, gt=0, le=MAX_POSITION_M, allow_inf_nan=False)
+    planeOfBodyId: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    inclinationDeg: Optional[float] = Field(default=None, ge=0, le=180, allow_inf_nan=False)
+    excessSpeedMPerS: float = Field(default=0.0, ge=0, le=MAX_DELTA_V_M_PER_S, allow_inf_nan=False)
+    mode: Literal["impulsive", "finite"] = "impulsive"
+    execute: bool = False
+
+    @model_validator(mode="after")
+    def _fields_of_the_goal(self) -> "OrbitChangeRequest":
+        needs = {"apoapsis": "altitudeM", "periapsis": "altitudeM", "orbit": "altitudeM", "plane": "planeOfBodyId",
+                 "inclination": "inclinationDeg"}.get(self.goal)
+        for field in ("altitudeM", "planeOfBodyId", "inclinationDeg"):
+            if (getattr(self, field) is not None) != (field == needs):
+                raise ValueError(f"{field} is {'required' if field == needs else 'not allowed'} with goal = {self.goal}")
+        for field, goal in (("apoapsisAltitudeM", "orbit"), ("excessSpeedMPerS", "escape"), ("at", "circularize")):
+            if field in self.model_fields_set and getattr(self, field) is not None and self.goal != goal:
+                raise ValueError(f"{field} is not allowed with goal = {self.goal}")
+        if self.apoapsisAltitudeM is not None and self.apoapsisAltitudeM < self.altitudeM:
+            raise ValueError("apoapsisAltitudeM must not be below altitudeM (the periapsis)")
+        return self
+
+
+class MissionCorrectionRequest(BaseModel):
+    """A mid-course correction. `execute` false: only say what it would take; true: schedule it (and the re-timed arrival)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    execute: bool = False
+
+
+class TransferWindowRequest(BaseModel):
+    """A launch-window survey between two bodies that orbit the same body. Times default to the next synodic period and to 0.35 to 2 times
+    the Hohmann flight time."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    originBodyId: str = Field(min_length=1, max_length=64)
+    destinationBodyId: str = Field(min_length=1, max_length=64)
+    parkingAltitudeM: float = Field(gt=0, le=MAX_POSITION_M, allow_inf_nan=False)
+    periapsisAltitudeM: float = Field(gt=0, le=MAX_POSITION_M, allow_inf_nan=False)
+    capture: Literal["circular", "elliptical", "none"] = "circular"
+    apoapsisAltitudeM: Optional[float] = Field(default=None, gt=0, le=MAX_POSITION_M, allow_inf_nan=False)
+    earliestDepartureS: Optional[float] = Field(default=None, ge=-MAX_TIME_S, le=MAX_TIME_S, allow_inf_nan=False)
+    departureSpanS: Optional[float] = Field(default=None, gt=0, le=MAX_TIME_S, allow_inf_nan=False)
+    minFlightS: Optional[float] = Field(default=None, gt=0, le=MAX_TIME_S, allow_inf_nan=False)
+    maxFlightS: Optional[float] = Field(default=None, gt=0, le=MAX_TIME_S, allow_inf_nan=False)
+    departures: int = Field(default=72, ge=8, le=120)
+    flights: int = Field(default=48, ge=8, le=120)
+
+    @model_validator(mode="after")
+    def _capture(self) -> "TransferWindowRequest":
+        if (self.capture == "elliptical") != (self.apoapsisAltitudeM is not None):
+            raise ValueError('apoapsisAltitudeM is required with capture = "elliptical" and not allowed otherwise')
+        if self.apoapsisAltitudeM is not None and self.apoapsisAltitudeM < self.periapsisAltitudeM:
+            raise ValueError("apoapsisAltitudeM must not be below periapsisAltitudeM")
+        return self
+
+
+__all__ = ["OrbitSpec", "StateSpec", "PropulsionSpec", "SpacecraftCreate", "SpacecraftUpdate", "OrbitPreviewRequest", "ManeuverCreate", "OrbitChangeRequest", "MissionObjective",
+           "MissionCreate", "MissionPlanRequest", "MissionCorrectionRequest", "TransferWindowRequest", "MAX_SPEED_M_PER_S"]

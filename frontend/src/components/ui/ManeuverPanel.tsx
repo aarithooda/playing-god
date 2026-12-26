@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { ManeuverCreateDto, ManeuverDto, ManeuverPreviewDto } from '../../api/types';
+import type { ManeuverCreateDto, ManeuverDto, ManeuverPreviewDto, OrbitChangeDto } from '../../api/types';
 import { formatCountdown, formatLength, formatMass, formatSpan, formatSpeed, parseNumber } from '../../sim/spaceflight/format';
 import type { SpaceflightApi } from '../../sim/spaceflight/useSpaceflight';
 import type { BodyView } from '../../sim/viewModel';
 import { ErrorText, Fact, Facts, NumberField, SelectField, grid2 } from './flightUi';
+import { OrbitChangeForm } from './OrbitChangeForm';
 import { btnStyle, drawerSectionStyle, noteTextStyle, primaryBtnStyle, sectionTitleStyle } from './styles';
 import { theme } from './theme';
 
@@ -16,7 +17,13 @@ interface ManeuverPanelProps {
   disabled: boolean;
   /** The simulation is stopped at a collision: no burns. */
   halted: boolean;
+  /** The other bodies, to match an orbit plane with. */
+  bodies?: readonly BodyView[];
+  /** A proposed orbit change to draw in the scene (null: none). */
+  onProposal?: (proposal: OrbitChangeDto | null) => void;
 }
+
+const nothing = () => undefined;
 
 type When = 'now' | 'periapsis' | 'apoapsis' | 'delay';
 
@@ -31,14 +38,15 @@ function describeNode(m: ManeuverDto): string {
   if (m.deltaVMagnitudeMPerS === 0) return 'observation';
   if (m.frame === 'inertial') return `${formatSpeed(m.deltaVMagnitudeMPerS)} (inertial)`;
   const parts: string[] = [];
-  if (m.progradeMPerS) parts.push(`${m.progradeMPerS > 0 ? 'prograde' : 'retrograde'} ${formatSpeed(Math.abs(m.progradeMPerS))}`);
-  if (m.normalMPerS) parts.push(`${m.normalMPerS > 0 ? 'normal' : 'anti-normal'} ${formatSpeed(Math.abs(m.normalMPerS))}`);
-  if (m.radialMPerS) parts.push(`${m.radialMPerS > 0 ? 'radial out' : 'radial in'} ${formatSpeed(Math.abs(m.radialMPerS))}`);
+  const counts = (x: number | null): x is number => x !== null && Math.abs(x) > 1e-6 * m.deltaVMagnitudeMPerS; // a component of 1e-20 m/s is rounding, not a direction
+  if (counts(m.progradeMPerS)) parts.push(`${m.progradeMPerS > 0 ? 'prograde' : 'retrograde'} ${formatSpeed(Math.abs(m.progradeMPerS))}`);
+  if (counts(m.normalMPerS)) parts.push(`${m.normalMPerS > 0 ? 'normal' : 'anti-normal'} ${formatSpeed(Math.abs(m.normalMPerS))}`);
+  if (counts(m.radialMPerS)) parts.push(`${m.radialMPerS > 0 ? 'radial out' : 'radial in'} ${formatSpeed(Math.abs(m.radialMPerS))}`);
   return parts.join(', ');
 }
 
 /** Plan and execute burns of the selected spacecraft. A node changes the simulation only when the simulation reaches it. */
-export const ManeuverPanel: React.FC<ManeuverPanelProps> = ({ api, craft, nowS, bodyName, disabled, halted }) => {
+export const ManeuverPanel: React.FC<ManeuverPanelProps> = ({ api, craft, nowS, bodyName, disabled, halted, bodies = [], onProposal = nothing }) => {
   const [when, setWhen] = useState<When>('now');
   const [delay, setDelay] = useState('600');
   const [prograde, setPrograde] = useState('0');
@@ -119,6 +127,9 @@ export const ManeuverPanel: React.FC<ManeuverPanelProps> = ({ api, craft, nowS, 
       {noEngine ? (
         <p role="status" style={noteTextStyle}>This spacecraft has no engine (specific impulse 0): it can only coast.</p>
       ) : (
+        <>
+        {craft.spacecraft.orbit && <OrbitChangeForm key={craft.id} api={api} craft={craft} bodies={bodies} nowS={nowS} disabled={disabled} halted={halted} onProposal={onProposal} />}
+        <h4 style={{ margin: '6px 0 0', fontSize: 12.5, fontWeight: 600 }}>Or burn by hand</h4>
         <form aria-label="New manoeuvre" noValidate onSubmit={(e) => { e.preventDefault(); void submit(); }} style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
           <div style={grid2}>
             <SelectField id="mnv-when" label="When" value={when} onChange={(x) => setWhen(x as When)}
@@ -165,6 +176,7 @@ export const ManeuverPanel: React.FC<ManeuverPanelProps> = ({ api, craft, nowS, 
             </button>
           </div>
         </form>
+        </>
       )}
 
       {nodes.length > 0 && (

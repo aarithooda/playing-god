@@ -356,6 +356,138 @@ input[type="radio"], input[type="checkbox"] {
   flex: 0 0 auto;
 }
 
+/* ---------- A working sheet over the scene, beside the drawer (launch windows) ---------- */
+.pg-sheet {
+  position: absolute;
+  left: calc(var(--rail-w) + var(--drawer-w) + 14px);
+  right: 14px;
+  bottom: calc(var(--bar-h) + 14px);
+  max-width: 860px;
+  max-height: calc(100% - var(--bar-h) - 28px);
+  z-index: 14;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--ink-deep);
+  -webkit-backdrop-filter: blur(18px) saturate(1.1);
+  backdrop-filter: blur(18px) saturate(1.1);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+.pg-sheet__body {
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 18px 16px;
+}
+.pg-sheet__form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  gap: 8px 10px;
+}
+.pg-sheet__columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 268px;
+  gap: 18px;
+}
+/* The course of a mission: a line through its stops, filled as far as the flight has come. */
+.pg-timeline { list-style: none; margin: 2px 0 10px; padding: 0; font-size: 12px; line-height: 1.45; }
+.pg-timeline li {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 0 8px 17px;
+}
+.pg-timeline li:last-child { padding-bottom: 0; }
+.pg-timeline li::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-faint);
+}
+.pg-timeline li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 16px;
+  bottom: -4px;
+  width: 1px;
+  background: var(--line-strong);
+}
+.pg-timeline li[data-state="done"]::before { background: var(--ok); border-color: var(--ok); }
+.pg-timeline li[data-state="next"]::before { border-color: var(--accent); }
+.pg-timeline li[data-state="ahead"] .pg-timeline__label { color: var(--text-muted); }
+.pg-timeline__label { flex: none; }
+.pg-timeline__time { text-align: right; font-variant-numeric: tabular-nums; }
+.pg-window-mark {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 26px;
+  text-align: center;
+}
+.pg-window-mark::before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  z-index: -1;
+  border-radius: 50%;
+  background: var(--ink-solid);
+  box-shadow: 0 0 0 1.5px var(--text);
+}
+.pg-window-mark[data-chosen="true"]::before { box-shadow: none; }
+.pg-window-mark { isolation: isolate; }
+.pg-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.pg-table th {
+  padding: 2px 6px 4px;
+  font-size: 11px;
+  font-weight: 500;
+  text-align: right;
+  color: var(--text-muted);
+}
+.pg-table td {
+  padding: 4px 6px;
+  text-align: right;
+  white-space: nowrap;
+  border-top: 1px solid var(--line);
+}
+.pg-table th:nth-child(-n + 2), .pg-table td:nth-child(-n + 2) { text-align: left; }
+.pg-table tbody tr { cursor: pointer; }
+.pg-table tbody tr:hover { background: var(--tint-strong); }
+.pg-table tbody tr[data-chosen="true"] { background: var(--accent-soft); }
+.pg-table td button {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.pg-table tr[data-chosen="true"] td button { border-color: var(--accent); }
+
 /* ---------- Generic controls ---------- */
 .pg-icon-btn {
   display: inline-grid;
@@ -456,7 +588,7 @@ input[type="radio"], input[type="checkbox"] {
   display: flex;
   align-items: center;
   gap: 4px;
-  min-width: 0;
+  flex: none; /* a group that shrinks lets its buttons run into the next one */
 }
 .pg-bar__spacer {
   flex: 1;
@@ -483,6 +615,38 @@ input[type="radio"], input[type="checkbox"] {
   font-size: 11px;
   color: var(--text-muted);
   white-space: nowrap;
+}
+.pg-clock__state {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+}
+/* Progress of an advance to a chosen time: a hairline of sunlight along the top edge of the bar. */
+.pg-bar__progress {
+  position: absolute;
+  left: 0;
+  top: -1px;
+  height: 2px;
+  background: var(--accent);
+  transition: width 0.2s linear;
+}
+/* A small dialog that opens upwards from the bar. */
+.pg-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 14px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(330px, calc(100vw - 24px));
+  box-sizing: border-box;
+  padding: 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--ink-solid);
+  color: var(--text);
+  box-shadow: var(--shadow);
 }
 .pg-status-dot {
   width: 7px;
@@ -634,10 +798,16 @@ input[type="radio"], input[type="checkbox"] {
 }
 @media (max-width: 1000px) {
   :root { --drawer-w: 320px; --inspector-w: 320px; }
+  .pg-sheet__columns { grid-template-columns: minmax(0, 1fr); }
   .pg-view-extra { display: none; }
 }
-@media (max-width: 760px) {
-  :root { --bar-h: 108px; --rail-w: 56px; --drawer-w: calc(100vw - 56px); --inspector-w: calc(100vw - 56px); }
+/* Too narrow for the drawer and the sheet side by side: the sheet covers the drawer. */
+@media (max-width: 1100px) {
+  .pg-sheet { left: calc(var(--rail-w) + 8px); right: 8px; bottom: calc(var(--bar-h) + 8px); z-index: 16; max-width: none; }
+}
+/* One row of the bar needs about 1020 px. */
+@media (max-width: 1040px) {
+  :root { --bar-h: 108px; }
   .pg-bar {
     flex-wrap: wrap;
     align-content: center;
@@ -650,11 +820,21 @@ input[type="radio"], input[type="checkbox"] {
   .pg-bar__view .pg-icon-btn { width: 34px; flex: 0 0 34px; }
   .pg-bar__view .pg-divider { display: none; }
   .pg-bar__view .pg-seg button { padding: 5px 8px; }
+  .pg-clock { min-width: 0; }
+  .pg-speed { flex: 1 1 96px; width: auto; min-width: 96px; }
+}
+@media (max-width: 760px) {
+  :root { --rail-w: 56px; --drawer-w: calc(100vw - 56px); --inspector-w: calc(100vw - 56px); }
   .pg-bar__reset { padding: 0 9px; min-height: 34px; }
   .pg-bar__reset .pg-confirm__label { display: none; }
   .pg-rail__btn { width: 48px; font-size: 9.5px; }
-  .pg-clock { min-width: 0; }
-  .pg-speed { flex: 1 1 96px; width: auto; min-width: 96px; }
+}
+/* Three rows: the run controls, reset and sound, the view controls. */
+@media (max-width: 480px) {
+  :root { --bar-h: 132px; }
+}
+@media (max-width: 420px) {
+  .pg-bar__view .pg-icon-btn { width: 30px; flex-basis: 30px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

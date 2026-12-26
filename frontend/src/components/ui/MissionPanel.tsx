@@ -1,8 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import type { MissionDto } from '../../api/types';
-import { formatCountdown, formatLength, formatMass, formatSpan, formatSpeed, parseNumber } from '../../sim/spaceflight/format';
+import type { MissionCorrectionDto, MissionDto, MissionPlanRequestDto } from '../../api/types';
+import type { Calendar } from '../../sim/calendar';
+import { formatCountdown, formatLength, formatMass, formatResidual, formatSpan, formatSpeed, parseNumber } from '../../sim/spaceflight/format';
+import { canCorrect, milestones, missionStops } from '../../sim/spaceflight/timeline';
 import type { SpaceflightApi } from '../../sim/spaceflight/useSpaceflight';
 import type { BodyView } from '../../sim/viewModel';
+import { MissionTimeline } from './MissionTimeline';
 import { ErrorText, Fact, Facts, MissionStatusBadge, NumberField, SelectField, grid2 } from './flightUi';
 import { btnStyle, drawerSectionStyle, noteTextStyle, primaryBtnStyle, sectionTitleStyle } from './styles';
 import { theme } from './theme';
@@ -19,6 +22,12 @@ interface MissionPanelProps {
   /** Start the simulation (offered once a plan is committed). */
   onPlay: () => void;
   playing: boolean;
+  /** Opens the launch-window explorer. */
+  onOpenWindows: () => void;
+  /** Dates of simulated time, where the universe has them. */
+  calendar?: Calendar | null;
+  /** Runs the simulation to a moment (absent: not offered). */
+  onRunTo?: (targetS: number, label: string) => void;
 }
 
 const OPEN: MissionDto['status'][] = ['draft', 'planned', 'in_progress'];
@@ -31,16 +40,30 @@ function formatCheckValue(value: number | string | null, unit: string): string {
 
 const MissionCard: React.FC<{
   mission: MissionDto; api: SpaceflightApi; nowS: number; bodyName: (id: string) => string; disabled: boolean; halted: boolean; onPlay: () => void; playing: boolean;
-}> = ({ mission, api, nowS, bodyName, disabled, halted, onPlay, playing }) => {
-  const [transfer, setTransfer] = useState<'minimum' | 'fixed'>('minimum');
-  const [days, setDays] = useState('3');
+  calendar?: Calendar | null; onRunTo?: (targetS: number, label: string) => void;
+}> = ({ mission, api, nowS, bodyName, disabled, halted, onPlay, playing, calendar, onRunTo }) => {
+  const plan = mission.plan, objective = mission.objective;
+  // The two kinds of plan: a transfer to a body, and a rendezvous with another spacecraft.
+  const transferPlan = plan !== null && plan.kind !== 'rendezvous' ? plan : null;
+  const meetingPlan = plan !== null && plan.kind === 'rendezvous' ? plan : null;
+  const meeting = objective.type === 'rendezvous';
+  // A transfer between planets was designed for a launch window: designing it again keeps that window unless another one is asked for.
+  const window = transferPlan?.window ?? null;
+  const launch = window && nowS < window.departureS ? window : null;
+  const [chosenTransfer, setTransfer] = useState<'window' | 'minimum' | 'fixed' | null>(null);
+  const transfer = chosenTransfer === null || (chosenTransfer === 'window' && !launch) ? (launch ? 'window' : 'minimum') : chosenTransfer;
+  const [typedDays, setDays] = useState<string | null>(null);
+  const days = typedDays ?? (window ? String(Math.round(window.flightTimeS / 86400)) : '3');
+  const [hours, setHours] = useState('');
+  const [course, setCourse] = useState<MissionCorrectionDto | null>(null);
   const [burnMode, setBurnMode] = useState<'impulsive' | 'finite'>('impulsive');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const plan = mission.plan;
   const over = mission.status === 'completed' || mission.status === 'failed';
   const canDesign = !mission.committed && !over;
   const fixedDays = parseNumber(days);
+  const within = hours.trim() === '' ? undefined : parseNumber(hours);
+  const timeValid = meeting ? within === undefined || (within !== null && within > 0) : transfer !== 'fixed' || (fixedDays !== null && fixedDays > 0);
 
   const act = async (name: string, task: () => Promise<{ ok: true } | { ok: false; error: string }>) => {
     setBusy(name);
@@ -49,16 +72,32 @@ const MissionCard: React.FC<{
     setBusy(null);
     if (!result.ok) setError(result.error);
   };
-  const design = () => act('design', () => api.planMission(mission.id, {
-    burnMode, ...(transfer === 'fixed' && fixedDays !== null ? { transferTimeS: fixedDays * 86400 } : {}),
-  }));
+  const design = () => {
+    const request: MissionPlanRequestDto = { burnMode };
+    if (meeting) {
+      if (within) request.withinS = within * 3600;
+    } else if (transfer === 'fixed' && fixedDays !== null) request.transferTimeS = fixedDays * 86400;
+    else if (transfer === 'window' && launch) Object.assign(request, { departureS: launch.departureS, arrivalS: launch.arrivalS });
+    return act('design', () => api.planMission(mission.id, request));
+  };
+  const coasting = canCorrect(mission, nowS);
+  // An answer about the course holds until the flight goes on.
+  React.useEffect(() => setCourse(null), [nowS, mission.id]);
+  const correct = (execute: boolean) => act(execute ? 'correct' : 'course', async () => {
+    const result = await api.correctMission(mission.id, execute);
+    if (result.ok) setCourse(result.value);
+    return result;
+  });
+  const next = onRunTo && mission.committed && !over ? milestones([mission], api.maneuvers.filter((m) => m.missionId === mission.id), bodyName, nowS)[0] : undefined;
 
-  const objective = mission.objective;
-  const target = objective.type === 'flyby'
-    ? `flyby at ${formatLength(objective.periapsisAltitudeM)}`
-    : objective.apoapsisAltitudeM === null
-      ? `${formatLength(objective.periapsisAltitudeM)} circular orbit`
-      : `${formatLength(objective.periapsisAltitudeM)} × ${formatLength(objective.apoapsisAltitudeM)} orbit`;
+  const target = objective.type === 'rendezvous' ? `keep ${formatLength(objective.distanceM)} away`
+    : `${objective.type === 'flyby' ? `flyby at ${formatLength(objective.periapsisAltitudeM)}`
+      : objective.apoapsisAltitudeM === null ? `${formatLength(objective.periapsisAltitudeM)} circular orbit`
+        : `${formatLength(objective.periapsisAltitudeM)} × ${formatLength(objective.apoapsisAltitudeM)} orbit`}, ${objective.direction}`;
+  const burns = (
+    <SelectField id={`${mission.id}-burns`} label="Burns" value={burnMode} onChange={(x) => setBurnMode(x as 'impulsive' | 'finite')}
+      options={[{ value: 'impulsive', label: 'Impulsive' }, { value: 'finite', label: 'Finite (engine thrust)' }]} />
+  );
 
   return (
     <li data-testid="mission-card" data-mission-id={mission.id} style={{ padding: 11, borderRadius: 10, background: theme.tint, border: `1px solid ${theme.border}`, display: 'flex', flexDirection: 'column', gap: 9 }}>
@@ -66,7 +105,7 @@ const MissionCard: React.FC<{
         <div style={{ minWidth: 0 }}>
           <strong style={{ fontSize: 13.5, fontWeight: 600 }}>{mission.name}</strong>
           <div style={{ fontSize: 11.5, color: theme.textMuted }}>
-            {bodyName(mission.spacecraftId)} → {bodyName(mission.destinationBodyId)} · {target}, {objective.direction}
+            {bodyName(mission.spacecraftId)} → {bodyName(mission.destinationBodyId)} · {target}
           </div>
         </div>
         <MissionStatusBadge status={mission.status} committed={mission.committed} />
@@ -80,19 +119,22 @@ const MissionCard: React.FC<{
 
       {canDesign && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div style={grid2}>
-            <SelectField id={`${mission.id}-transfer`} label="Transfer" value={transfer} onChange={(x) => setTransfer(x as 'minimum' | 'fixed')}
-              options={[{ value: 'minimum', label: 'Minimum energy' }, { value: 'fixed', label: 'Fixed flight time' }]} />
-            {transfer === 'fixed'
-              ? <NumberField id={`${mission.id}-days`} label="Flight time" unit="days" value={days} onChange={setDays} invalid={fixedDays === null || fixedDays <= 0} />
-              : <SelectField id={`${mission.id}-burns`} label="Burns" value={burnMode} onChange={(x) => setBurnMode(x as 'impulsive' | 'finite')}
-                  options={[{ value: 'impulsive', label: 'Impulsive' }, { value: 'finite', label: 'Finite (engine thrust)' }]} />}
-            {transfer === 'fixed' && <SelectField id={`${mission.id}-burns`} label="Burns" value={burnMode} onChange={(x) => setBurnMode(x as 'impulsive' | 'finite')}
-              options={[{ value: 'impulsive', label: 'Impulsive' }, { value: 'finite', label: 'Finite (engine thrust)' }]} />}
-          </div>
+          {meeting ? (
+            <div style={grid2}>
+              <NumberField id={`${mission.id}-within`} label="Arrive within" unit="hours" value={hours} onChange={setHours} invalid={!timeValid} hint="more time costs less; empty = 8 revolutions of the target" />
+              {burns}
+            </div>
+          ) : (
+            <div style={grid2}>
+              <SelectField id={`${mission.id}-transfer`} label="Transfer" value={transfer} onChange={(x) => setTransfer(x as 'window' | 'minimum' | 'fixed')}
+                options={[...(launch ? [{ value: 'window', label: 'This launch window' }] : []), { value: 'minimum', label: window ? 'The cheapest window' : 'Minimum energy' }, { value: 'fixed', label: 'Fixed flight time' }]} />
+              {transfer === 'fixed' && <NumberField id={`${mission.id}-days`} label="Flight time" unit="days" value={days} onChange={setDays} invalid={!timeValid} />}
+              {burns}
+            </div>
+          )}
           <div>
-            <button key={plan ? 'again' : 'first'} type="button" style={plan ? btnStyle : primaryBtnStyle} disabled={disabled || halted || busy !== null || (transfer === 'fixed' && (fixedDays === null || fixedDays <= 0))} onClick={() => void design()}>
-              {busy === 'design' ? 'Designing the transfer…' : plan ? 'Design again' : 'Design transfer'}
+            <button key={plan ? 'again' : 'first'} type="button" style={plan ? btnStyle : primaryBtnStyle} disabled={disabled || halted || busy !== null || !timeValid} onClick={() => void design()}>
+              {busy === 'design' ? `Designing the ${meeting ? 'rendezvous' : 'transfer'}…` : plan ? 'Design again' : meeting ? 'Design rendezvous' : 'Design transfer'}
             </button>
           </div>
         </div>
@@ -103,28 +145,44 @@ const MissionCard: React.FC<{
           <div style={{ fontSize: 11, color: theme.textMuted, marginBottom: 4 }}>
             {mission.committed ? 'Plan (the prediction this flight is compared with)' : 'Proposed plan (a prediction; nothing is scheduled yet)'}
           </div>
+          <MissionTimeline stops={missionStops(mission, nowS)} nowS={nowS} calendar={calendar} />
           <Facts label="Transfer plan">
             <Fact label="Departure burn" testId="plan-departure"
               value={`${formatSpeed(plan.departure.deltaVMPerS)} · ${nowS <= plan.departure.epochS ? formatCountdown(plan.departure.ignitionS, nowS) : 'done'}`} />
-            <Fact label="Flight time" value={formatSpan(plan.arrival.transferTimeS)} testId="plan-flight-time" />
-            <Fact label="Arrival periapsis" value={`${formatLength(plan.arrival.periapsisAltitudeM)} at ${formatSpeed(plan.arrival.periapsisSpeedMPerS)}`} />
-            {plan.insertion && <Fact label="Insertion burn" value={formatSpeed(plan.insertion.deltaVMPerS)} testId="plan-insertion" />}
-            <Fact label="Total delta-v" value={`${formatSpeed(plan.totals.deltaVMPerS)} of ${formatSpeed(plan.totals.deltaVAvailableMPerS)}`}
+            {plan.departure.c3M2PerS2 !== null && plan.kind === 'interplanetary' && <Fact label="Launch energy C3" value={`${(plan.departure.c3M2PerS2 / 1e6).toFixed(2)} km²/s²`} testId="plan-c3" />}
+            <Fact label="Flight time" testId="plan-flight-time"
+              value={`${formatSpan(plan.arrival.transferTimeS)}${meetingPlan && meetingPlan.rendezvous.revolutions > 0 ? `, ${meetingPlan.rendezvous.revolutions} full revolution${meetingPlan.rendezvous.revolutions === 1 ? '' : 's'}` : ''}`} />
+            {transferPlan && <Fact label="Arrival periapsis" value={`${formatLength(transferPlan.arrival.periapsisAltitudeM)} at ${formatSpeed(transferPlan.arrival.periapsisSpeedMPerS)}`} />}
+            {meetingPlan && <Fact label="Lowest altitude on the way" value={formatLength(meetingPlan.rendezvous.lowestAltitudeM)} testId="plan-lowest" />}
+            {plan.insertion && <Fact label={meetingPlan ? 'Arrival burn' : 'Insertion burn'} value={formatSpeed(plan.insertion.deltaVMPerS)} testId="plan-insertion" />}
+            {plan.corrections.length > 0 && <Fact label={plan.corrections.length === 1 ? 'Course correction' : 'Course corrections'} testId="plan-corrections" value={plan.corrections.map((c) => formatSpeed(c.deltaVMPerS)).join(' + ')} />}
+            <Fact label={plan.corrections.length > 0 ? 'Total delta-v as designed' : 'Total delta-v'} value={`${formatSpeed(plan.totals.deltaVMPerS)} of ${formatSpeed(plan.totals.deltaVAvailableMPerS)}`}
               tone={plan.totals.feasible ? undefined : 'danger'} testId="plan-total" />
             <Fact label="Propellant" value={`${formatMass(plan.totals.propellantRequiredKg)} of ${formatMass(plan.totals.propellantAvailableKg)}`} tone={plan.totals.feasible ? undefined : 'danger'} />
-            {plan.predictedOrbit && (
+            {meetingPlan && <Fact label="Arrives" value={`${formatLength(meetingPlan.rendezvous.distanceM)} ${meetingPlan.rendezvous.side === 'ahead' ? 'ahead of it' : 'behind it'}`} testId="plan-stay" />}
+            {meetingPlan && <Fact label="Distance over the next revolution" testId="plan-hold"
+              value={formatLength(meetingPlan.rendezvous.holdMinM) === formatLength(meetingPlan.rendezvous.holdMaxM) ? formatLength(meetingPlan.rendezvous.holdMaxM)
+                : `${formatLength(meetingPlan.rendezvous.holdMinM)} to ${formatLength(meetingPlan.rendezvous.holdMaxM)}`} />}
+            {transferPlan && plan.predictedOrbit && (
               <Fact label="Predicted orbit" testId="plan-orbit"
                 value={plan.predictedOrbit.bound ? `${formatLength(plan.predictedOrbit.minAltitudeM)} to ${formatLength(plan.predictedOrbit.maxAltitudeM)}` : 'not captured'}
                 tone={plan.predictedOrbit.bound ? undefined : 'danger'} />
             )}
-            <Fact label="Two-body estimate" tone="muted"
-              value={`${formatSpeed(plan.patchedConic.hohmannDepartureDeltaVMPerS)}, ${formatSpan(plan.patchedConic.hohmannTransferTimeS)}`} />
+            <Fact label="Two-body estimate" tone="muted" testId="plan-estimate"
+              value={plan.patchedConic.hohmannDepartureDeltaVMPerS !== null
+                ? `${formatSpeed(plan.patchedConic.hohmannDepartureDeltaVMPerS)}, ${formatSpan(plan.patchedConic.hohmannTransferTimeS)}`
+                : [plan.patchedConic.departureDeltaVMPerS, plan.patchedConic.insertionDeltaVMPerS].filter((x) => x !== null).map((x) => formatSpeed(x)).join(' + ')} />
           </Facts>
           <p style={{ ...noteTextStyle, fontSize: 10.5, marginTop: 5 }}>
-            Designed by flying {plan.model.trialFlights} trial trajectories on a copy of this universe ({plan.model.bodiesInFinalFlight} gravitating bodies,
-            {plan.model.burnModel} burns); periapsis found to {formatLength(plan.model.periapsisResidualM)}. The two-body estimate (Hohmann ellipse, destination
-            massless) is shown for comparison only.
+            Designed by flying {plan.model.trialFlights} trial trajectories on a copy of this universe ({plan.model.bodiesInFinalFlight} gravitating
+            bodies, {plan.model.burnModel} burns); {meetingPlan ? 'arrival point met' : 'periapsis found'} to {formatResidual(plan.kind === 'rendezvous' ? plan.model.aimPointMissM : plan.model.periapsisResidualM)}. The two-body estimate ({plan.kind === 'satellite'
+              ? 'Hohmann ellipse, destination massless' : plan.kind === 'return' ? 'a hyperbola away from the satellite, then an ellipse down' : `one arc about ${meetingPlan ? 'the body both orbit' : 'the primary'}, one burn at each end`}) is shown for comparison only.
           </p>
+          {plan.kind === 'return' && plan.departure.epochS - plan.designedAtS > 86400 && nowS < plan.departure.ignitionS && (
+            <p data-testid="plan-wait" style={{ ...noteTextStyle, marginTop: 5 }}>
+              It waits until leaving costs least: {bodyName(plan.originBodyId)} moves on while the plane of this orbit keeps its direction, so the way to {bodyName(plan.destinationBodyId)} does not always lie in it.
+            </p>
+          )}
           {mission.planStale && mission.committed && <p role="status" style={{ ...noteTextStyle, color: theme.warn }}>The universe changed after this plan was made: it no longer predicts this flight.</p>}
         </div>
       )}
@@ -161,6 +219,23 @@ const MissionCard: React.FC<{
       )}
       {mission.status === 'completed' && <p data-testid="mission-outcome" role="status" style={{ ...noteTextStyle, color: theme.ok }}>These conditions hold in the simulated state, not only in the plan.</p>}
 
+      {coasting && (
+        <div data-testid="mission-course" style={{ borderTop: `1px solid ${theme.border}`, paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, lineHeight: 1.45 }}>
+          {course === null ? <span style={{ color: theme.textMuted }}>The flight can be compared with its aim point and corrected on the way. The earlier, the cheaper.</span>
+            : course.scheduled ? <span role="status">A correction of {formatSpeed(course.deltaVMPerS)} is scheduled for {calendar?.date(course.epochS) ?? formatCountdown(course.epochS, nowS)}.</span>
+              : <span role="status">
+                  Left alone, the spacecraft passes {formatLength(course.missDistanceM)} from its aim point. {course.needed
+                    ? `${formatSpeed(course.deltaVMPerS)} would correct that, with ${formatMass(course.propellantKg)} of propellant.` : 'It is on course and needs no correction.'}
+                </span>}
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <button type="button" style={btnStyle} disabled={disabled || halted || busy !== null} onClick={() => void correct(false)}>{busy === 'course' ? 'Checking…' : course ? 'Check again' : 'Check the course'}</button>
+            {course?.needed && !course.scheduled && (
+              <button type="button" style={primaryBtnStyle} disabled={disabled || halted || busy !== null} onClick={() => void correct(true)}>{busy === 'correct' ? 'Scheduling…' : 'Schedule the correction'}</button>
+            )}
+          </div>
+        </div>
+      )}
+
       <ErrorText>{error}</ErrorText>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         {mission.status === 'planned' && !mission.committed && (
@@ -171,6 +246,9 @@ const MissionCard: React.FC<{
         )}
         {mission.committed && !over && !playing && (
           <button type="button" style={primaryBtnStyle} disabled={disabled || halted} onClick={onPlay}>Run the simulation</button>
+        )}
+        {next && !playing && (
+          <button type="button" style={btnStyle} disabled={disabled || halted || busy !== null} onClick={() => onRunTo!(next.timeS, next.label)}>Advance to {next.shortLabel}</button>
         )}
         {mission.committed && !over && (
           <button type="button" style={btnStyle} disabled={disabled || busy !== null} onClick={() => void act('abort', () => api.abortMission(mission.id))}>Abort mission</button>
@@ -183,15 +261,16 @@ const MissionCard: React.FC<{
 };
 
 /** Missions: a spacecraft, a destination and an objective; a designed transfer; and what actually happened. */
-export const MissionPanel: React.FC<MissionPanelProps> = ({ api, bodies, nowS, selectedBodyId, bodyName, disabled, halted, onPlay, playing }) => {
+export const MissionPanel: React.FC<MissionPanelProps> = ({ api, bodies, nowS, selectedBodyId, bodyName, disabled, halted, onPlay, playing, onOpenWindows, calendar, onRunTo }) => {
   const busyCraft = useMemo(() => new Set(api.missions.filter((m) => OPEN.includes(m.status)).map((m) => m.spacecraftId)), [api.missions]);
   const freeCraft = api.spacecraft.filter((c) => !busyCraft.has(c.id));
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [craftId, setCraftId] = useState('');
   const [destinationId, setDestinationId] = useState('');
-  const [type, setType] = useState<'orbit' | 'flyby'>('orbit');
-  const [periapsisKm, setPeriapsisKm] = useState('100');
+  const [chosenType, setType] = useState<'orbit' | 'flyby' | 'rendezvous'>('orbit');
+  const [distance, setDistance] = useState('1000');
+  const [typedPeriapsisKm, setPeriapsisKm] = useState<string | null>(null);
   const [apoapsisKm, setApoapsisKm] = useState('');
   const [direction, setDirection] = useState<'prograde' | 'retrograde'>('prograde');
   const [toleranceKm, setToleranceKm] = useState('50');
@@ -200,19 +279,28 @@ export const MissionPanel: React.FC<MissionPanelProps> = ({ api, bodies, nowS, s
 
   const craft = freeCraft.find((c) => c.id === craftId) ?? freeCraft.find((c) => c.id === selectedBodyId) ?? freeCraft[0];
   const referenceId = craft?.spacecraft?.orbit?.referenceBodyId;
-  const destinations = bodies.filter((b) => b.kind !== 'spacecraft' && b.id !== referenceId);
-  // the natural destination: a satellite of the body the craft orbits
-  const destination = destinations.find((b) => b.id === destinationId) ?? destinations.find((b) => b.primaryId === referenceId) ?? destinations[0];
+  const others = api.spacecraft.filter((c) => c.id !== craft?.id);
+  const type = chosenType === 'rendezvous' && others.length === 0 ? 'orbit' : chosenType;
+  const destinations = type === 'rendezvous' ? others : bodies.filter((b) => b.kind !== 'spacecraft' && b.id !== referenceId);
+  // the natural destination: a satellite of the body the craft orbits, else the body that one orbits; or a spacecraft about the same body
+  const homeId = bodies.find((b) => b.id === referenceId)?.primaryId;
+  const destination = destinations.find((b) => b.id === destinationId)
+    ?? destinations.find((b) => (type === 'rendezvous' ? b.spacecraft?.orbit?.referenceBodyId : b.primaryId) === referenceId)
+    ?? (type === 'rendezvous' ? undefined : destinations.find((b) => b.id === homeId)) ?? destinations[0];
+  // 100 km is a usual orbit about a moon, but would be inside Earth's air
+  const periapsisKm = typedPeriapsisKm ?? (homeId !== undefined && destination?.id === homeId ? '400' : '100');
   const rp = parseNumber(periapsisKm), ra = apoapsisKm.trim() === '' ? undefined : parseNumber(apoapsisKm), tol = parseNumber(toleranceKm);
-  const valid = craft !== undefined && destination !== undefined && rp !== null && rp > 0 && ra !== null && (ra === undefined || ra >= rp) && tol !== null && tol > 0;
+  const keep = parseNumber(distance);
+  const valid = craft !== undefined && destination !== undefined && (type === 'rendezvous' ? keep !== null && keep >= 50 && keep <= 1e5 : rp !== null && rp > 0 && ra !== null && (ra === undefined || ra >= rp) && tol !== null && tol > 0);
 
   const create = async () => {
-    if (!valid || busy) return;
+    if (!valid || busy || rp === null || ra === null || tol === null || keep === null) return;
     setBusy(true);
     setError(null);
     const result = await api.createMission({
       name: name.trim() || `${craft.name} to ${destination.name}`, spacecraftId: craft.id, destinationBodyId: destination.id,
-      objective: { type, periapsisAltitudeM: rp * 1000, ...(type === 'orbit' && ra !== undefined ? { apoapsisAltitudeM: ra * 1000 } : {}), direction, toleranceM: tol * 1000 },
+      objective: type === 'rendezvous' ? { type, distanceM: keep }
+        : { type, periapsisAltitudeM: rp * 1000, ...(type === 'orbit' && ra !== undefined ? { apoapsisAltitudeM: ra * 1000 } : {}), direction, toleranceM: tol * 1000 },
     });
     setBusy(false);
     if (result.ok) {
@@ -226,14 +314,14 @@ export const MissionPanel: React.FC<MissionPanelProps> = ({ api, bodies, nowS, s
       <h3 id="missions-heading" style={sectionTitleStyle}>Missions</h3>
       {api.missions.length === 0 && !open && (
         <p style={noteTextStyle}>
-          A mission takes a spacecraft to another body. The transfer is designed on a copy of this universe; the simulation then flies it, and
+          A mission takes a spacecraft to another body, or to another spacecraft. The transfer is designed on a copy of this universe; the simulation then flies it, and
           the result is judged on what actually happens.
         </p>
       )}
       {api.missions.length > 0 && (
         <ul aria-label="Missions" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
           {[...api.missions].reverse().map((m) => (
-            <MissionCard key={m.id} mission={m} api={api} nowS={nowS} bodyName={bodyName} disabled={disabled || api.planning} halted={halted} onPlay={onPlay} playing={playing} />
+            <MissionCard key={m.id} mission={m} api={api} nowS={nowS} bodyName={bodyName} disabled={disabled || api.planning} halted={halted} onPlay={onPlay} playing={playing} calendar={calendar} onRunTo={onRunTo} />
           ))}
         </ul>
       )}
@@ -243,6 +331,11 @@ export const MissionPanel: React.FC<MissionPanelProps> = ({ api, bodies, nowS, s
           the thin ring is the spacecraft&apos;s present orbit. Lines are drawn relative to the body the spacecraft orbits.
         </p>
       )}
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, borderRadius: 8, border: `1px solid ${theme.border}` }}>
+        <span style={{ fontSize: 12, lineHeight: 1.45 }}>Between planets, or between the moons of one planet, the time of departure decides what a flight costs.</span>
+        <div><button type="button" style={btnStyle} onClick={() => onOpenWindows()}>Find launch windows…</button></div>
+      </div>
 
       {!open ? (
         <button key={api.missions.length === 0 && api.spacecraft.length > 0 ? 'first' : 'more'} type="button" style={api.missions.length === 0 && api.spacecraft.length > 0 ? primaryBtnStyle : btnStyle} disabled={disabled || freeCraft.length === 0 || destinations.length === 0}
@@ -255,17 +348,20 @@ export const MissionPanel: React.FC<MissionPanelProps> = ({ api, bodies, nowS, s
           style={{ display: 'flex', flexDirection: 'column', gap: 9, padding: 10, borderRadius: 8, background: theme.tint, border: `1px solid ${theme.border}` }}>
           <div style={grid2}>
             <SelectField id="msn-craft" label="Spacecraft" value={craft?.id ?? ''} onChange={setCraftId} options={freeCraft.map((c) => ({ value: c.id, label: c.name }))} />
-            <SelectField id="msn-destination" label="Destination" value={destination?.id ?? ''} onChange={setDestinationId} options={destinations.map((b) => ({ value: b.id, label: b.name }))} />
-            <SelectField id="msn-type" label="Objective" value={type} onChange={(x) => setType(x as 'orbit' | 'flyby')}
-              options={[{ value: 'orbit', label: 'Enter orbit' }, { value: 'flyby', label: 'Fly by' }]} />
-            <SelectField id="msn-direction" label="Direction" value={direction} onChange={(x) => setDirection(x as 'prograde' | 'retrograde')}
+            <SelectField id="msn-type" label="Objective" value={type} onChange={(x) => setType(x as typeof type)}
+              options={[{ value: 'orbit', label: 'Enter orbit' }, { value: 'flyby', label: 'Fly by' }, ...(others.length > 0 ? [{ value: 'rendezvous', label: 'Meet a spacecraft' }] : [])]} />
+            <SelectField id="msn-destination" label={type === 'rendezvous' ? 'Meet' : 'Destination'} value={destination?.id ?? ''} onChange={setDestinationId} options={destinations.map((b) => ({ value: b.id, label: b.name }))} />
+            {type === 'rendezvous' && <NumberField id="msn-distance" label="Distance to keep" unit="m" value={distance} onChange={setDistance} invalid={keep === null || keep < 50 || keep > 1e5} hint="50 m to 100 km" />}
+            {type !== 'rendezvous' && <><SelectField id="msn-direction" label="Direction" value={direction} onChange={(x) => setDirection(x as 'prograde' | 'retrograde')}
               options={[{ value: 'prograde', label: 'Prograde' }, { value: 'retrograde', label: 'Retrograde' }]} />
             <NumberField id="msn-periapsis" label={type === 'flyby' ? 'Closest approach' : 'Periapsis altitude'} unit="km" value={periapsisKm} onChange={setPeriapsisKm} invalid={rp === null || rp <= 0} />
             {type === 'orbit' && <NumberField id="msn-apoapsis" label="Apoapsis altitude" unit="km" value={apoapsisKm} onChange={setApoapsisKm} invalid={ra === null || (ra !== undefined && rp !== null && ra < rp)} hint="empty = circular" />}
-            <NumberField id="msn-tolerance" label="Tolerance" unit="km" value={toleranceKm} onChange={setToleranceKm} invalid={tol === null || tol <= 0} hint="how close counts as success" />
+            <NumberField id="msn-tolerance" label="Tolerance" unit="km" value={toleranceKm} onChange={setToleranceKm} invalid={tol === null || tol <= 0} hint="how close counts as success" /></>}
           </div>
           <p style={{ ...noteTextStyle, fontSize: 10.5 }}>
-            Supported: from a near-circular orbit about a body to one of that body&apos;s satellites (Earth to the Moon). Anything else is reported as unsupported, not approximated.
+            {type === 'rendezvous' ? `Both must orbit the same body. ${craft?.name ?? 'The spacecraft'} arrives on the target's own path, on the side it comes from, matches its speed, and must still be there one revolution later, within a fifth of the distance.`
+              : <>From a near-circular orbit about a body, a mission can go to one of its satellites (Earth to the Moon), back from a satellite to the body it circles (the Moon to Earth), or to
+            a body that circles the same primary (Earth to Mars, Io to Europa). Anything else is reported as unsupported, not approximated.</>}
           </p>
           <ErrorText>{error}</ErrorText>
           <div style={{ display: 'flex', gap: 6 }}>

@@ -167,11 +167,25 @@ class TrajectoryOut(BaseModel):
     destinationM: list[list[float]]
 
 
+class PerformanceOut(BaseModel):
+    """What a propulsion system can do at the start, by the rocket equation. Null where there is no such number (no engine)."""
+
+    deltaVMPerS: float
+    massFlowKgPerS: float
+    burnTimeS: Optional[float] = None  # full thrust until the tanks are empty
+    accelerationMPerS2: float  # at full mass
+    thrustToWeight: float  # against the local gravity of the reference body at the start
+    propellantForRequiredKg: Optional[float] = None  # what the same dry mass needs for `requiredDeltaVMPerS`
+
+
 class OrbitPreviewOut(BaseModel):
     positionM: V3
     velocityMPerS: V3
     orbit: OrbitOut
     warnings: list[str]
+    relativePositionM: V3  # about `orbit.referenceBodyId`: the same placement as a state vector
+    relativeVelocityMPerS: V3
+    performance: Optional[PerformanceOut] = None
 
 
 class ManeuverPreviewOut(BaseModel):
@@ -183,6 +197,75 @@ class ManeuverPreviewOut(BaseModel):
     feasible: bool
     before: OrbitOut
     after: OrbitOut
+
+
+class OrbitChangeBurnOut(BaseModel):
+    epochS: float
+    startS: float
+    endS: float
+    progradeMPerS: float
+    normalMPerS: float
+    radialMPerS: float
+    deltaVMPerS: float
+    propellantKg: float
+    feasible: bool
+    label: str
+    after: OrbitOut  # the orbit this burn leaves, flown on a copy of the universe
+
+
+class OrbitChangeOut(BaseModel):
+    """The burns that reach a requested orbit, and the orbit they give (a prediction flown on a copy of the universe)."""
+
+    referenceBodyId: str
+    mode: Literal["impulsive", "finite"]
+    before: OrbitOut
+    after: OrbitOut
+    burns: list[OrbitChangeBurnOut]
+    totalDeltaVMPerS: float
+    propellantKg: float
+    availableDeltaVMPerS: float
+    durationS: float  # from now to the last cutoff
+    feasible: bool
+    scheduled: bool
+    maneuverIds: list[str]
+
+
+class TransferWindowsOut(BaseModel):
+    """A launch-window survey. Tables are rows by flight time, columns by departure; null where no transfer is defined."""
+
+    originBodyId: str
+    destinationBodyId: str
+    primaryBodyId: str
+    analysedAtS: float
+    capture: Literal["circular", "elliptical", "none"]
+    parkingRadiusM: float
+    periapsisRadiusM: float
+    apoapsisRadiusM: Optional[float] = None
+    synodicPeriodS: Optional[float] = None  # null for equal periods
+    hohmannFlightTimeS: float
+    departuresS: list[float]
+    flightTimesS: list[float]
+    c3M2PerS2: list[list[Optional[float]]]
+    arrivalExcessSpeedMPerS: list[list[Optional[float]]]
+    departureDeltaVMPerS: list[list[Optional[float]]]
+    insertionDeltaVMPerS: list[list[Optional[float]]]
+    totalDeltaVMPerS: list[list[Optional[float]]]
+    parkingInclinationDeg: list[list[Optional[float]]]  # the least inclined parking orbit that contains the departure direction
+    parkingRaanDeg: list[list[Optional[float]]]
+    opportunities: list[dict]
+    model: dict
+
+
+class MissionCorrectionOut(BaseModel):
+    needed: bool
+    deltaVMPerS: float
+    propellantKg: float
+    epochS: float
+    missDistanceM: float  # how far from the aim point the present course passes
+    toArrivalS: float
+    scheduled: bool
+    message: str
+    mission: MissionOut
 
 
 class SpacecraftCreated(BaseModel):

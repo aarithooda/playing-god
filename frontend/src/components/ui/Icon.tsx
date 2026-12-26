@@ -5,7 +5,7 @@ import React from 'react';
 export type IconName =
   | 'play' | 'pause' | 'step' | 'reset' | 'axes' | 'grid' | 'paths' | 'fit' | 'focus' | 'create' | 'universes'
   | 'orbitlab' | 'events' | 'history' | 'diagnostics' | 'close' | 'sound' | 'soundOff' | 'light' | 'chevron' | 'trash'
-  | 'guides' | 'belt' | 'sun' | 'moon' | 'mission';
+  | 'guides' | 'belt' | 'sun' | 'moon' | 'mission' | 'advance';
 
 const PATHS: Record<IconName, React.ReactNode> = {
   play: <path d="M7 4.8v10.4a.6.6 0 0 0 .9.5l8.3-5.2a.6.6 0 0 0 0-1L7.9 4.3a.6.6 0 0 0-.9.5Z" fill="currentColor" stroke="none" />,
@@ -33,6 +33,7 @@ const PATHS: Record<IconName, React.ReactNode> = {
   sun: <><circle cx="10" cy="10" r="3.4" /><path d="M10 2.6v2M10 15.4v2M2.6 10h2M15.4 10h2M4.8 4.8l1.4 1.4M13.8 13.8l1.4 1.4M4.8 15.2l1.4-1.4M13.8 6.2l1.4-1.4" /></>,
   moon: <path d="M15.8 11.6A6.4 6.4 0 0 1 8.4 4.2a6.4 6.4 0 1 0 7.4 7.4Z" />,
   mission: <><circle cx="5.2" cy="14.8" r="2.3" /><path d="M7.6 12.6c1.2-4.4 3.6-6.8 6.6-7.6" strokeDasharray="2 2.1" /><path d="M15.4 2.6l2 2-2 2-2-2z" fill="currentColor" stroke="none" /></>,
+  advance: <><path d="M3.6 5.6v8.8a.5.5 0 0 0 .8.4l5.4-4.4a.5.5 0 0 0 0-.8L4.4 5.2a.5.5 0 0 0-.8.4Z" fill="currentColor" stroke="none" /><path d="M12.4 10h.1" /><circle cx="16" cy="10" r="1.9" /></>,
   trash: <><path d="M4.5 6h11M8 6V4.5h4V6M6 6l.7 9.5h6.6L14 6" /></>,
 };
 

@@ -25,20 +25,25 @@ from typing import Optional
 from backend.collisions import SPACECRAFT_NAME_PREFIX, add_named_particle, contact_time_estimate, select_ias15
 from backend.models import MAX_BODIES, Body, Position3
 from backend.spaceflight import missions as mission_rules
-from backend.spaceflight import orbits
+from backend.spaceflight import assist, interplanetary, orbits, rendezvous, windows
 from backend.spaceflight.craft import Halt, Maneuver, Mission, Spacecraft
 from backend.spaceflight.dynamics import (ActiveBurn, Hierarchy, build_hierarchy, burn_vector, burn_window, gravitators, plan_impulse,
                                           relative_state)
-from backend.spaceflight.planner import TransferRequest, design_transfer
+from backend.spaceflight.interplanetary import design as design_transfer
+from backend.spaceflight.planner import TransferRequest
 from backend.spaceflight.propulsion import delta_v_capacity, exhaust_velocity, mass_flow
-from backend.spaceflight.requests import ManeuverCreate, MissionCreate, MissionPlanRequest, OrbitSpec, SpacecraftCreate, SpacecraftUpdate
-from backend.spaceflight.schemas import (V3, ContactEvent, HaltOut, ManeuverEvent, ManeuverOut, ManeuverPreviewOut, MissionOut, OrbitOut,
-                                         OrbitPreviewOut, SpaceflightOut, SpacecraftOut, TrajectoryOut)
+from backend.spaceflight.propulsion import performance as propulsion_performance
+from backend.spaceflight.requests import (ManeuverCreate, MissionCorrectionRequest, MissionCreate, MissionPlanRequest, OrbitChangeRequest, OrbitSpec,
+                                          PropulsionSpec, SpacecraftCreate, SpacecraftUpdate, StateSpec, TransferWindowRequest)
+from backend.spaceflight.schemas import (V3, ContactEvent, HaltOut, ManeuverEvent, ManeuverOut, ManeuverPreviewOut, MissionCorrectionOut, MissionOut,
+                                         OrbitChangeBurnOut, OrbitChangeOut, OrbitOut, OrbitPreviewOut, PerformanceOut, SpaceflightOut, SpacecraftOut, TrajectoryOut,
+                                         TransferWindowsOut)
 
 MAX_SPACECRAFT = 32
 MAX_PENDING_MANEUVERS = 64
 MAX_MISSIONS = 16
 MAX_MANEUVER_RECORDS = 256  # executed / failed nodes kept for inspection
+NEGLIGIBLE_CRAFT_MASS = 1.0e-12  # of the heaviest body: another spacecraft below this is left out of a design
 TOUCHING_REL = 4.0e-9  # centre distance within this fraction of the contact distance counts as touching (contact refinement: 1e-9)
 
 
@@ -127,6 +132,21 @@ class SpaceflightMixin:
         if body_id not in self._meta or body_id in self._flight.craft:
             raise self._flight_refuse(f"{what} {body_id} is not a body of this universe", "body_not_found", 404)
         return self._particle(body_id)
+
+    def _flight_design_copy(self, craft_id: Optional[str] = None, keep: Optional[str] = None):
+        """A copy of the simulation to design on. Other spacecraft are left out (but `keep`): their pull is nothing next to a planet's, and a
+        neighbour in the same parking orbit would make the integrator crawl through every close pass of a flight of months."""
+        from backend.simulation import _copy_sim  # local: simulation imports this module
+
+        sim = _copy_sim(self._sim)
+        negligible = NEGLIGIBLE_CRAFT_MASS * max(p.m for p in sim.particles)
+        others = [i for i in self._flight.craft if i not in (craft_id, keep)]
+        gone = [k for k, p in enumerate(sim.particles) if p.name in others and p.m < negligible]
+        for k in reversed(gone):
+            sim.remove(k)
+        if gone:
+            select_ias15(sim)
+        return sim
 
     def _flight_event_id(self, prefix: str) -> str:
         self._event_seq += 1
@@ -260,15 +280,41 @@ class SpaceflightMixin:
         finally:
             self._lock.release()
 
-    def preview_orbit(self, spec: OrbitSpec, mass_kg: float, radius_m: float) -> OrbitPreviewOut:
-        """What an orbit request would give, without creating anything."""
+    def _flight_placement(self, orbit: Optional[OrbitSpec], state: Optional[StateSpec], mass_kg: float, radius_m: float) -> tuple[tuple, tuple, list[str]]:
+        """(absolute position, absolute velocity, warnings) of a requested orbit or state vector."""
+        if orbit is not None:
+            return self._flight_orbit_state(orbit, mass_kg, radius_m)
+        position = (state.positionM.x, state.positionM.y, state.positionM.z)
+        velocity = (state.velocityMPerS.x, state.velocityMPerS.y, state.velocityMPerS.z)
+        if state.relativeToBodyId is not None:
+            ref = self._flight_body_particle(state.relativeToBodyId, "the reference body")
+            position = (ref.x + position[0], ref.y + position[1], ref.z + position[2])
+            velocity = (ref.vx + velocity[0], ref.vy + velocity[1], ref.vz + velocity[2])
+        self._require_free(Position3(x=position[0], y=position[1], z=position[2]), radius_m, ignore_id=None)
+        return position, velocity, []
+
+    def preview_orbit(self, spec: Optional[OrbitSpec], mass_kg: float, radius_m: float, *, state: Optional[StateSpec] = None,
+                      propulsion: Optional[PropulsionSpec] = None, required_delta_v: Optional[float] = None) -> OrbitPreviewOut:
+        """What a placement (an orbit or a state vector) would give and what the propulsion could do, without creating anything."""
+        mass = mass_kg if propulsion is None else propulsion.dryMassKg + propulsion.propellantKg
         with self._flight_reading():
-            position, velocity, warnings = self._flight_orbit_state(spec, mass_kg, radius_m)
+            position, velocity, warnings = self._flight_placement(spec, state, mass, radius_m)
             hierarchy = self._flight_hierarchy()
-            ref = hierarchy.by_id(spec.centralBodyId)
-            orbit = orbit_about(position, velocity, mass_kg, ref, hierarchy, self._sim.G, self._flight_names())
-            return OrbitPreviewOut(positionM=V3(x=position[0], y=position[1], z=position[2]),
-                                   velocityMPerS=V3(x=velocity[0], y=velocity[1], z=velocity[2]), orbit=orbit, warnings=warnings)
+            ref = hierarchy.by_id(spec.centralBodyId) if spec is not None else hierarchy.reference_for(position)
+            if ref is None:
+                raise self._flight_refuse("there is no body to describe an orbit about", "orbit_invalid", 422)
+            orbit = orbit_about(position, velocity, mass, ref, hierarchy, self._sim.G, self._flight_names())
+        if state is not None and orbit.regime in ("suborbital", "escape"):
+            warnings = ["periapsis_below_surface" if orbit.regime == "suborbital" else "escape_trajectory"]
+        performance = None
+        if propulsion is not None:
+            p = propulsion
+            performance = PerformanceOut(**propulsion_performance(p.dryMassKg, p.propellantKg, p.thrustN, p.ispS,
+                                                                  orbit.gravitationalParameterM3PerS2 / orbit.radiusM ** 2, required_delta_v))
+        r, v = orbits.sub(position, ref.position), orbits.sub(velocity, ref.velocity)
+        return OrbitPreviewOut(positionM=V3(x=position[0], y=position[1], z=position[2]), velocityMPerS=V3(x=velocity[0], y=velocity[1], z=velocity[2]),
+                               orbit=orbit, warnings=warnings, relativePositionM=V3(x=r[0], y=r[1], z=r[2]),
+                               relativeVelocityMPerS=V3(x=v[0], y=v[1], z=v[2]), performance=performance)
 
     # ------------------------------------------------------------------------------------------------------------------
     # spacecraft CRUD
@@ -280,19 +326,8 @@ class SpaceflightMixin:
             if len(self._flight.craft) >= MAX_SPACECRAFT:
                 raise self._flight_refuse(f"spacecraft limit reached ({MAX_SPACECRAFT})", "spacecraft_limit")
             mass = data.dryMassKg + data.propellantKg
-            warnings: list[str] = []
-            home = None
-            if data.orbit is not None:
-                position, velocity, warnings = self._flight_orbit_state(data.orbit, mass, data.radiusM)
-                home = data.orbit.centralBodyId
-            else:
-                position = (data.state.positionM.x, data.state.positionM.y, data.state.positionM.z)
-                velocity = (data.state.velocityMPerS.x, data.state.velocityMPerS.y, data.state.velocityMPerS.z)
-                if data.state.relativeToBodyId is not None:
-                    ref = self._flight_body_particle(data.state.relativeToBodyId, "the reference body")
-                    position = (ref.x + position[0], ref.y + position[1], ref.z + position[2])
-                    velocity = (ref.vx + velocity[0], ref.vy + velocity[1], ref.vz + velocity[2])
-                    home = data.state.relativeToBodyId
+            position, velocity, warnings = self._flight_placement(data.orbit, data.state, mass, data.radiusM)
+            home = data.orbit.centralBodyId if data.orbit is not None else data.state.relativeToBodyId
             self._require_free(Position3(x=position[0], y=position[1], z=position[2]), data.radiusM, ignore_id=None)
             body_id = f"{SPACECRAFT_NAME_PREFIX}{uuid.uuid4().hex[:12]}"
             while body_id in self._meta:
@@ -523,6 +558,75 @@ class SpaceflightMixin:
                 feasible=impulse.shortfall <= node.dv_magnitude * mission_rules.SHORTFALL_REL,
                 before=orbit_about(r, v, craft.mass_kg, still, frame, g, names),
                 after=orbit_about(r, after_v, craft.mass_kg - impulse.propellant_used_kg, still, frame, g, names))
+
+    def change_orbit(self, craft_id: str, request: OrbitChangeRequest, guard=None) -> OrbitChangeOut:
+        """The burns that reach a requested orbit (assist.py), designed on a copy without the lock; with `execute` they are scheduled, all or none."""
+        if not self._plan_slot.acquire(blocking=False):
+            raise self._flight_refuse("a transfer is already being designed in this universe; wait for it to finish", "plan_in_progress")
+        try:
+            return self._flight_change_orbit(craft_id, request, guard)
+        finally:
+            self._plan_slot.release()
+
+    def _flight_change_orbit(self, craft_id: str, request: OrbitChangeRequest, guard) -> OrbitChangeOut:
+        with self._guard():
+            if guard is not None:
+                guard()
+            if self._flight.halt is not None:
+                raise self._flight_refuse(self._flight_halt_out().message, "simulation_halted")
+            craft = self._flight_craft(craft_id)
+            if self._flight.pending_maneuvers(craft_id):
+                raise self._flight_refuse("the spacecraft has pending manoeuvre nodes: remove them (or let them execute) first", "maneuver_conflict")
+            if request.planeOfBodyId is not None and (request.planeOfBodyId not in self._meta or request.planeOfBodyId == craft_id):
+                raise self._flight_refuse(f"{request.planeOfBodyId} is not another body of this universe", "body_not_found", 404)
+            sim, craft_ids, names, hierarchy = self._flight_design_copy(craft_id, keep=request.planeOfBodyId), set(self._flight.craft), self._flight_names(), self._flight_hierarchy()
+            stamp, t0 = (self._flight.physics_epoch, craft), self._sim.t
+        goal = assist.Goal(kind=request.goal, at=request.at, altitude_m=request.altitudeM, apoapsis_altitude_m=request.apoapsisAltitudeM,
+                           plane_of_id=request.planeOfBodyId, inclination_deg=request.inclinationDeg, excess_speed=request.excessSpeedMPerS,
+                           mode=request.mode)
+        try:
+            found = assist.design(sim, craft_id, craft, craft_ids, goal, time_budget_s=self.plan_time_limit_s, names=names)
+        except assist.AssistError as exc:
+            raise self._flight_refuse(str(exc), "orbit_change_unavailable", 422) from exc
+        except assist.PlannerTimeout as exc:
+            raise self._flight_refuse("the orbit change took too long to compute", "orbit_change_unavailable") from exc
+        ref = replace(hierarchy.by_id(found.reference_id), position=(0.0, 0.0, 0.0), velocity=(0.0, 0.0, 0.0))
+        still = Hierarchy((ref,), {ref.id: None}, {ref.id: hierarchy.soi.get(ref.id, math.inf)})
+
+        def orbit(state: tuple, mass: float) -> OrbitOut:
+            return orbit_about(state[0], state[1], mass, ref, still, sim.G, names)
+
+        capacity = delta_v_capacity(craft.dry_mass_kg, craft.propellant_kg, craft.isp_s)
+        ids: list[str] = []
+        if request.execute:
+            if not found.feasible:
+                raise self._flight_refuse(f"this orbit change needs {found.delta_v:.1f} m/s; the propellant on board gives {capacity:.1f} m/s",
+                                          "insufficient_propellant")
+            with self._mutation(guard):
+                if (self._flight.physics_epoch, self._flight.craft.get(craft_id)) != stamp or self._sim.t > found.burns[0].start_s:
+                    raise self._flight_refuse("the simulation moved on while the burns were being designed; pause it and try again", "plan_outdated")
+                before = self._flight.copy()
+                try:
+                    if len(self._flight.pending_maneuvers()) + len(found.burns) > MAX_PENDING_MANEUVERS:
+                        raise self._flight_refuse(f"too many pending manoeuvre nodes ({MAX_PENDING_MANEUVERS})", "maneuver_limit")
+                    for b in found.burns:
+                        node = Maneuver(id=self._flight.next_id("mnv"), craft_id=craft_id, epoch_s=b.epoch_s, mode=request.mode, frame="vnb",
+                                        reference_body_id=ref.id, dv=b.components, label=b.label, start_s=b.start_s, end_s=b.end_s)
+                        self._flight.put(node)
+                        ids.append(node.id)
+                    self._flight_reschedule(craft_id)
+                except SpaceflightError:
+                    self._flight = before
+                    raise
+                self._flight.physics_epoch += 1
+                self._flight_trim()
+        return OrbitChangeOut(
+            referenceBodyId=ref.id, mode=request.mode, before=orbit(found.before, craft.mass_kg), after=orbit(found.burns[-1].state, found.burns[-1].mass_kg),
+            burns=[OrbitChangeBurnOut(epochS=b.epoch_s, startS=b.start_s, endS=b.end_s, progradeMPerS=b.components[0], normalMPerS=b.components[1],
+                                      radialMPerS=b.components[2], deltaVMPerS=orbits.norm(b.components), propellantKg=b.propellant_kg, feasible=b.feasible,
+                                      label=b.label, after=orbit(b.state, b.mass_kg)) for b in found.burns],
+            totalDeltaVMPerS=found.delta_v, propellantKg=found.propellant_kg, availableDeltaVMPerS=capacity, durationS=found.burns[-1].end_s - t0,
+            feasible=found.feasible, scheduled=bool(ids), maneuverIds=ids)
 
     def delete_maneuver(self, maneuver_id: str, guard=None) -> None:
         with self._mutation(guard):
@@ -904,9 +1008,15 @@ class SpaceflightMixin:
         for mission in list(book.missions.values()):
             p = by_id.get(mission.craft_id) if mission.craft_id in self._meta else None
             state = None if p is None else ((p.x, p.y, p.z), (p.vx, p.vy, p.vz))
-            updated = mission_rules.evaluate(mission, book, self._sim.t, hierarchy, state, self._sim.G, names)
+            q = by_id.get(mission.destination_body_id) if mission.objective["type"] == "rendezvous" else None
+            updated = mission_rules.evaluate(mission, book, self._sim.t, hierarchy, state, self._sim.G, names, None if q is None else (q.x, q.y, q.z))
             if updated is not mission:
                 book.put(updated)
+                if updated.status == "failed":  # nothing is left to observe (burns stay in the list, for the user to keep or remove)
+                    for i in mission.maneuver_ids:
+                        node = book.maneuvers.get(i)
+                        if node is not None and node.status == "planned" and node.is_observation:
+                            del book.maneuvers[i]
 
     def _flight_mission(self, mission_id: str) -> Mission:
         mission = self._flight.missions.get(mission_id)
@@ -924,14 +1034,20 @@ class SpaceflightMixin:
     def create_mission(self, data: MissionCreate, guard=None) -> MissionOut:
         with self._mutation(guard):
             self._flight_craft(data.spacecraftId)
-            self._flight_body_particle(data.destinationBodyId, "the destination")
+            if data.objective.type == "rendezvous":
+                if data.destinationBodyId not in self._meta:
+                    raise self._flight_refuse(f"the target {data.destinationBodyId} does not exist", "body_not_found", 404)
+                if data.destinationBodyId not in self._flight.craft or data.destinationBodyId == data.spacecraftId:
+                    raise self._flight_refuse("a rendezvous needs another spacecraft as its target", "rendezvous_target", 422)
+            else:
+                self._flight_body_particle(data.destinationBodyId, "the destination")
             if len(self._flight.missions) >= MAX_MISSIONS:
                 raise self._flight_refuse(f"mission limit reached ({MAX_MISSIONS}); delete one first", "mission_limit")
             if any(m.craft_id == data.spacecraftId and m.status in ("draft", "planned", "in_progress") for m in self._flight.missions.values()):
                 raise self._flight_refuse("this spacecraft already has an open mission; finish, abort or delete it first", "mission_conflict")
             t = self._sim.t
             mission = Mission(id=self._flight.next_id("msn"), name=data.name, craft_id=data.spacecraftId,
-                              destination_body_id=data.destinationBodyId, objective=data.objective.model_dump(), created_at_s=t, updated_at_s=t)
+                              destination_body_id=data.destinationBodyId, objective=data.objective.record(), created_at_s=t, updated_at_s=t)
             self._flight.put(mission)
             out = self._flight_mission_now(mission.id)
         return out
@@ -956,24 +1072,34 @@ class SpaceflightMixin:
             if mission.status in ("completed", "failed") and mission.committed:
                 raise self._flight_refuse("this mission is over; create a new mission", "mission_over")
             craft = self._flight_craft(mission.craft_id)
-            from backend.simulation import _copy_sim  # local: simulation imports this module
-
-            sim = _copy_sim(self._sim)
+            objective = mission.objective
+            meeting = objective["type"] == "rendezvous"
+            times = (request.transferTimeS, request.earliestDepartureS, request.departureS, request.arrivalS)
+            if (any(x is not None for x in times) if meeting else request.withinS is not None):
+                raise self._flight_refuse("a rendezvous takes withinS and no other time" if meeting else "withinS belongs to a rendezvous", "invalid_request", 422)
+            if meeting and mission.destination_body_id not in self._flight.craft:
+                raise self._flight_refuse("the target spacecraft no longer exists", "rendezvous_target")
+            sim = self._flight_design_copy(mission.craft_id, keep=mission.destination_body_id if meeting else None)
             craft_ids = set(self._flight.craft)
             pending = len(self._flight.pending_maneuvers(mission.craft_id))
-            objective = mission.objective
+            target_pending = sum(not m.is_observation for m in self._flight.pending_maneuvers(mission.destination_body_id)) if meeting else 0
             stamp = (mission_rules.fingerprint(self._flight, self._flight_hierarchy()), craft, mission.plan_revision)
             names = self._flight_names()
             halted = self._flight.halt is not None
         if halted:
             raise self._flight_refuse("the simulation is stopped at a collision", "simulation_halted")
-        transfer = TransferRequest(
-            destination_id=mission.destination_body_id, periapsis_altitude_m=objective["periapsisAltitudeM"],
-            capture="none" if objective["type"] == "flyby" else ("elliptical" if objective.get("apoapsisAltitudeM") else "circular"),
-            apoapsis_altitude_m=objective.get("apoapsisAltitudeM"), direction=objective["direction"], transfer_time_s=request.transferTimeS,
-            burn_mode=request.burnMode, earliest_departure_s=request.earliestDepartureS)
-        result = design_transfer(sim, mission.craft_id, craft, craft_ids, transfer, pending_nodes=pending, time_budget_s=self.plan_time_limit_s,
-                                 names=names)
+        if meeting:
+            result = rendezvous.design(sim, mission.craft_id, craft, craft_ids, rendezvous.RendezvousRequest(
+                mission.destination_body_id, objective["distanceM"], request.withinS, request.burnMode), pending_nodes=pending,
+                target_pending=target_pending, time_budget_s=self.plan_time_limit_s, names=names)
+        else:
+            transfer = TransferRequest(
+                destination_id=mission.destination_body_id, periapsis_altitude_m=objective["periapsisAltitudeM"],
+                capture="none" if objective["type"] == "flyby" else ("elliptical" if objective.get("apoapsisAltitudeM") else "circular"),
+                apoapsis_altitude_m=objective.get("apoapsisAltitudeM"), direction=objective["direction"], transfer_time_s=request.transferTimeS,
+                burn_mode=request.burnMode, earliest_departure_s=request.earliestDepartureS, departure_s=request.departureS, arrival_s=request.arrivalS)
+            result = design_transfer(sim, mission.craft_id, craft, craft_ids, transfer, pending_nodes=pending, time_budget_s=self.plan_time_limit_s,
+                                     names=names)
         with self._mutation(guard):
             mission = self._flight_mission(mission_id)
             now = (mission_rules.fingerprint(self._flight, self._flight_hierarchy()), self._flight.craft.get(mission.craft_id), mission.plan_revision)
@@ -990,7 +1116,9 @@ class SpaceflightMixin:
                     raise self._flight_refuse("the simulation advanced past the planned departure while the transfer was being designed; "
                                               "pause and design it again", "plan_outdated")
                 plan = {**result.plan, "nodes": [{k: v for k, v in n.items() if k != "predictedState"} for n in result.nodes],
-                        "request": {"transferTimeS": request.transferTimeS, "burnMode": request.burnMode}}
+                        "request": {"withinS": request.withinS, "burnMode": request.burnMode} if meeting else {
+                            "transferTimeS": request.transferTimeS, "burnMode": request.burnMode, "departureS": request.departureS,
+                            "arrivalS": request.arrivalS}}
                 self._flight.put(replace(
                     mission, status="planned", phase="proposed (not committed)", reasons=result.reasons, plan=plan,
                     plan_revision=mission.plan_revision + 1, plan_fingerprint=stamp[0], trajectory=result.trajectory,
@@ -998,6 +1126,38 @@ class SpaceflightMixin:
                     capture_started_at_s=None, plan_nodes=result.nodes, updated_at_s=t))
             out = self._flight_mission_now(mission_id)
         return out
+
+    def _flight_mission_node(self, mission: Mission, n: dict) -> Maneuver:
+        """Put a designed node into the book."""
+        node = Maneuver(id=self._flight.next_id("mnv"), craft_id=mission.craft_id, epoch_s=n["epochS"], mode=n["mode"], frame="vnb",
+                        reference_body_id=n["referenceBodyId"], dv=(n["progradeMPerS"], n.get("normalMPerS", 0.0), n.get("radialMPerS", 0.0)),
+                        label=n["label"], centered=True, mission_id=mission.id, role=n["role"], start_s=n["epochS"], end_s=n["epochS"],
+                        predicted_state=n.get("predictedState"))
+        self._flight.put(node)
+        return node
+
+    def transfer_windows(self, request: TransferWindowRequest) -> TransferWindowsOut:
+        """The launch-window survey between two bodies (windows.py): computed on a copy, outside the lock; nothing is changed."""
+        if not self._plan_slot.acquire(blocking=False):  # it shares the one-design-at-a-time slot: each occupies a worker
+            raise self._flight_refuse("a transfer is already being designed in this universe; wait for it to finish", "plan_in_progress")
+        try:
+            with self._flight_reading():
+                for body_id, what in ((request.originBodyId, "the origin"), (request.destinationBodyId, "the destination")):
+                    self._flight_body_particle(body_id, what)
+                sim, craft_ids, names = self._flight_design_copy(), set(self._flight.craft), self._flight_names()
+            try:
+                return TransferWindowsOut(**windows.analyse(sim, craft_ids, windows.WindowRequest(
+                    origin_id=request.originBodyId, destination_id=request.destinationBodyId, parking_altitude_m=request.parkingAltitudeM,
+                    periapsis_altitude_m=request.periapsisAltitudeM, capture=request.capture, apoapsis_altitude_m=request.apoapsisAltitudeM,
+                    earliest_departure_s=request.earliestDepartureS, departure_span_s=request.departureSpanS, min_flight_s=request.minFlightS,
+                    max_flight_s=request.maxFlightS, departures=request.departures, flights=request.flights),
+                    names=names, time_budget_s=self.plan_time_limit_s))
+            except windows.WindowError as exc:
+                raise self._flight_refuse(str(exc), "window_unavailable", 422) from exc
+            except windows.WindowTimeout as exc:
+                raise self._flight_refuse("the survey took too long; ask for a shorter period", "window_timeout") from exc
+        finally:
+            self._plan_slot.release()
 
     def commit_mission(self, mission_id: str, guard=None) -> MissionOut:
         """Schedule the designed nodes in the simulation. From here on the mission is flown by the engine and judged on what happens."""
@@ -1017,12 +1177,7 @@ class SpaceflightMixin:
             try:
                 ids = []
                 for n in nodes:
-                    node = Maneuver(id=self._flight.next_id("mnv"), craft_id=mission.craft_id, epoch_s=n["epochS"], mode=n["mode"], frame="vnb",
-                                    reference_body_id=n["referenceBodyId"], dv=(n["progradeMPerS"], 0.0, 0.0), label=n["label"], centered=True,
-                                    mission_id=mission.id, role=n["role"], start_s=n["epochS"], end_s=n["epochS"],
-                                    predicted_state=n.get("predictedState"))
-                    self._flight.put(node)
-                    ids.append(node.id)
+                    ids.append(self._flight_mission_node(mission, n).id)
                 self._flight_reschedule(mission.craft_id)
             except SpaceflightError:
                 self._flight = before
@@ -1031,6 +1186,88 @@ class SpaceflightMixin:
             self._flight_evaluate()
             out = self._flight_mission_now(mission_id)
         return out
+
+    CORRECTION_LEAD_S = 60.0
+    NEGLIGIBLE_CORRECTION_M_PER_S = 1.0e-3
+
+    def correct_mission(self, mission_id: str, request: MissionCorrectionRequest, guard=None) -> MissionCorrectionOut:
+        """Where the spacecraft is really heading, and the burn that brings it back to the planned arrival (interplanetary.design_correction).
+        Designed on a copy without the lock, like a transfer; with `execute` the burn and the re-timed arrival replace the mission's pending nodes."""
+        if not self._plan_slot.acquire(blocking=False):
+            raise self._flight_refuse("a transfer is already being designed in this universe; wait for it to finish", "plan_in_progress")
+        try:
+            return self._flight_correct(mission_id, request, guard)
+        finally:
+            self._plan_slot.release()
+
+    def _flight_correct(self, mission_id: str, request: MissionCorrectionRequest, guard) -> MissionCorrectionOut:
+        with self._guard():
+            if guard is not None:
+                guard()
+            if self._flight.halt is not None:
+                raise self._flight_refuse(self._flight_halt_out().message, "simulation_halted")
+            mission = self._flight_mission(mission_id)
+            nodes = [self._flight.maneuvers.get(i) for i in mission.maneuver_ids]
+            coasting = mission.committed and mission.status == "in_progress" and all(n is not None and n.status != "executing" for n in nodes)
+            if not coasting or not nodes or nodes[0].status != "executed" or not nodes[-1].pending:
+                raise self._flight_refuse("a course correction is possible while the spacecraft coasts between its departure and its arrival", "not_coasting")
+            if any(m.mission_id != mission.id for m in self._flight.pending_maneuvers(mission.craft_id)):
+                raise self._flight_refuse("the spacecraft has other pending manoeuvre nodes: remove them first", "maneuver_conflict")
+            craft = self._flight_craft(mission.craft_id)
+            meeting = mission.objective["type"] == "rendezvous"
+            if meeting and any(not m.is_observation for m in self._flight.pending_maneuvers(mission.destination_body_id)):
+                raise self._flight_refuse("the target has burns ahead of it, so where it will be is not known yet", "no_correction")
+            sim = self._flight_design_copy(mission.craft_id, keep=mission.destination_body_id if meeting else None)
+            craft_ids, names = set(self._flight.craft), self._flight_names()
+            stamp = (self._flight.physics_epoch, craft, mission.maneuver_ids)
+        try:
+            solve = rendezvous.correct if meeting else interplanetary.design_correction
+            found = solve(sim, mission.craft_id, craft, craft_ids, mission.plan, mission.objective, lead_s=self.CORRECTION_LEAD_S,
+                          time_budget_s=self.plan_time_limit_s, names=names)
+        except (interplanetary.NoSolution, orbits.OrbitError) as exc:
+            raise self._flight_refuse(f"no correction was found: {exc}", "no_correction") from exc
+        except interplanetary.PlannerTimeout as exc:
+            raise self._flight_refuse("the correction took too long to compute", "no_correction") from exc
+        needed = found.needed and found.delta_v >= self.NEGLIGIBLE_CORRECTION_M_PER_S
+        capacity = delta_v_capacity(craft.dry_mass_kg, craft.propellant_kg, craft.isp_s)
+        miss = f"{found.miss_m:.0f} m" if found.miss_m < 1.0e4 else f"{found.miss_m / 1e3:,.0f} km"
+        text = (f"Without a correction the spacecraft passes {miss} from its aim point; "
+                + (f"a burn of {found.delta_v:.3f} m/s brings it back." if needed else "it is on course and needs none."))
+
+        def answer(scheduled: bool) -> MissionCorrectionOut:
+            return MissionCorrectionOut(needed=needed, deltaVMPerS=found.delta_v, propellantKg=found.propellant_kg, epochS=found.epoch_s,
+                                        missDistanceM=found.miss_m, toArrivalS=mission.plan["arrival"]["epochS"] - found.epoch_s, scheduled=scheduled,
+                                        message=text, mission=self._flight_mission_now(mission_id))
+
+        if not (request.execute and needed):
+            with self._flight_reading():
+                return answer(False)
+        if found.delta_v > capacity:
+            raise self._flight_refuse(f"the correction needs {found.delta_v:.1f} m/s, more than the {capacity:.1f} m/s left on board", "no_correction")
+        with self._mutation(guard):
+            mission = self._flight_mission(mission_id)
+            if (self._flight.physics_epoch, self._flight.craft.get(mission.craft_id), mission.maneuver_ids) != stamp or self._sim.t > found.epoch_s:
+                raise self._flight_refuse("the simulation moved on while the correction was being designed; pause it and try again", "plan_outdated")
+            before = self._flight.copy()
+            try:
+                flown = []
+                for i in mission.maneuver_ids:
+                    if self._flight.maneuvers[i].pending:
+                        del self._flight.maneuvers[i]
+                    else:
+                        flown.append(i)
+                fresh = [self._flight_mission_node(mission, n).id for n in found.nodes]
+                self._flight_reschedule(mission.craft_id)
+            except SpaceflightError:
+                self._flight = before
+                raise
+            plan = {**mission.plan, **found.plan}
+            past = tuple(row for row in mission.trajectory if row[0] < found.trajectory[0][0])
+            self._flight.put(replace(mission, maneuver_ids=(*flown, *fresh), plan=plan, plan_revision=mission.plan_revision + 1,
+                                     trajectory=past + found.trajectory, updated_at_s=self._sim.t,
+                                     plan_fingerprint=mission_rules.fingerprint(self._flight, self._flight_hierarchy())))
+            self._flight_evaluate()
+            return answer(True)
 
     def abort_mission(self, mission_id: str, guard=None) -> MissionOut:
         with self._mutation(guard):

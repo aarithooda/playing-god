@@ -125,10 +125,19 @@ const Dashed: React.FC<{ points: ScenePosition[]; faint: boolean }> = ({ points,
   );
 };
 
+/** Where a body will be when it matters: a dashed circle with its name, for the picture shows where it is now. */
+const WillBe: React.FC<{ at: readonly [number, number, number]; transform: RenderTransform; testId: string; children: React.ReactNode }> = ({ at, transform, testId, children }) => (
+  <Html position={toScenePosition({ x: at[0], y: at[1], z: at[2] }, transform)} zIndexRange={[18, 0]} style={{ pointerEvents: 'none' }}>
+    <div data-testid={testId} style={{ ...tagStyle, transform: 'translate(-50%, 12px)' }}>
+      <span style={{ display: 'inline-block', width: 9, height: 9, border: `1px dashed ${PLANNED_COLOR}`, borderRadius: '50%', marginRight: 5, verticalAlign: -1 }} />
+      {children}
+    </div>
+  </Html>
+);
+
 const PlannedPath: React.FC<{ plan: PlannedTrajectoryInput; bodies: readonly SceneBody[]; transform: RenderTransform; displayPositions: DisplayPositions }> = ({ plan, bodies, transform, displayPositions }) => {
   const aboutOrigin = useMemo(() => scenePoints(plan.aboutOrigin, transform), [plan.aboutOrigin, transform]);
   const aboutDestination = useMemo(() => scenePoints(plan.aboutDestination, transform), [plan.aboutDestination, transform]);
-  const ghost = plan.destinationAtArrival ? toScenePosition({ x: plan.destinationAtArrival[0], y: plan.destinationAtArrival[1], z: plan.destinationAtArrival[2] }, transform) : null;
   // node tags sit to the LEFT of their point: the spacecraft's own name tag is on the right of the same spot before departure
   const nodes = (frameId: string) => plan.nodes.filter((n) => n.frameBodyId === frameId).map((n) => (
     <Html key={n.label} position={toScenePosition({ x: n.position[0], y: n.position[1], z: n.position[2] }, transform)} zIndexRange={[18, 0]} style={{ pointerEvents: 'none' }}>
@@ -139,18 +148,12 @@ const PlannedPath: React.FC<{ plan: PlannedTrajectoryInput; bodies: readonly Sce
     <>
       <Anchored bodyId={plan.originBodyId} bodies={bodies} displayPositions={displayPositions}>
         <Dashed points={aboutOrigin} faint={!plan.committed} />
-        {ghost && (
-          <Html position={ghost} zIndexRange={[18, 0]} style={{ pointerEvents: 'none' }}>
-            <div data-testid="planned-arrival-label" style={{ ...tagStyle, transform: 'translate(-50%, 12px)' }}>
-              <span style={{ display: 'inline-block', width: 9, height: 9, border: `1px dashed ${PLANNED_COLOR}`, borderRadius: '50%', marginRight: 5, verticalAlign: -1 }} />
-              {plan.destinationName} at arrival
-            </div>
-          </Html>
-        )}
+        {plan.destinationAtArrival && <WillBe at={plan.destinationAtArrival} transform={transform} testId="planned-arrival-label">{plan.destinationName} at arrival</WillBe>}
         {nodes(plan.originBodyId)}
       </Anchored>
       <Anchored bodyId={plan.destinationBodyId} bodies={bodies} displayPositions={displayPositions}>
         <Dashed points={aboutDestination} faint={!plan.committed} />
+        {plan.originAtDeparture && <WillBe at={plan.originAtDeparture.position} transform={transform} testId="planned-departure-label">{plan.originAtDeparture.name} at departure</WillBe>}
         {nodes(plan.destinationBodyId)}
       </Anchored>
     </>

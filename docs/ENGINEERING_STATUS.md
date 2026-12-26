@@ -345,3 +345,60 @@ Checked on Windows 11, Python 3.11, Node 24 (the project pins Node 20, which CI 
 | Backend killed under an open page and started again | same universe and state, no false notice, first Play works (checked by a throw-away script; the backend half is `tests/smoke/`) |
 
 Not verified: the outcome models against an independent review; the visuals on more than one machine.
+
+## 17. Missions between planets, orbit changes, vehicles (2026-12-25)
+
+Branch `feature/space-mission-design`, on top of `6d060b1` (pull request #28). Decisions D-073 and D-074; what was built and why, in order:
+[DEVLOG.md](DEVLOG.md). Measured on Windows 11, Python 3.11, Node 24 (the project pins Node 20, which CI uses), installed Chrome.
+
+| Check | Result |
+|---|---|
+| Backend suite (88 files), on the last backend change (`69fca01`) | 1883 passed, 1 failed: the timing comparison in `test_performance_stage1.py` (below) |
+| `tsc`, Vitest (83 files), build | clean; 827 passed; OK |
+| Playwright, stubbed API, one worker as configured | 21 passed |
+| `npm run e2e:interplanetary` (graphics card) | all 8 steps passed |
+| `npm run e2e:mission` (software rendering) | all steps passed |
+| `npm run e2e:collision`, Experiment 01 | both passed (all 11 steps of Experiment 01) |
+| New routes with hostile and edge input (throw-away script) | no server error, no non-finite number; it found the refused Neptune survey, since fixed |
+
+**The timing comparison** fails now and then because it compares two wall-clock times. It failed in 4 of the 5 full runs on this machine, also fails on
+`6d060b1`, and passes most times when run alone. Alternating single steps of the two modes (over 130 pairs, run on both versions) gives a median ratio of
+1.00 and 0.96 here, 1.00 and 0.99 on `6d060b1`: there is no slowdown.
+
+**Runs that do not count.** One full backend run spanned a night in standby (eight time-outs, no wrong value) and was repeated. A Playwright run with three
+workers starved itself (4 failed) and was repeated as configured. One Vitest test timed out while two shards and the build ran at once; its shard passed alone.
+
+Scene on an Intel Iris Xe GPU, 21 bodies with trails: 4.5 frames per second while playing before, 27 to 39 after; paused 60.
+
+CI on GitHub, pull request #29 at `e36e48c`: backend, frontend, stubbed browser tests and the Moon journey passed.
+
+Not verified: any browser but Chrome; the published delta-v of Orion, Centaur III and S-IVB, for which no single
+figure for these masses was found.
+
+## 18. Rendezvous (2026-12-26)
+
+Decision D-075, reference in SPACE_MISSION_DESIGN.md §5.13. Same machine as §17.
+
+| Check | Result |
+|---|---|
+| Backend suite (89 files, six parts at once) | 1915 passed, 1 failed: the timing comparison of §17; alone it then passed in 2 of 3 runs |
+| `tsc`, Vitest (84 files), build | clean; 841 passed; OK |
+| Playwright, stubbed API, one worker | 21 passed |
+| `npm run e2e:rendezvous` (new, software rendering) | passed: 68.62 m/s against Hohmann's 68.60; pushed off course and corrected; 1000.0 m from the station at the arrival and a revolution later |
+| `npm run e2e:mission`, `e2e:interplanetary` (graphics card), `e2e:collision` | passed. The Mars journey first failed on its own locator: the text "Course correction" now stands in two places of the card |
+
+Not verified: a rendezvous about bodies other than Earth through the interface (Moon, Mars and Europa were flown by script).
+
+## 19. The way home, finite burns into orbit (2026-12-26)
+
+Decision D-076, reference in SPACE_MISSION_DESIGN.md §5.14 and §5.15. Same machine as §17.
+
+| Check | Result |
+|---|---|
+| Backend suite (90 files, six parts at once) | 1937 passed; the three timing tests run apart: one failed while the six parts were running, all three passed when repeated |
+| `tsc`, Vitest (84 files), build | clean; 845 passed; OK. A first run had one failure: an older test of the motion buffer read the clock after the step and so depended on the load. It reads it before the step now |
+| Playwright, stubbed API, one worker | 21 passed |
+| `npm run e2e:homeward` (new, graphics card) | passed: 803.3 m/s against 808 to 839 in two-body theory; pushed off course by 2.2 m/s and corrected; 400.6 x 35,785 km about Earth |
+| `npm run e2e:rendezvous`, `e2e:mission`, `e2e:interplanetary`, `e2e:collision` (graphics card) | passed, with the shared start-up of the journeys |
+
+Not verified through the interface: the way home from other satellites (Io and Titan were flown by the test suite, Europa by script); a finite burn on the way home (test suite only).

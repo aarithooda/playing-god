@@ -1,0 +1,313 @@
+{
+ "version": 1,
+ "notes": "Published nominal figures of real vehicles, to start a spacecraft from. The simulation treats each as one stage with one engine at constant thrust and specific impulse: no residuals, no boil-off, no staging.",
+ "entries": [
+  {
+   "id": "apollo-csm",
+   "name": "Apollo command and service module",
+   "kind": "spacecraft",
+   "summary": "Carried three astronauts to lunar orbit and back.",
+   "properties": {
+    "dryMassKg": {
+     "value": 11929.479331,
+     "sourceNumber": 26300,
+     "sourceUnit": "lb",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, Apollo command and service module",
+       "url": "https://en.wikipedia.org/wiki/Apollo_command_and_service_module",
+       "retrieved": "2026-12-25"
+      }
+     ]
+    },
+    "propellantKg": {
+     "value": 18411.3142983,
+     "sourceNumber": 40590,
+     "sourceUnit": "lb",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, Apollo command and service module",
+       "url": "https://en.wikipedia.org/wiki/Apollo_command_and_service_module",
+       "retrieved": "2026-12-25"
+      }
+     ]
+    },
+    "thrustN": {
+     "value": 91190.0,
+     "sourceNumber": 91.19,
+     "sourceUnit": "kN",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, Apollo command and service module",
+       "url": "https://en.wikipedia.org/wiki/Apollo_command_and_service_module",
+       "retrieved": "2026-12-25"
+      }
+     ]
+    },
+    "ispS": {
+     "value": 314.5,
+     "sourceNumber": 314.5,
+     "sourceUnit": "s",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, Apollo command and service module",
+       "url": "https://en.wikipedia.org/wiki/Apollo_command_and_service_module",
+       "retrieved": "2026-12-25"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "orion",
+   "name": "Orion with European Service Module",
+   "kind": "spacecraft",
+   "summary": "The crewed spacecraft of the Artemis missions.",
+   "properties": {
+    "dryMassKg": {
+     "value": 15483.37554995,
+     "sourceNumber": 34135,
+     "sourceUnit": "lb",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, Orion (spacecraft)",
+       "url": "https://en.wikipedia.org/wiki/Orion_(spacecraft)",
+       "retrieved": "2026-12-25"
+      }
+     ]
+    },
+    "propellantKg": {
+     "value": 8600.0,
+     "sourceNumber": 8600,
+     "sourceUnit": "kg",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, European Service Module",
+       "url": "https://en.wikipedia.org/wiki/European_Service_Module",
+       "retrieved": "2026-12-25"
+      }
+     ],
+     "note": "usable load"
+    },
+    "thrustN": {
+     "value": 26600.0,
+     "sourceNumber": 26.6,
+     "sourceUnit": "kN",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, European Service Module",
+       "url": "https://en.wikipedia.org/wiki/European_Service_Module",
+       "retrieved": "2026-12-25"
+      }
+     ]
+    },
+    "ispS": {
+     "value": 316.0,
+     "sourceNumber": 316,
+     "sourceUnit": "s",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, AJ10 (Shuttle OMS engine)",
+       "url": "https://en.wikipedia.org/wiki/AJ10",
+       "retrieved": "2026-12-25"
+      }
+     ],
+     "note": "the engine in its Space Shuttle use"
+    }
+   }
+  },
+  {
+   "id": "cassini",
+   "name": "Cassini orbiter",
+   "kind": "spacecraft",
+   "summary": "Orbited Saturn from 2004 to 2017. Small engine: its burns take hours.",
+   "properties": {
+    "dryMassKg": {
+     "value": 2523.0,
+     "sourceNumber": 2523,
+     "sourceUnit": "kg",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, Cassini–Huygens",
+       "url": "https://en.wikipedia.org/wiki/Cassini%E2%80%93Huygens",
+       "retrieved": "2026-12-25"
+      }
+     ],
+     "note": "without the Huygens probe carried on the way"
+    },
+    "propellantKg": {
+     "value": 3132.0,
+     "sourceNumber": 3132,
+     "sourceUnit": "kg",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, Cassini–Huygens",
+       "url": "https://en.wikipedia.org/wiki/Cassini%E2%80%93Huygens",
+       "retrieved": "2026-12-25"
+      }
+     ],
+     "note": "all propellants, including those of the small thrusters"
+    },
+    "thrustN": {
+     "value": 490.0,
+     "sourceNumber": 490,
+     "sourceUnit": "N",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, Cassini–Huygens",
+       "url": "https://en.wikipedia.org/wiki/Cassini%E2%80%93Huygens",
+       "retrieved": "2026-12-25"
+      }
+     ]
+    },
+    "ispS": {
+     "value": 312.0,
+     "sourceNumber": 312,
+     "sourceUnit": "s",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, R-4D",
+       "url": "https://en.wikipedia.org/wiki/R-4D",
+       "retrieved": "2026-12-25"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "centaur-iii",
+   "name": "Centaur III upper stage",
+   "kind": "upper-stage",
+   "summary": "Hydrogen stage of the Atlas V. Add your payload to the dry mass.",
+   "properties": {
+    "dryMassKg": {
+     "value": 2247.0,
+     "sourceNumber": 2247,
+     "sourceUnit": "kg",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, Centaur (rocket stage)",
+       "url": "https://en.wikipedia.org/wiki/Centaur_(rocket_stage)",
+       "retrieved": "2026-12-25"
+      }
+     ],
+     "note": "single-engine version"
+    },
+    "propellantKg": {
+     "value": 20830.0,
+     "sourceNumber": 20830,
+     "sourceUnit": "kg",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, Centaur (rocket stage)",
+       "url": "https://en.wikipedia.org/wiki/Centaur_(rocket_stage)",
+       "retrieved": "2026-12-25"
+      }
+     ]
+    },
+    "thrustN": {
+     "value": 99200.0,
+     "sourceNumber": 99.2,
+     "sourceUnit": "kN",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, Centaur (rocket stage)",
+       "url": "https://en.wikipedia.org/wiki/Centaur_(rocket_stage)",
+       "retrieved": "2026-12-25"
+      }
+     ]
+    },
+    "ispS": {
+     "value": 450.5,
+     "sourceNumber": 450.5,
+     "sourceUnit": "s",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, Centaur (rocket stage)",
+       "url": "https://en.wikipedia.org/wiki/Centaur_(rocket_stage)",
+       "retrieved": "2026-12-25"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "s-ivb",
+   "name": "S-IVB, third stage of the Saturn V",
+   "kind": "upper-stage",
+   "summary": "Sent Apollo to the Moon. Add your payload to the dry mass.",
+   "properties": {
+    "dryMassKg": {
+     "value": 13471.693389,
+     "sourceNumber": 29700,
+     "sourceUnit": "lb",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, S-IVB",
+       "url": "https://en.wikipedia.org/wiki/S-IVB",
+       "retrieved": "2026-12-25"
+      }
+     ]
+    },
+    "propellantKg": {
+     "value": 109451.838881,
+     "sourceNumber": 241300,
+     "sourceUnit": "lb",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, S-IVB",
+       "url": "https://en.wikipedia.org/wiki/S-IVB",
+       "retrieved": "2026-12-25"
+      }
+     ]
+    },
+    "thrustN": {
+     "value": 1033099.470144251,
+     "sourceNumber": 232250,
+     "sourceUnit": "lbf",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, S-IVB",
+       "url": "https://en.wikipedia.org/wiki/S-IVB",
+       "retrieved": "2026-12-25"
+      }
+     ],
+     "note": "500 series"
+    },
+    "ispS": {
+     "value": 421.0,
+     "sourceNumber": 421,
+     "sourceUnit": "s",
+     "basis": "nominal",
+     "sources": [
+      {
+       "citation": "Wikipedia, S-IVB",
+       "url": "https://en.wikipedia.org/wiki/S-IVB",
+       "retrieved": "2026-12-25"
+      }
+     ],
+     "note": "500 series"
+    }
+   }
+  }
+ ]
+}

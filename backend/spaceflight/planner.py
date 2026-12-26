@@ -21,6 +21,7 @@ parking orbit well inside the destination's orbit. Everything else is reported a
 silently. Large universes: bracketing uses a reduced copy (craft, origin, destination and the origin's ancestors); the final
 root-finding iterations and the final flight use the full copy.
 """
+import copy
 import math
 import threading
 import time
@@ -64,6 +65,8 @@ class TransferRequest:
     transfer_time_s: Optional[float] = None
     burn_mode: str = "impulsive"  # "impulsive" | "finite"
     earliest_departure_s: Optional[float] = None
+    departure_s: Optional[float] = None  # a chosen launch window (interplanetary.py): leave as close to this time as the parking orbit allows
+    arrival_s: Optional[float] = None  # ... and be at the periapsis at this time
 
 
 @dataclass(frozen=True)
@@ -157,18 +160,19 @@ class _Flyer:
         self.thrust = craft.thrust_n
         self.isp = craft.isp_s
 
-    def burn(self, sim, propellant: float, node_s: float, mode: str, reference_id: str, prograde: float) -> tuple:
-        """Fly a prograde (negative: retrograde) burn of |prograde| m/s about `reference_id` at `node_s`. Returns
-        (propellant left, pre-burn relative state, (ignition, cutoff), delivered delta-v)."""
+    def burn(self, sim, propellant: float, node_s: float, mode: str, reference_id: str, components) -> tuple:
+        """Fly a burn at `node_s`. `components`: (prograde, normal, radial-out) m/s in the VNB frame about `reference_id`, or a number
+        for a purely prograde burn (negative: retrograde). Returns (propellant left, pre-burn relative state, (ignition, cutoff),
+        delivered delta-v)."""
         i = particle_index(sim, self.craft_id)
         mass = self.dry + propellant
-        sign = 1.0 if prograde >= 0.0 else -1.0
-        dv = abs(prograde)
+        components = components if isinstance(components, tuple) else (components, 0.0, 0.0)
+        dv = orbits.norm(components)
         if mode == "impulsive":
             _integrate(sim, node_s)
             p, q = sim.particles[i], sim.particles[particle_index(sim, reference_id)]
             r, v = relative_state(p, q)
-            res = plan_impulse(orbits.vnb_to_inertial(r, v, prograde, 0.0, 0.0), mass, propellant, self.isp)
+            res = plan_impulse(orbits.vnb_to_inertial(r, v, *components), mass, propellant, self.isp)
             p.vx += res.delta_v[0]
             p.vy += res.delta_v[1]
             p.vz += res.delta_v[2]
@@ -182,7 +186,7 @@ class _Flyer:
         if window.end_s > window.start_s:
             force = ThrustForce()
             select_ias15(sim)
-            force.bind(sim, [ActiveBurn(self.craft_id, reference_id, (sign, 0.0, 0.0), self.thrust, self.thrust / exhaust_velocity(self.isp),
+            force.bind(sim, [ActiveBurn(self.craft_id, reference_id, orbits.unit(components), self.thrust, self.thrust / exhaust_velocity(self.isp),
                                         mass, window.start_s)])
             _integrate(sim, window.end_s)
             force.release(sim)
@@ -191,6 +195,107 @@ class _Flyer:
             sim.particles[i].m = mass - window.propellant_kg
             select_ias15(sim)
         return propellant - window.propellant_kg, pre, (window.start_s, window.end_s), window.delivered
+
+
+CAPTURE_TOL_M = 1.0
+CAPTURE_STEPS = (6.0, 4.0, 2.8, 2.0, 1.6, 1.3, 1.12, 1.0)  # thrust of the engines through which a long insertion burn is approached
+
+
+def capture_burn(s, flyer: _Flyer, propellant: float, epoch_s: float, dv: float, periapsis: float, apoapsis: float, body_id: str,
+                 watch: Optional[_Watch], check) -> Optional[tuple]:
+    """(node time, (prograde, normal, radial-out)) of the finite burn that ends in the orbit with these apsides, found by flying it from `s`, a
+    copy some time before the ignition. An impulse at the periapsis needs only its size (`dv`, at `epoch_s`). A burn that takes part of a
+    revolution also turns the orbit and leaves it eccentric: three conditions (the size of the orbit and the two components of its
+    eccentricity) for three unknowns (delta-v along the track, delta-v along the radius, time). A long burn is approached through shorter ones,
+    of a stronger engine. None: this thrust cannot do it."""
+    def relative(sim) -> tuple:
+        p, q = sim.particles[particle_index(sim, flyer.craft_id)], sim.particles[particle_index(sim, body_id)]
+        return (*relative_state(p, q), sim.G * (p.m + q.m))
+
+    def eccentricity(r: tuple, v: tuple, mu: float) -> tuple:
+        return orbits.sub(orbits.scale(orbits.cross(v, orbits.cross(r, v)), 1.0 / mu), orbits.unit(r))
+
+    r, v, mu = relative(s)
+    towards = orbits.unit(eccentricity(r, v, mu))  # the periapsis of the approach: that of the orbit too
+    beside = orbits.cross(orbits.unit(orbits.cross(r, v)), towards)
+    a, e = 0.5 * (periapsis + apoapsis), (apoapsis - periapsis) / (apoapsis + periapsis)
+
+    def miss(x: tuple, engine: _Flyer) -> tuple:
+        check()
+        c = _copy(s, watch)
+        engine.burn(c, propellant, epoch_s + x[2], "finite", body_id, (x[0], 0.0, x[1]))
+        r, v, mu = relative(c)
+        ecc = eccentricity(r, v, mu)
+        energy = 2.0 / orbits.norm(r) - orbits.dot(v, v) / mu
+        return (energy * a - 1.0) * a, (orbits.dot(ecc, towards) - e) * a, orbits.dot(ecc, beside) * a
+
+    def solve(x: tuple, engine: _Flyer) -> Optional[tuple]:
+        step = 0.1  # m/s, m/s, s
+        f = miss(x, engine)
+        for _ in range(20):
+            if orbits.norm(f) < CAPTURE_TOL_M:
+                return x
+            columns = [orbits.scale(orbits.sub(miss(tuple(c + (step if i == k else 0.0) for i, c in enumerate(x)), engine), f), 1.0 / step) for k in range(3)]
+            det = orbits.dot(columns[0], orbits.cross(columns[1], columns[2]))
+            if abs(det) < 1.0e-12:
+                return None
+            d = tuple(-orbits.dot(f, orbits.cross(columns[(k + 1) % 3], columns[(k + 2) % 3])) / det for k in range(3))
+            for _halving in range(10):
+                y = orbits.add(x, d)
+                size = math.hypot(y[0], y[1])
+                window = burn_window(size, epoch_s + y[2], True, engine.dry + propellant, propellant, engine.thrust, engine.isp)
+                if window.start_s > s.t and window.delivered >= size * (1.0 - 1.0e-9):
+                    g = miss(y, engine)
+                    if orbits.norm(g) < orbits.norm(f):
+                        break
+                d = orbits.scale(d, 0.5)
+            else:
+                return None
+            x, f = y, g
+        return None
+
+    x = solve((-dv, 0.0, 0.0), flyer)
+    if x is None:
+        x = (-dv, 0.0, 0.0)
+        for stronger in CAPTURE_STEPS:
+            engine = copy.copy(flyer)
+            engine.thrust = stronger * flyer.thrust
+            x = solve(x, engine)
+            if x is None:
+                return None
+    # Not through the ground on the way: the same burn, cut off early at a number of points.
+    size, mass, radius = math.hypot(x[0], x[1]), flyer.dry + propellant, s.particles[particle_index(s, body_id)].r
+    start = burn_window(size, epoch_s + x[2], True, mass, propellant, flyer.thrust, flyer.isp).start_s
+    for k in range(1, 13):
+        part = k / 13.0
+        length = burn_window(part * size, 0.0, False, mass, propellant, flyer.thrust, flyer.isp).end_s
+        check()
+        c = _copy(s, watch)
+        flyer.burn(c, propellant, start + 0.5 * length, "finite", body_id, (part * x[0], 0.0, part * x[1]))
+        if orbits.norm(relative(c)[0]) < radius + 0.5 * (periapsis - radius):
+            return None
+    return epoch_s + x[2], (x[0], 0.0, x[1])
+
+
+CAPTURE_LEAD = 0.6  # how much earlier than a burn centred on the periapsis the tuning may start it, in units of its length
+
+
+COSTLY = 0.05  # share of the delta-v lost to a long insertion burn from which a plan says so
+
+
+def insertion_remarks(orbit: Optional[dict], periapsis: float, apoapsis: float, radius: float, window: tuple, dv: float, impulse: float) -> tuple:
+    """What to say about the burn into orbit when it does not end in the orbit asked for, or costs much more than an instant one."""
+    if orbit is None or not orbit["bound"]:
+        return ()
+    if max(abs(orbit["periapsisRadiusM"] - periapsis), abs(orbit["apoapsisRadiusM"] - apoapsis)) < 1.0e3 + 1.0e-3 * apoapsis:
+        if dv < (1.0 + COSTLY) * impulse:
+            return ()
+        return (f"the burn into orbit lasts {window[1] - window[0]:.0f} s and costs {dv - impulse:.0f} m/s more than an instant one: "
+                "more thrust, or a higher apoapsis first, would cost less",)
+    low, high = (orbit["periapsisRadiusM"] - radius) / 1.0e3, (orbit["apoapsisRadiusM"] - radius) / 1.0e3
+    where = f"below the surface ({low:,.0f} km)" if low < 0.0 else f"at {low:,.0f} km"
+    return (f"the burn into orbit lasts {window[1] - window[0]:.0f} s, too long to end in the orbit asked for: its lowest point would be {where} and its highest at "
+            f"{high:,.0f} km. Use more thrust or an impulsive insertion",)
 
 
 def _unsupported(*reasons: str) -> PlanResult:
@@ -269,9 +374,9 @@ def _design_transfer(sim, craft_id: str, craft: Spacecraft, craft_ids: set, requ
     if hierarchy.parent.get(dest.id) != origin.id:
         parent = hierarchy.parent.get(dest.id)
         return _unsupported(
-            "only transfers from a parking orbit about a body to one of that body's satellites are implemented "
-            f"(the spacecraft orbits {name(origin.id)}; the destination {name(dest.id)} orbits {name(parent)}). "
-            "Interplanetary transfers (escape, heliocentric cruise, arrival) are not implemented.")
+            "transfers are designed from a parking orbit about a body to one of its satellites, or to a body that orbits the same body as it does "
+            f"(the spacecraft orbits {name(origin.id)}, which orbits {name(hierarchy.parent.get(origin.id))}; the destination {name(dest.id)} orbits "
+            f"{name(parent)}). Fly there in stages")
     if pending_nodes:
         return _unsupported("the spacecraft has pending manoeuvre nodes: remove them (or let them execute) before designing a transfer")
     if not craft.has_engine or craft.propellant_kg <= 0.0:
@@ -642,8 +747,15 @@ def _design_transfer(sim, craft_id: str, craft: Spacecraft, craft_ids: set, requ
         a_capture = 0.5 * (rp_target + ra_target)
         v_capture = orbits.vis_viva_speed(mu_dest, flight.periapsis_radius, a_capture)
         dv_ins = flight.speed - v_capture
-        insertion = {"role": "insertion", "label": f"Orbit insertion at {name(dest.id)}", "epochS": flight.periapsis_time, "mode": request.burn_mode,
-                     "referenceBodyId": dest.id, "progradeMPerS": -dv_ins, "predictedState": (r_p, v_p)}
+        epoch, turn = flight.periapsis_time, (-dv_ins, 0.0, 0.0)
+        if request.burn_mode == "finite":
+            try:
+                epoch, turn = _finite_capture(full, flyer, craft, origin.id, dest.id, t_dep, dv_dep, epoch, dv_ins, rp_target, ra_target, watch,
+                                              check_budget) or (epoch, turn)
+            except PlannerTimeout:
+                return PlanResult("no_solution", (f"planning exceeded its {time_budget_s:g} s time budget during the insertion burn",))
+        insertion = {"role": "insertion", "label": f"Orbit insertion at {name(dest.id)}", "epochS": epoch, "mode": request.burn_mode,
+                     "referenceBodyId": dest.id, "progradeMPerS": turn[0], "normalMPerS": turn[1], "radialMPerS": turn[2], "predictedState": (r_p, v_p)}
         nodes.append(insertion)
     else:
         nodes.append({"role": "observation", "label": f"Closest approach to {name(dest.id)}", "epochS": flight.periapsis_time, "mode": "impulsive",
@@ -654,7 +766,8 @@ def _design_transfer(sim, craft_id: str, craft: Spacecraft, craft_ids: set, requ
     except PlannerTimeout:
         return PlanResult("no_solution", (f"planning exceeded its {time_budget_s:g} s time budget during the final flight",))
 
-    total_dv = dv_dep + (abs(insertion["progradeMPerS"]) if insertion else 0.0)
+    dv_insertion = orbits.norm((insertion["progradeMPerS"], insertion["normalMPerS"], insertion["radialMPerS"])) if insertion else 0.0
+    total_dv = dv_dep + dv_insertion
     propellant_needed = craft.propellant_kg - final["propellantLeftKg"]
     feasible = all(final["feasible"])
     reasons = []
@@ -663,6 +776,8 @@ def _design_transfer(sim, craft_id: str, craft: Spacecraft, craft_ids: set, requ
     if final["orbit"] is not None and not final["orbit"]["bound"]:
         reasons.append("the predicted orbit after insertion is not bound to the destination (finite-burn losses); "
                        "use more thrust or an impulsive insertion")
+    if insertion is not None:
+        reasons.extend(insertion_remarks(final["orbit"], rp_target, ra_target, dest.radius_m, final["windows"][-1], dv_insertion, dv_ins))
     inclination_at_dest = math.degrees(orbits.plane_angle(orbits.cross(r_p, v_p), h_dest))
     plan = {
         "model": {
@@ -700,7 +815,7 @@ def _design_transfer(sim, craft_id: str, craft: Spacecraft, craft_ids: set, requ
                     "hyperbolicExcessSpeedMPerS": math.sqrt(max(flight.speed ** 2 - 2.0 * mu_dest / flight.periapsis_radius, 0.0)),
                     "sphereOfInfluenceM": soi},
         "insertion": None if insertion is None else {
-            "epochS": insertion["epochS"], "deltaVMPerS": abs(insertion["progradeMPerS"]), "mode": request.burn_mode,
+            "epochS": insertion["epochS"], "deltaVMPerS": dv_insertion, "mode": request.burn_mode,
             "referenceBodyId": dest.id, "ignitionS": final["windows"][-1][0], "cutoffS": final["windows"][-1][1],
             "propellantKg": final["propellantUsedKg"][-1]},
         "targetOrbit": None if insertion is None else {"periapsisRadiusM": rp_target, "apoapsisRadiusM": ra_target,
@@ -715,6 +830,19 @@ def _design_transfer(sim, craft_id: str, craft: Spacecraft, craft_ids: set, requ
     }
     scheduled = tuple({**n, "predictedState": s} for n, s in zip(nodes, final["preStates"]))
     return PlanResult("ok", tuple(reasons), plan, tuple(final["trajectory"]), scheduled)
+
+
+def _finite_capture(full, flyer: _Flyer, craft: Spacecraft, origin_id: str, dest_id: str, t_dep: float, dv_dep: float, t_p: float, dv: float,
+                    periapsis: float, apoapsis: float, watch: Optional[_Watch], check) -> Optional[tuple]:
+    """Fly the departure (a finite burn) and the coast on a copy, and tune the insertion there."""
+    s = _copy(full, watch)
+    propellant = flyer.burn(s, craft.propellant_kg, t_dep, "finite", origin_id, dv_dep)[0]
+    longest = burn_window(1.3 * dv, t_p, True, flyer.dry + propellant, propellant, flyer.thrust, flyer.isp)
+    before = longest.start_s - CAPTURE_LEAD * (longest.end_s - longest.start_s) - 10.0
+    if before <= s.t:
+        return None
+    _integrate(s, before)
+    return capture_burn(s, flyer, propellant, t_p, dv, periapsis, apoapsis, dest_id, watch, check)
 
 
 def _final_flight(full, flyer: _Flyer, craft: Spacecraft, craft_id: str, origin_id: str, dest_id: str, nodes: list, t0: float, tof: float,
@@ -741,7 +869,8 @@ def _final_flight(full, flyer: _Flyer, craft: Spacecraft, craft_id: str, origin_
     sample()
     for node in nodes:
         ref = node["referenceBodyId"]
-        dv = node["progradeMPerS"]
+        turn = (node["progradeMPerS"], node.get("normalMPerS", 0.0), node.get("radialMPerS", 0.0))
+        dv = orbits.norm(turn)
         mass = flyer.dry + propellant
         if dv == 0.0:  # observation
             lead_points = TRAJECTORY_POINTS_COAST
@@ -751,7 +880,7 @@ def _final_flight(full, flyer: _Flyer, craft: Spacecraft, craft_id: str, origin_
             used.append(0.0)
             feasible.append(True)
             continue
-        window = (burn_window(abs(dv), node["epochS"], True, mass, propellant, flyer.thrust, flyer.isp) if node["mode"] == "finite"
+        window = (burn_window(dv, node["epochS"], True, mass, propellant, flyer.thrust, flyer.isp) if node["mode"] == "finite"
                   else None)
         ignition = node["epochS"] if window is None else window.start_s
         if ignition > s.t:
@@ -765,11 +894,11 @@ def _final_flight(full, flyer: _Flyer, craft: Spacecraft, craft_id: str, origin_
             points = TRAJECTORY_POINTS_COAST if span > 3.0 * period else max(8, int(TRAJECTORY_POINTS_PER_REV * span / period))
             coast(ignition, min(points, 600))
         before = propellant
-        propellant, pre, win, delivered = flyer.burn(s, propellant, node["epochS"], node["mode"], ref, dv)
+        propellant, pre, win, delivered = flyer.burn(s, propellant, node["epochS"], node["mode"], ref, turn)
         pre_states.append(pre)
         windows.append(win)
         used.append(before - propellant)
-        feasible.append(delivered >= abs(dv) * (1.0 - 1.0e-9))
+        feasible.append(delivered >= dv * (1.0 - 1.0e-9))
         sample()
     orbit = None
     last = nodes[-1]

@@ -39,10 +39,19 @@ import type {
   MissionAgreementDto,
   MissionCheckDto,
   MissionDto,
+  MissionCorrectionDto,
+  MissionInsertionDto,
+  MissionObjectiveDto,
   MissionPlanDto,
   MissionTrajectoryDto,
   OrbitDto,
+  OrbitChangeDto,
   OrbitPreviewDto,
+  VehicleFigureDto,
+  VehiclesDto,
+  SurveyTable,
+  TransferOpportunityDto,
+  TransferWindowsDto,
   SpacecraftDto,
   SpaceflightDto,
   SimulationEventDto,
@@ -361,6 +370,17 @@ function nums<K extends string>(v: unknown, what: string, keys: readonly K[]): R
   return out;
 }
 
+export function parseOpportunity(v: unknown, what = "opportunity"): TransferOpportunityDto {
+  const o = obj(v, what);
+  return {
+    ...nums(o, what, ["departureS", "arrivalS", "flightTimeS", "c3M2PerS2", "departureExcessSpeedMPerS", "arrivalExcessSpeedMPerS",
+      "departureDeltaVMPerS", "insertionDeltaVMPerS", "totalDeltaVMPerS", "transferAngleDeg"] as const),
+    arcType: o.arcType === "I" || o.arcType === "II" ? o.arcType : bad(`${what}.arcType`),
+    departureAsymptote: nums(o.departureAsymptote, `${what}.departureAsymptote`, ["longitudeDeg", "latitudeDeg"] as const),
+    parkingPlane: nums(o.parkingPlane, `${what}.parkingPlane`, ["inclinationDeg", "raanDeg"] as const),
+  };
+}
+
 function parseMissionPlan(v: unknown): MissionPlanDto {
   const o = obj(v, "mission.plan");
   const model = obj(o.model, "plan.model");
@@ -368,7 +388,7 @@ function parseMissionPlan(v: unknown): MissionPlanDto {
   const dep = obj(o.departure, "plan.departure");
   const arr = obj(o.arrival, "plan.arrival");
   const totals = obj(o.totals, "plan.totals");
-  let insertion: MissionPlanDto["insertion"] = null;
+  let insertion: MissionInsertionDto | null = null;
   if (o.insertion !== null && o.insertion !== undefined) {
     const i = obj(o.insertion, "plan.insertion");
     insertion = { ...nums(i, "plan.insertion", ["epochS", "deltaVMPerS", "ignitionS", "cutoffS", "propellantKg"] as const), mode: str(i.mode, "plan.insertion.mode") };
@@ -384,34 +404,77 @@ function parseMissionPlan(v: unknown): MissionPlanDto {
       ...nums(p, "plan.predictedOrbit", ["minAltitudeM", "maxAltitudeM"] as const),
     };
   }
-  return {
+  if (o.corrections !== undefined && !Array.isArray(o.corrections)) bad("plan.corrections");
+  const rendezvous = o.kind === "rendezvous";
+  const flown = {
+    method: str(model.method, "plan.model.method"),
+    reducedModelForBracketing: bool(model.reducedModelForBracketing, "plan.model.reducedModelForBracketing"),
+    burnModel: str(model.burnModel, "plan.model.burnModel"),
+    ...nums(model, "plan.model", ["bodiesInFinalFlight", "trialFlights", "planningWallTimeS"] as const),
+  };
+  const common = {
     originBodyId: str(o.originBodyId, "plan.originBodyId"),
     destinationBodyId: str(o.destinationBodyId, "plan.destinationBodyId"),
+    corrections: ((o.corrections as unknown[] | undefined) ?? []).map((c) => nums(c, "plan.corrections[]", ["epochS", "deltaVMPerS", "missDistanceM", "propellantKg"] as const)),
     designedAtS: num(o.designedAtS, "plan.designedAtS"),
-    model: {
-      method: str(model.method, "plan.model.method"),
-      reducedModelForBracketing: bool(model.reducedModelForBracketing, "plan.model.reducedModelForBracketing"),
-      burnModel: str(model.burnModel, "plan.model.burnModel"),
-      ...nums(model, "plan.model", ["bodiesInFinalFlight", "trialFlights", "periapsisResidualM", "planningWallTimeS"] as const),
-    },
     parkingOrbit: nums(o.parkingOrbit, "plan.parkingOrbit", ["radiusM", "eccentricity", "periodS", "speedMPerS", "planeMismatchDeg"] as const),
     patchedConic: {
       note: str(pc.note, "plan.patchedConic.note"),
-      ...nums(pc, "plan.patchedConic", ["departureDeltaVMPerS", "transferTimeS", "hohmannDepartureDeltaVMPerS", "hohmannTransferTimeS"] as const),
+      ...nums(pc, "plan.patchedConic", ["departureDeltaVMPerS", "transferTimeS", "hohmannTransferTimeS"] as const),
+      hohmannDepartureDeltaVMPerS: optNum(pc.hohmannDepartureDeltaVMPerS, "plan.patchedConic.hohmannDepartureDeltaVMPerS"),
+      insertionDeltaVMPerS: optNum(pc.insertionDeltaVMPerS, "plan.patchedConic.insertionDeltaVMPerS"),
     },
-    departure: { ...nums(dep, "plan.departure", ["epochS", "ignitionS", "cutoffS", "deltaVMPerS", "propellantKg"] as const), mode: str(dep.mode, "plan.departure.mode") },
-    arrival: {
-      ...nums(arr, "plan.arrival", ["epochS", "transferTimeS", "periapsisRadiusM", "periapsisAltitudeM", "periapsisSpeedMPerS",
-        "inclinationToDestinationOrbitDeg", "hyperbolicExcessSpeedMPerS", "sphereOfInfluenceM"] as const),
-      direction: str(arr.direction, "plan.arrival.direction"),
+    departure: {
+      ...nums(dep, "plan.departure", ["epochS", "ignitionS", "cutoffS", "deltaVMPerS", "propellantKg"] as const), mode: str(dep.mode, "plan.departure.mode"),
+      c3M2PerS2: optNum(dep.c3M2PerS2, "plan.departure.c3M2PerS2"),
+      sphereOfInfluenceM: optNum(dep.sphereOfInfluenceM, "plan.departure.sphereOfInfluenceM"),
     },
-    insertion,
     predictedOrbit,
     totals: {
       ...nums(totals, "plan.totals", ["deltaVMPerS", "propellantRequiredKg", "propellantAvailableKg", "deltaVAvailableMPerS"] as const),
       feasible: bool(totals.feasible, "plan.totals.feasible"),
     },
     trajectoryEndS: num(o.trajectoryEndS, "plan.trajectoryEndS"),
+  };
+  if (rendezvous) {
+    const r = obj(o.rendezvous, "plan.rendezvous");
+    if (insertion === null) return bad("plan.insertion");
+    if (r.side !== "ahead" && r.side !== "behind") return bad("plan.rendezvous.side");
+    return {
+      ...common, kind: "rendezvous", model: { ...flown, aimPointMissM: num(model.aimPointMissM, "plan.model.aimPointMissM") }, arrival: nums(arr, "plan.arrival", ["epochS", "transferTimeS"] as const), insertion,
+      rendezvous: {
+        side: r.side,
+        ...nums(r, "plan.rendezvous", ["distanceM", "closestApproachM", "holdMinM", "holdMaxM", "lowestAltitudeM", "revolutions", "waitS"] as const),
+      },
+    };
+  }
+  return {
+    ...common,
+    kind: o.kind === "interplanetary" || o.kind === "return" ? o.kind : "satellite",
+    model: { ...flown, periapsisResidualM: num(model.periapsisResidualM, "plan.model.periapsisResidualM") },
+    primaryBodyId: optStr(o.primaryBodyId, "plan.primaryBodyId"),
+    window: o.window === null || o.window === undefined ? null : parseOpportunity(o.window, "plan.window"),
+    arrival: {
+      ...nums(arr, "plan.arrival", ["epochS", "transferTimeS", "periapsisRadiusM", "periapsisAltitudeM", "periapsisSpeedMPerS",
+        "inclinationToDestinationOrbitDeg", "hyperbolicExcessSpeedMPerS"] as const),
+      sphereOfInfluenceM: optNum(arr.sphereOfInfluenceM, "plan.arrival.sphereOfInfluenceM"),
+      direction: str(arr.direction, "plan.arrival.direction"),
+    },
+    insertion,
+  };
+}
+
+function parseObjective(v: unknown): MissionObjectiveDto {
+  const o = obj(v, "mission.objective");
+  const toleranceM = num(o.toleranceM, "mission.objective.toleranceM");
+  if (o.type === "rendezvous") return { type: "rendezvous", distanceM: num(o.distanceM, "mission.objective.distanceM"), toleranceM };
+  if (o.type !== "orbit" && o.type !== "flyby") return bad("mission.objective.type");
+  return {
+    type: o.type,
+    periapsisAltitudeM: num(o.periapsisAltitudeM, "mission.objective.periapsisAltitudeM"),
+    apoapsisAltitudeM: optNum(o.apoapsisAltitudeM, "mission.objective.apoapsisAltitudeM"),
+    direction: o.direction === "retrograde" ? "retrograde" : "prograde",
+    toleranceM,
   };
 }
 
@@ -421,8 +484,6 @@ export function parseMission(v: unknown): MissionDto {
   const o = obj(v, "mission");
   const status = MISSION_STATUSES.find((s) => s === o.status);
   if (!status) bad("mission.status");
-  const objective = obj(o.objective, "mission.objective");
-  if (objective.type !== "orbit" && objective.type !== "flyby") bad("mission.objective.type");
   if (!Array.isArray(o.checks)) bad("mission.checks");
   if (!Array.isArray(o.agreement)) bad("mission.agreement");
   const checks: MissionCheckDto[] = (o.checks as unknown[]).map((c, i) => {
@@ -454,13 +515,7 @@ export function parseMission(v: unknown): MissionDto {
     spacecraftId: str(o.spacecraftId, "mission.spacecraftId"),
     originBodyId: optStr(o.originBodyId, "mission.originBodyId"),
     destinationBodyId: str(o.destinationBodyId, "mission.destinationBodyId"),
-    objective: {
-      type: objective.type,
-      periapsisAltitudeM: num(objective.periapsisAltitudeM, "mission.objective.periapsisAltitudeM"),
-      apoapsisAltitudeM: optNum(objective.apoapsisAltitudeM, "mission.objective.apoapsisAltitudeM"),
-      direction: objective.direction === "retrograde" ? "retrograde" : "prograde",
-      toleranceM: num(objective.toleranceM, "mission.objective.toleranceM"),
-    },
+    objective: parseObjective(o.objective),
     status,
     phase: str(o.phase, "mission.phase"),
     reasons: strArray(o.reasons, "mission.reasons"),
@@ -521,7 +576,48 @@ export function parseMissionTrajectory(v: unknown): MissionTrajectoryDto {
 
 export function parseOrbitPreview(v: unknown): OrbitPreviewDto {
   const o = obj(v, "orbit preview");
-  return { orbit: parseOrbit(o.orbit, "preview.orbit"), warnings: strArray(o.warnings, "preview.warnings") };
+  const p = o.performance === null || o.performance === undefined ? null : obj(o.performance, "preview.performance");
+  return {
+    orbit: parseOrbit(o.orbit, "preview.orbit"), warnings: strArray(o.warnings, "preview.warnings"),
+    relativePositionM: vec3(o.relativePositionM, "preview.relativePositionM"), relativeVelocityMPerS: vec3(o.relativeVelocityMPerS, "preview.relativeVelocityMPerS"),
+    performance: p && {
+      ...nums(p, "performance", ["deltaVMPerS", "massFlowKgPerS", "accelerationMPerS2", "thrustToWeight"] as const),
+      burnTimeS: numOrNull(p.burnTimeS, "performance.burnTimeS"), propellantForRequiredKg: numOrNull(p.propellantForRequiredKg, "performance.propellantForRequiredKg"),
+    },
+  };
+}
+
+function parseVehicleFigure(v: unknown, what: string): VehicleFigureDto {
+  const o = obj(v, what);
+  if (!Array.isArray(o.sources)) bad(`${what}.sources`);
+  return {
+    ...nums(o, what, ["value", "sourceNumber"] as const), sourceUnit: str(o.sourceUnit, `${what}.sourceUnit`), basis: str(o.basis, `${what}.basis`),
+    sources: (o.sources as unknown[]).map((s) => {
+      const q = obj(s, `${what}.source`);
+      return { citation: str(q.citation, "source.citation"), url: str(q.url, "source.url"), retrieved: str(q.retrieved, "source.retrieved") };
+    }),
+    ...(typeof o.note === "string" ? { note: o.note } : {}),
+  };
+}
+
+export function parseVehicles(v: unknown): VehiclesDto {
+  const o = obj(v, "vehicles");
+  if (!Array.isArray(o.entries)) bad("vehicles.entries");
+  return {
+    notes: str(o.notes, "vehicles.notes"),
+    entries: (o.entries as unknown[]).map((e) => {
+      const q = obj(e, "vehicle");
+      const p = obj(q.properties, "vehicle.properties");
+      if (q.kind !== "spacecraft" && q.kind !== "upper-stage") bad("vehicle.kind");
+      return {
+        id: str(q.id, "vehicle.id"), name: str(q.name, "vehicle.name"), kind: q.kind, summary: str(q.summary, "vehicle.summary"),
+        properties: {
+          dryMassKg: parseVehicleFigure(p.dryMassKg, "vehicle.dryMassKg"), propellantKg: parseVehicleFigure(p.propellantKg, "vehicle.propellantKg"),
+          thrustN: parseVehicleFigure(p.thrustN, "vehicle.thrustN"), ispS: parseVehicleFigure(p.ispS, "vehicle.ispS"),
+        },
+      };
+    }),
+  };
 }
 
 export function parseManeuverPreview(v: unknown): ManeuverPreviewDto {
@@ -532,6 +628,87 @@ export function parseManeuverPreview(v: unknown): ManeuverPreviewDto {
     feasible: bool(o.feasible, "preview.feasible"),
     before: parseOrbit(o.before, "preview.before"),
     after: parseOrbit(o.after, "preview.after"),
+  };
+}
+
+/** A list of finite numbers in strictly increasing order (the axes of a survey). */
+function axis(v: unknown, what: string): number[] {
+  if (!Array.isArray(v) || v.length < 2) bad(what);
+  const out = (v as unknown[]).map((x, i) => num(x, `${what}[${i}]`));
+  if (out.some((x, i) => i > 0 && !(x > out[i - 1]!))) bad(`${what} (not increasing)`);
+  return out;
+}
+
+function surveyTable(v: unknown, what: string, rows: number, columns: number): SurveyTable {
+  if (!Array.isArray(v) || v.length !== rows) bad(what);
+  return (v as unknown[]).map((row, j) => {
+    if (!Array.isArray(row) || row.length !== columns) bad(`${what}[${j}]`);
+    return (row as unknown[]).map((x, k) => optNum(x, `${what}[${j}][${k}]`));
+  });
+}
+
+export function parseTransferWindows(v: unknown): TransferWindowsDto {
+  const o = obj(v, "transfer windows");
+  const capture = (["circular", "elliptical", "none"] as const).find((c) => c === o.capture);
+  if (!capture) bad("windows.capture");
+  if (!Array.isArray(o.opportunities)) bad("windows.opportunities");
+  const model = obj(o.model, "windows.model");
+  const departuresS = axis(o.departuresS, "windows.departuresS");
+  const flightTimesS = axis(o.flightTimesS, "windows.flightTimesS");
+  const table = (key: string) => surveyTable(o[key], `windows.${key}`, flightTimesS.length, departuresS.length);
+  return {
+    originBodyId: str(o.originBodyId, "windows.originBodyId"),
+    destinationBodyId: str(o.destinationBodyId, "windows.destinationBodyId"),
+    primaryBodyId: str(o.primaryBodyId, "windows.primaryBodyId"),
+    ...nums(o, "windows", ["analysedAtS", "parkingRadiusM", "periapsisRadiusM", "hohmannFlightTimeS"] as const),
+    capture,
+    apoapsisRadiusM: optNum(o.apoapsisRadiusM, "windows.apoapsisRadiusM"),
+    synodicPeriodS: optNum(o.synodicPeriodS, "windows.synodicPeriodS"),
+    departuresS, flightTimesS,
+    c3M2PerS2: table("c3M2PerS2"),
+    arrivalExcessSpeedMPerS: table("arrivalExcessSpeedMPerS"),
+    departureDeltaVMPerS: table("departureDeltaVMPerS"),
+    insertionDeltaVMPerS: table("insertionDeltaVMPerS"),
+    totalDeltaVMPerS: table("totalDeltaVMPerS"),
+    parkingInclinationDeg: table("parkingInclinationDeg"),
+    parkingRaanDeg: table("parkingRaanDeg"),
+    opportunities: (o.opportunities as unknown[]).map((p, i) => parseOpportunity(p, `windows.opportunities[${i}]`)),
+    model: { method: str(model.method, "windows.model.method"), ...nums(model, "windows.model", ["bodiesInModel", "computeWallTimeS"] as const) },
+  };
+}
+
+export function parseOrbitChange(v: unknown): OrbitChangeDto {
+  const o = obj(v, "orbit change");
+  if (o.mode !== "impulsive" && o.mode !== "finite") bad("orbitChange.mode");
+  if (!Array.isArray(o.burns)) bad("orbitChange.burns");
+  return {
+    referenceBodyId: str(o.referenceBodyId, "orbitChange.referenceBodyId"),
+    mode: o.mode,
+    before: parseOrbit(o.before, "orbitChange.before"),
+    after: parseOrbit(o.after, "orbitChange.after"),
+    burns: (o.burns as unknown[]).map((b, i) => {
+      const k = obj(b, `orbitChange.burns[${i}]`);
+      return {
+        ...nums(k, `orbitChange.burns[${i}]`, ["epochS", "startS", "endS", "progradeMPerS", "normalMPerS", "radialMPerS", "deltaVMPerS", "propellantKg"] as const),
+        feasible: bool(k.feasible, `orbitChange.burns[${i}].feasible`), label: str(k.label, `orbitChange.burns[${i}].label`),
+        after: parseOrbit(k.after, `orbitChange.burns[${i}].after`),
+      };
+    }),
+    ...nums(o, "orbitChange", ["totalDeltaVMPerS", "propellantKg", "availableDeltaVMPerS", "durationS"] as const),
+    feasible: bool(o.feasible, "orbitChange.feasible"),
+    scheduled: bool(o.scheduled, "orbitChange.scheduled"),
+    maneuverIds: strArray(o.maneuverIds, "orbitChange.maneuverIds"),
+  };
+}
+
+export function parseMissionCorrection(v: unknown): MissionCorrectionDto {
+  const o = obj(v, "correction");
+  return {
+    needed: bool(o.needed, "correction.needed"),
+    ...nums(o, "correction", ["deltaVMPerS", "propellantKg", "epochS", "missDistanceM", "toArrivalS"] as const),
+    scheduled: bool(o.scheduled, "correction.scheduled"),
+    message: str(o.message, "correction.message"),
+    mission: parseMission(o.mission),
   };
 }
 

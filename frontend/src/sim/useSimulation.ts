@@ -25,6 +25,7 @@ import { LIMITS } from "../api/types";
 import type { BodyCreateDto, BodyUpdateDto, ContactFrameDto, SimulationEventDto } from "../api/types";
 import { contactSamples, toMotionSample } from "./motion/feed";
 import { MotionBuffer } from "./motion/MotionBuffer";
+import { WARP_MIN_INTERVAL_MS, WarpPace, warpTolerance } from "./warp";
 import {
   mergeEvents,
   toEventView,
@@ -38,6 +39,16 @@ export type Health = "unknown" | "ok" | "down";
 export type ActionResult = { ok: true } | { ok: false; error: string };
 /** Like ActionResult, but a successful create also reports the id the backend assigned. */
 export type CreateResult = { ok: true; id: string } | { ok: false; error: string };
+
+/** An advance to a chosen time that is under way. */
+export interface Warp {
+  targetS: number;
+  startS: number;
+  /** What is at the target, in words ("the departure burn"). */
+  label: string;
+}
+/** How an advance ended: at its target; stopped before it (Pause, Play, a collision, a reset); or on an error (shown as `actionError`). */
+export type WarpOutcome = "arrived" | "stopped" | "failed";
 
 export interface SimulationOptions {
   /** Pause between the end of one Play step and the start of the next. */
@@ -97,6 +108,9 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
   const [health, setHealth] = useState<Health>("unknown");
   const [playing, setPlaying] = useState(false);
   const [stepping, setStepping] = useState(false);
+  const [warp, setWarp] = useState<Warp | null>(null);
+  /** The advance under way; Pause, Play, Step, Reset and unmounting cancel it here at once (state updates come later). */
+  const warpToken = useRef<{ cancelled: boolean } | null>(null);
   const [speedExp, setSpeedExpState] = useState(options.initialSpeedExp ?? 5);
   const setSpeedExp = useCallback((exp: number) => {
     setSpeedExpState(exp);
@@ -147,7 +161,7 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
   const tickMsRef = useRef(tickMs);
   tickMsRef.current = tickMs;
   const playingRef = useRef(false);
-  playingRef.current = playing;
+  playingRef.current = playing || warp !== null;
   /** Bumped by every mutation (and reset): a lookahead step fetched under an older value predates it and is never shown after it. */
   const generation = useRef(0);
   /** The states put on screen (React committed them), newest last, with when: Pause keeps the one that was on screen at the press. */
@@ -260,6 +274,7 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
     void load();
     return () => {
       mounted.current = false;
+      if (warpToken.current) warpToken.current.cancelled = true;
     };
   }, [load]);
 
@@ -312,9 +327,8 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
     }
   }, [enqueue, noteFailure, refreshState]);
 
-  const fetchStep = useCallback(async (): Promise<FetchedStep> => {
+  const fetchStep = useCallback(async (stepS = stepSecondsForExp(speedRef.current)): Promise<FetchedStep> => {
     const gen = generation.current;
-    const stepS = stepSecondsForExp(speedRef.current);
     const res = await enqueue(() => client.step(stepS));
     return { view: toSimulationView(res), events: res.events.map(toEventView), rawEvents: res.events, ...(res.contactFrames ? { contactFrames: res.contactFrames } : {}), stepS, gen, merged: res.warnings?.includes('collisions_merged_fallback') === true };
   }, [client, enqueue]);
@@ -329,12 +343,12 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
    * the displayed time is frozen where it is at that instant. Playing them out (what this did first) kept the planet moving for up to
    * a second after Pause was pressed. They stay buffered, so Resume carries on through them from the frozen time with no jump.
    */
-  const showSteps = useCallback((steps: FetchedStep[], hold = false) => {
+  const showSteps = useCallback((steps: FetchedStep[], hold = false, intervalS = tickMsRef.current / 1000) => {
     for (const s of steps) {
       if (s.gen !== generation.current) continue;
       // `hold` (pause, error): the steps are computed and the backend is already there, but the screen is not: they go into the motion
       // buffer (so Resume carries on through them from where the picture stopped) without committing `sim` or playing them.
-      applySim(s.view, { events: s.rawEvents, ...(s.contactFrames ? { contactFrames: s.contactFrames } : {}), nextStepS: s.stepS, intervalS: tickMsRef.current / 1000 }, !hold);
+      applySim(s.view, { events: s.rawEvents, ...(s.contactFrames ? { contactFrames: s.contactFrames } : {}), nextStepS: s.stepS, intervalS }, !hold);
     }
     const events = steps.flatMap((s) => s.events);
     if (mounted.current && steps.some((s) => s.merged)) setNotice(COLLISION_FALLBACK_NOTICE);
@@ -371,6 +385,7 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
     let fetching = false;
     let started = false;
     let halted = false;
+    let ended = false;
     const buffer: FetchedStep[] = [];
     let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -392,7 +407,8 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
         // The backend stopped the simulation at a contact during this step: there is nothing further to play. Stop here, with the
         // state of the contact on screen; the halt itself is shown by the workspace from `sim.halt`.
         pausedRef.current = true;
-        motion.hold(performance.now());
+        ended = true;
+        motion.settle();
         setPlaying(false);
         return;
       }
@@ -434,14 +450,90 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
       cancelled = true;
       if (timer) clearTimeout(timer);
       flush();
-      motion.hold(performance.now()); // freeze at once, also when nothing was buffered
+      if (!ended) motion.hold(performance.now()); // freeze at once, also when nothing was buffered; a run that ended by itself runs on to its end
     };
   }, [playing, fetchStep, showStep, showSteps, handleStepFailure, tickMs, motion]);
 
+  const cancelWarp = useCallback(() => {
+    if (!warpToken.current) return;
+    warpToken.current.cancelled = true;
+    warpToken.current = null;
+    if (mounted.current) setWarp(null);
+  }, []);
+
+  /**
+   * Advances the simulation to exactly `targetS` in bounded steps (`WarpPace`: their size follows what they cost), one at a time
+   * through the same queue as everything else, each shown as it arrives. Nothing is skipped: burns, collisions and missions on the way
+   * happen as in Play. It ends at the target, at a collision, on an error, or when the user pauses.
+   */
+  const runTo = useCallback(async (targetS: number, label: string): Promise<WarpOutcome> => {
+    const wasMoving = playingRef.current || stepPending.current;
+    cancelWarp();
+    const token = { cancelled: false };
+    warpToken.current = token;
+    pausedRef.current = true; // the Play loop stops now; steps it still has in flight are held as on Pause
+    setPlaying(false);
+    const finish = (outcome: WarpOutcome): WarpOutcome => {
+      if (warpToken.current === token) {
+        warpToken.current = null;
+        if (mounted.current) setWarp(null);
+        motion.settle(); // it ended by itself: the picture runs on to the state it ended at (a pause freezes it instead)
+      }
+      return outcome;
+    };
+    try {
+      // Play may be a few steps ahead of the screen: start from where the simulation really is
+      if (wasMoving || latestSim.current === null || (motion.latestTimeS ?? 0) > latestSim.current.simulationTimeS) await enqueue(() => refreshState());
+    } catch (e) {
+      await handleStepFailure(e);
+      return finish("failed");
+    }
+    const startS = latestSim.current?.simulationTimeS ?? 0;
+    const totalS = targetS - startS;
+    if (token.cancelled) return finish("stopped");
+    if (!(totalS > warpTolerance(targetS))) return finish("arrived");
+    setWarp({ targetS, startS, label });
+    let nowS = startS;
+    const pace = new WarpPace(totalS);
+    let refusals = 0;
+    while (!token.cancelled && mounted.current) {
+      const remainingS = targetS - nowS;
+      if (remainingS <= warpTolerance(targetS)) return finish("arrived");
+      const stepS = Math.min(LIMITS.maxStepS, pace.next(remainingS));
+      const beganMs = performance.now();
+      stepPending.current = true;
+      setStepping(true);
+      try {
+        const step = await fetchStep(stepS);
+        const wallMs = performance.now() - beganMs;
+        pace.done(stepS, wallMs);
+        refusals = 0;
+        nowS = step.view.simulationTimeS;
+        showSteps([step], false, Math.max(wallMs, WARP_MIN_INTERVAL_MS) / 1000);
+        if (step.view.halt) return finish("stopped");
+        const early = WARP_MIN_INTERVAL_MS - wallMs;
+        if (early > 0) await new Promise((r) => setTimeout(r, early));
+      } catch (e) {
+        // too much for one step (the backend rolled it back): ask for less, a few times
+        if (e instanceof ApiError && e.code === "step_timeout" && ++refusals <= 5) {
+          pace.refused(stepS);
+          continue;
+        }
+        await handleStepFailure(e);
+        return finish("failed");
+      } finally {
+        stepPending.current = false;
+        if (mounted.current) setStepping(false);
+      }
+    }
+    return finish("stopped");
+  }, [cancelWarp, enqueue, fetchStep, handleStepFailure, motion, refreshState, showSteps]);
+
   const play = useCallback(() => {
+    cancelWarp();
     pausedRef.current = false;
     setPlaying(true);
-  }, []);
+  }, [cancelWarp]);
   /**
    * `pressedAtMs`: when the Pause button physically went down (the event's timestamp). The browser runs this handler only after the frame
    * and the tasks that were due at the press (a frame being drawn, the release timer), so the picture freezes at the frame on screen at
@@ -449,6 +541,7 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
    * stays in the motion buffer, held like the look-ahead, so Resume carries on through it).
    */
   const pause = useCallback((pressedAtMs?: number) => {
+    cancelWarp();
     pausedRef.current = true;
     motion.hold(performance.now(), pressedAtMs); // the picture stops now, not when React gets round to the effect cleanup
     if (pressedAtMs !== undefined) {
@@ -467,15 +560,17 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
       }
     }
     setPlaying(false);
-  }, [motion]);
+  }, [cancelWarp, motion]);
   const stepOnce = useCallback(() => {
+    cancelWarp();
     pausedRef.current = true;
     motion.hold(performance.now());
     setPlaying(false);
     return doStep();
-  }, [doStep, motion]);
+  }, [cancelWarp, doStep, motion]);
 
   const reset = useCallback(async (): Promise<ActionResult> => {
+    cancelWarp();
     discardLookahead.current = true;
     generation.current += 1;
     setPlaying(false);
@@ -487,7 +582,7 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
         setLayoutEpoch((n) => n + 1);
       }
     });
-  }, [act, client, applySim]);
+  }, [act, cancelWarp, client, applySim]);
 
   const createBody = useCallback(
     async (body: BodyCreateDto): Promise<CreateResult> => {
@@ -552,7 +647,11 @@ export function useSimulation(client: SimulationClient, options: SimulationOptio
     notice,
     dismissNotice: () => setNotice(null),
     health,
-    playing,
+    /** The simulation is moving: in Play, or on the way to a chosen time. */
+    playing: playing || warp !== null,
+    /** The advance to a chosen time under way, or null. */
+    warp,
+    runTo,
     stepping,
     speedExp,
     stepSeconds: stepSecondsForExp(speedExp),
