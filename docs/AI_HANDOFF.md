@@ -121,7 +121,8 @@ so a slow client cannot write into a universe it no longer shows. The startup un
 2. `_capture()`;
 3. `_advance(target)`: a pair already touching and closing halts at once (`_flight_touching`); otherwise the step is cut at
    history grid times and (by `_flight_advance`) at manoeuvre node times, so the engine lands exactly on them;
-4. `_advance_to` integrates in chunks limited by a curvature criterion (`_chunk_limit`, D-063) and after each chunk asks
+4. `_advance_to` integrates in chunks no longer than contacts can be ruled out or seen (`backend/chunking.py`, D-063, D-078: **a new force on
+   satellites must be added to the disturbances there**, or contacts can be missed) and after each chunk asks
    `_flight_halt_contacts()` whether a recorded contact must stop the simulation;
 5. `_verify_finite()`, `_flight_evaluate()` (missions are judged), commit guard, history sample, `_publish()`.
 
@@ -399,6 +400,7 @@ Full log: `context/DECISIONS.md` (append-only; D-001 … D-072). The ones to kno
 | D-030 | Systems with moons use the PRS23 step criterion |
 | D-053 | The canvas boundary: typed display inputs only (`render/contract.ts`, `canvasBoundary.test.ts`) |
 | D-063 | Collision detection chunks steps by a curvature criterion |
+| D-078 | In universes with a spacecraft, closed orbits that cannot touch no longer shorten the chunks |
 | D-068 | Smooth playback: look-ahead steps drawn through an interpolating motion buffer |
 | D-069 | The collision-engine repair checkpoint; collision physics paused |
 | **D-070** | **Space Mission Design.** Spacecraft are particles of the universe's own simulation; a `SpaceflightBook` of immutable records copied with every checkpoint; impulsive burns at exact integration targets and finite burns as `additional_forces` with analytic mass; PRS23 for universes with a spacecraft; planner = patched-conic first guess + N-body shooting on a private copy, deliberately narrow; missions judged on the actual state; no integrator in the browser |
@@ -510,7 +512,7 @@ an id or an ordering that depends on one.
 | Earth–Moon preset has no Sun | Measured: the Sun moves a lunar arrival by about 317 km. A plan made there is a plan for that two-body universe. |
 | Three transfer geometries | Planet parking orbit → that planet's moon (no plane change), back from a moon to its planet, and between two bodies of one primary. No gravity assist. Transfers faster than the fastest ellipse (about two days to the Moon) are refused. |
 | Manoeuvre preview | Two-body about the reference body (labelled so in the UI); mission plans are N-body. |
-| Mission design in the full Solar System presets | 9 bodies: browser journey. 21 bodies: works, but a year of flight takes about 45 s. |
+| Mission design in the full Solar System presets | 9 bodies: browser journey. 21 bodies: a year of flight takes about 13 s (D-078). |
 | Collision outcomes | Provisional models (D-059), not independently reviewed; at most 8 fragments and 2 debris parcels per event. |
 | Visual verification | Screenshots from Chrome on one machine, with software WebGL and (2026-12-25) with its graphics card. No other browser or GPU. |
 | Persistence | Saved every 3 s, so a killed backend can lose the last seconds. The files belong to one machine and version. |
@@ -547,7 +549,7 @@ An agent continuing before step 1 is done should branch from the newest branch o
 the checkpoint nor the mission-design work.
 
 **Stacked on #27 since then:** pull request #28 (collision outcomes everywhere, persistence; D-072; tip `6d060b1`), and on top of it the
-branch `feature/space-mission-design` (D-073 to D-077), pull request #29. What each commit did: [DEVLOG.md](DEVLOG.md).
+branch `feature/space-mission-design` (D-073 to D-078), pull request #29. What each commit did: [DEVLOG.md](DEVLOG.md).
 
 ## 20. Before you modify a subsystem
 

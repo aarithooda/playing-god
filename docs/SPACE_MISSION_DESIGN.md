@@ -5,7 +5,7 @@ from classical elements, manoeuvres that change the simulated state, and mission
 judged on what the simulation actually did.
 
 This document is the reference for the feature: how to use it, how it is built, the physics and its assumptions, what was verified
-and to what tolerance, and what is not implemented. Decision records: D-070 and D-073 to D-077 in [`context/DECISIONS.md`](../context/DECISIONS.md).
+and to what tolerance, and what is not implemented. Decision records: D-070 and D-073 to D-078 in [`context/DECISIONS.md`](../context/DECISIONS.md).
 Endpoint contract: the "Space Mission Design" section of [`context/API_CONTRACT.md`](../context/API_CONTRACT.md).
 
 **Maturity.** Implemented and verified for the cases listed in section 7. Two transfer geometries are supported (a planet to its own
@@ -275,6 +275,12 @@ step is at least 250 times larger. What this does and does not change:
   worker thread.
 - The step time limit and its rollback are unchanged and remain the last line of defence for a stall nothing cures.
 
+**How long the simulation may run without looking for contacts** (`backend/chunking.py`). REBOUND finds contacts along straight pieces of path, so a
+long step is cut into pieces short enough for that, unless it is certain that no two bodies can meet. In a universe with a spacecraft three reasons
+count: the path is nearly straight; the two are out of each other's reach; or both are on closed orbits whose shells do not touch, and a bound on
+all disturbances says for how long that stays so. With the third, the moons of the Solar System no longer hold it to 19 minutes at a time. After a
+year of flight between planets the position of a spacecraft differs by 0.6 m from the one computed with the short pieces.
+
 ### 5.9 Transfer between two bodies of one primary (`interplanetary.py`)
 Earth to Mars, or Io to Europa. The craft circles the origin on any bound orbit with `e < 0.9`.
 
@@ -480,7 +486,8 @@ run are in `docs/ENGINEERING_STATUS.md` §20.
   no deep-space manoeuvres and no transfers of more than one revolution. No free-return or low-energy transfers; no launch from the surface; no landing.
 - **Rendezvous** (section 5.13): two burns and corrections, no attitude, no relative navigation, no docking. The target must coast.
 - **A long wait in the parking orbit** is flown, not skipped: the other bodies turn its plane, and it takes time to compute. Design a transfer
-  between planets close to its window. In the 21-body preset the simulation needs about 45 s for a year without a spacecraft.
+  between planets close to its window. In the 21-body preset a year of
+  flight between planets takes about 13 s, a year in low Earth orbit about 46 s, and a year without a spacecraft about 40 s.
 - **Planning time** is bounded (60 s by default); a plan that cannot be found in time returns `no_solution` with the reason. Transfers
   faster than the fastest ellipse from the parking orbit (about two days to the Moon from low Earth orbit) would need a hyperbolic
   departure and are refused. A requested flight time is the two-body time to the destination's distance; the planned flight is a few

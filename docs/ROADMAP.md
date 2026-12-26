@@ -50,8 +50,8 @@ the simulated state, stop-on-contact. Reference and limits: [SPACE_MISSION_DESIG
    a. ~~**Rendezvous** with another spacecraft~~ DONE 2026-12-26 (D-075). Docking is not modelled.
    b. ~~**Return leg**: from a moon to its planet, then home from another planet~~ DONE 2026-12-26 (D-076).
    c. ~~**Stages**: separate propulsion per stage~~ DONE 2026-12-26 (D-077). Boosters that burn side by side are not modelled.
-   d. **Speed over long coasts** with moons: about 45 s per simulated year in the 21-body preset. A symplectic integrator between encounters
-      would need its own validation.
+   d. ~~**Speed over long coasts** with moons~~ DONE 2026-12-26 (D-078): 13 s per simulated year of flight between planets, 46 s before. A universe without a spacecraft
+      keeps its validated chunks and takes 40 s.
    e. J2 and drag as optional models.
 
 ## Then (in order)

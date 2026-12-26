@@ -419,3 +419,19 @@ Decision D-077, reference in SPACE_MISSION_DESIGN.md §5.16. Same machine as §1
 | A flight saved in the middle of a burn by the versions of #28 and of `d247da2`, read by this one | continues and ends in the same place to the last digit. Before the fix every step failed |
 
 Found on the way: a test that starts the whole application opened the universes saved on the machine it ran on. All tests now run with saving off.
+
+## 21. Long coasts (2026-12-26)
+
+Decision D-078, reference in SPACE_MISSION_DESIGN.md §5.8. Same machine as §17. Times are of one process on an otherwise idle machine, 21 bodies.
+
+| Check | Result |
+|---|---|
+| Backend suite (six parts at once), then the three timing tests | 2002 passed; 3 passed, trajectory baseline included |
+| Seven deliberate errors in the bound (constants, sensitivity, disturbance, satellites of satellites, what the drift rests on) | each fails a test |
+| `e2e:interplanetary`, `e2e:rendezvous`, `e2e:homeward`, `e2e:apollo`, `e2e:mission`, `e2e:collision`, `e2e` | passed |
+| A year between planets | 46.5 s before, 12.7 s now; REBOUND alone needs 8.1 s. The end positions differ by 0.55 m |
+| A year in low Earth orbit; a year without a spacecraft | 45.9 s; 40.2 s |
+| Ten days in low orbit about Earth, the Moon, Mars, Europa | 2.9, 2.6, 5.2, 2.4 s before; 1.3, 1.0, 1.0, 2.9 s now |
+| Half a day of a spacecraft among 40 crossing rocks (two runs) | 1.2 and 1.4 s before; 1.8 and 2.4 s now |
+
+The frontend is unchanged, so its own suites were not run again.

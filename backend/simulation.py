@@ -1237,12 +1237,12 @@ class SimulationService(SpaceflightMixin):
         """The longest chunk in which no contact can be missed (backend/chunking.py): short enough for the swept test, or shorter than any
         pair needs to meet."""
         particles = list(self._sim.particles)
-        coasting = frozenset()
+        orbiting = frozenset()
         if self._flight.craft:
             burning = {m.craft_id for m in self._flight.executing()}
-            coasting = {k for k, p in enumerate(particles) if p.name in self._flight.craft and p.name not in burning}
+            orbiting = {k for k, p in enumerate(particles) if p.name not in burning}
         return chunk_limit([(p.m, p.r, (p.x, p.y, p.z), (p.vx, p.vy, p.vz)) for p in particles], G_SI, CURVATURE_FRACTION,
-                           coasting)
+                           orbiting)
 
     def _verify_finite(self) -> None:
         for p in self._sim.particles:

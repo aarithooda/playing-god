@@ -113,3 +113,16 @@ The branch is pull request #29, stacked on #28. Its checks passed on GitHub (bac
   the files of both earlier versions now continue to the last digit.
 - A test started the whole application and with it opened the universes saved on this machine. Only a start counter had changed. No test can reach them now.
 - Three tests of the whole app failed whenever something else used the machine: they had five seconds. The limit only ends a test that hangs, so it is thirty now.
+
+## 2026-12-26 — Long coasts (D-078)
+
+- A simulated year with a spacecraft among 21 bodies takes 13 s instead of 46 s. In orbit about Earth, the Moon or Mars, ten days take between a half and a fifth of the time.
+  Where nothing can be gained it is slower: 20 % in a low orbit about Europa, 40 to 80 % in a crowd of 40 crossing rocks.
+- `chunking.py`: the closed-orbit argument for every satellite. Moons count as each other's disturbances; a satellite's satellite moves with it.
+
+*Learnt:*
+- The plan was a symplectic integrator. Measuring first showed that more than 80 % of the time was spent around the integrator, not in it.
+- My first tests of the new bound integrated random systems and watched for contacts. They passed. They also passed with the bound made a hundred times too generous.
+  The tests that count check the shells, the disturbance, the sensitivity and the time separately; breaking any of them on purpose now fails one test.
+- In a crowd of rocks the new search first cost seven times as much, because it worked out a safe time for pairs that a crossing pair had already overruled. It asks for the hard
+  limits first now.

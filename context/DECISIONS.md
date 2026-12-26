@@ -778,3 +778,16 @@ Extends D-070, whose planner knew one geometry (a planet to its own moon).
 - **Spacecraft without stages go through the old formulas**, and their flights are identical bit for bit.
 - **At most four stages**, in series. Engines that burn side by side (boosters) are not modelled.
 - **Planned paths are sampled where they bend**, and drawn round between the samples like the trails. The samples themselves are untouched.
+
+## D-078 — Long coasts: what cannot meet is not watched (2026-12-26)
+
+- **The integrator was not the problem.** Of 46 s for a simulated year with 21 bodies and a spacecraft, REBOUND needed 8. The rest went into stopping every 19 minutes to look for
+  contacts, because Phobos circles 6,000 km above Mars. A symplectic integrator, the plan until now, would have bought little and needed its own validation.
+- **Closed orbits whose shells do not touch cannot meet**, for as long as the bound on every disturbance says. Until now the argument was used for spacecraft
+  only. It covers all satellites now, neighbours in the same family included. The year takes 13 s, and the spacecraft ends 0.6 m
+  from where it ended before.
+- **The bound is proved piece by piece**, not by the absence of collisions: real disturbances cancel, and an integration does not notice a bound a hundred times too
+  generous. Each piece has a test that fails when that piece is weakened.
+- **Only in universes with a spacecraft.** Without one the chunks, and with them the trajectories, stay as validated to the last bit. Such a year still takes 40 s.
+- **Price:** where the argument buys nothing, looking for it still costs: a low orbit about Europa takes 20 % longer than before, a crowd of 40 crossing rocks with a
+  spacecraft 40 to 80 % longer.
