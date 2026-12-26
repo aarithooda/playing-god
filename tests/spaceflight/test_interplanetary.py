@@ -194,12 +194,22 @@ def test_the_live_simulation_flies_the_plan_and_verifies_the_orbit(mode):
     departure, insertion = mission.agreement
     # 240 days of flight amplify round-off; the tolerance of the published check is 1 km
     assert departure["positionDifferenceM"] < 1.0 and insertion["ok"], insertion
-    if mode == "impulsive":
-        assert mission.outcome["periapsisAltitudeM"] == pytest.approx(400e3, abs=2e3)
-        assert mission.outcome["apoapsisAltitudeM"] == pytest.approx(400e3, abs=2e3)
+    assert mission.outcome["periapsisAltitudeM"] == pytest.approx(400e3, abs=2e3)
+    assert mission.outcome["apoapsisAltitudeM"] == pytest.approx(400e3, abs=2e3)
     # seen from outside: the craft is at Mars, in the state the API publishes
     craft = next(b for b in svc.snapshot().bodies if b.id == craft_id)
     assert craft.spacecraft.orbit.referenceBodyId == "body-mars" and craft.spacecraft.orbit.regime == "bound"
+
+
+@pytest.mark.parametrize("objective", [{"periapsisAltitudeM": 400e3}, {"periapsisAltitudeM": 400e3, "apoapsisAltitudeM": 9000e3}], ids=["circular", "elliptical"])
+def test_a_long_insertion_burn_still_ends_in_the_orbit_asked_for(objective):
+    """A circle takes 214 s of thrust, a tenth of a revolution: a burn along the velocity, centred on the periapsis, ends 50 km off the circle."""
+    svc, _, mission_id = ready(objective=objective, thrust=1.5e5)
+    plan = svc.plan_mission(mission_id, MissionPlanRequest(burnMode="finite", **WINDOW)).plan
+    assert plan["insertion"]["cutoffS"] - plan["insertion"]["ignitionS"] > 120.0 and plan["warnings"] == []
+    orbit = plan["predictedOrbit"]
+    assert orbit["periapsisRadiusM"] - R_MARS == pytest.approx(400e3, abs=100.0)
+    assert orbit["apoapsisRadiusM"] - R_MARS == pytest.approx(objective.get("apoapsisAltitudeM", 400e3), abs=100.0)
 
 
 def test_a_flyby_is_observed_at_its_closest_approach():
@@ -210,6 +220,24 @@ def test_a_flyby_is_observed_at_its_closest_approach():
     mission = finish(svc, mission_id)
     assert mission.status == "completed", mission.reasons
     assert mission.outcome["closestApproachAltitudeM"] == pytest.approx(900e3, abs=5e3)
+
+
+def test_the_way_home_from_another_planet_is_a_transfer_like_the_way_there():
+    svc = service()
+    survey = svc.transfer_windows(TransferWindowRequest(**{**SURVEY, "originBodyId": "body-mars", "destinationBodyId": "body-earth", "parkingAltitudeM": 400e3}))
+    window = survey.opportunities[0]
+    departure, flight = window["departureS"], window["flightTimeS"]
+    fly(svc, departure - 2 * DAY)
+    craft, _ = svc.add_spacecraft(SpacecraftCreate(name="Home", dryMassKg=4000.0, propellantKg=40000.0, thrustN=8.0e5, ispS=450.0,
+                                                   orbit={"centralBodyId": "body-mars", "periapsisAltitudeM": 400e3, **window["parkingPlane"]}))
+    mission = svc.create_mission(MissionCreate(name="Home", spacecraftId=craft.id, destinationBodyId="body-earth",
+                                               objective={"periapsisAltitudeM": 400e3, "apoapsisAltitudeM": 35786e3}))
+    planned = svc.plan_mission(mission.id, MissionPlanRequest(departureS=departure, arrivalS=departure + flight))
+    assert planned.status == "planned" and planned.plan["kind"] == "interplanetary", planned.reasons
+    svc.commit_mission(mission.id)
+    done = finish(svc, mission.id)
+    assert done.status == "completed", (done.phase, done.reasons)
+    assert done.outcome["periapsisAltitudeM"] == pytest.approx(400e3, abs=2e3)
 
 
 # ---------- mid-course correction ----------

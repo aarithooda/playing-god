@@ -230,6 +230,8 @@ def test_finite_burns_are_planned_with_their_gravity_losses_and_flown_as_planned
     assert result.status == "completed" and ("in_progress", "departure burn") in phases
     assert max(a["positionDifferenceM"] for a in result.agreement) < 1.0
     assert result.outcome["semiMajorAxisM"] == pytest.approx(plan["predictedOrbit"]["semiMajorAxisM"], abs=50.0)
+    assert plan["predictedOrbit"]["periapsisRadiusM"] - R_MOON == pytest.approx(100.0e3, abs=100.0)  # not only on average: a circle
+    assert plan["predictedOrbit"]["apoapsisRadiusM"] - R_MOON == pytest.approx(100.0e3, abs=100.0)
 
 
 def test_a_flyby_mission_is_judged_at_the_closest_approach():
