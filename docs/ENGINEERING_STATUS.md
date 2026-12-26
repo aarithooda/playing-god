@@ -476,3 +476,14 @@ that journey timed out for a reason that was not found; the page still waited fo
 takes 0.026 m/s in the median and 0.147 at most, 12.6 m/s per metre of error at the departure to within 0.01 m/s; the eight flights with the largest trims were flown on, and all reached
 their orbit. The error comes from the last digit of the positions (30 µm at 1 AU): with the origin at Earth, the scatter after a day in a low orbit falls from 2.0 mm to
 0.0004 mm. The journey now compares the trim with the error it corrects.
+
+## 24. Node 26 (2026-12-26)
+
+Decision D-082. A fresh clone from GitHub with this change, Node 26.15.1 and npm 11.21.3, on the machine of §17.
+
+| Check | Result |
+|---|---|
+| The code as it was, on Node 26 | `npm ci`, `tsc` and build OK; 10 of 896 unit tests failed (Node's own `localStorage`) |
+| With the change: `tsc`, Vitest, build | clean; 896 passed; OK |
+| Playwright, stubbed API, one worker | 21 passed |
+| All nine journeys against the real backend (graphics card) | all passed |

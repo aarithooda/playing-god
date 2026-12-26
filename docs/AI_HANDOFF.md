@@ -393,7 +393,7 @@ Tests: `tests/spaceflight/test_step_collapse.py` (reproduces the collapse on pla
 
 ## 16. Architectural decisions that matter most
 
-Full log: `context/DECISIONS.md` (append-only; D-001 … D-081). The ones to know before changing anything:
+Full log: `context/DECISIONS.md` (append-only; D-001 … D-082). The ones to know before changing anything:
 
 | Decision | Content |
 |---|---|
@@ -414,7 +414,7 @@ Full log: `context/DECISIONS.md` (append-only; D-001 … D-081). The ones to kno
 
 ## 17. Tests: architecture, commands, expected results
 
-**Prerequisites:** Python **3.11** (`.python-version`), Node **20** (`.nvmrc`), `npm ci` (never `npm install`).
+**Prerequisites:** Python **3.11** (`.python-version`), Node **26** (`.nvmrc`), `npm ci` (never `npm install`).
 
 ```bash
 # install (repository root)
@@ -471,8 +471,7 @@ Later results: `ENGINEERING_STATUS.md` §16 to §20. `E2E_GPU=1` runs the missio
 | `npm run e2e:mission` | 9 `PASS` lines, then `ALL PASSED` |
 | `npm run e2e:collision` | 10 `PASS` lines, then `ALL PASSED` |
 
-`scripts/run_tests.py` checks the environment first and **refuses to run with a Node major other than 20**; on another Node, run
-the commands one by one (they pass on Node 22).
+`scripts/run_tests.py` checks the environment first and **refuses to run with a Node major other than 26** (D-082).
 
 **Where the tests are:**
 
@@ -527,7 +526,7 @@ an id or an ordering that depends on one.
 | Persistence | Saved every 3 s, so a killed backend can lose the last seconds. The files belong to one machine and version. |
 | Planner copies | Collisions are off in the planner's copies, so two bodies that would touch in the live universe can pass through each other's centre there; such a design ends at its time budget with that reason. |
 | Step-collapse threshold | Rests on a physical bound and on the suites staying bit-identical, not on a proof. If a healthy system ever stepped below it the cost would be speed, not accuracy. |
-| `scripts/run_tests.py` | Requires Node 20 exactly. |
+| `scripts/run_tests.py` | Requires Node 26 exactly. |
 | Stale documents | `context/HANDOFF.md`, `STATUS.md`, `TASKS.md`, `WORKLOG.md` and the collision plans describe earlier phases. |
 | Bundle size | The production build is one chunk above 500 kB. |
 

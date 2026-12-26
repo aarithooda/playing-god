@@ -174,3 +174,8 @@ The branch is pull request #29, stacked on #28. Its checks passed on GitHub (bac
 - A limit in a test needs a reason, not a margin over the first value seen. And an explanation is a hypothesis until something has been measured that could have refuted it.
 - "Passed, but one request failed" is a failure. Everything the second fault needed to be found followed from not waving the first one through.
 - Two numbers everybody can look up were worth more than ten of my own: the plane of the space station's orbit turns five degrees a day, and it sinks two kilometres a month.
+
+## 2026-12-26 — Node 26 (D-082)
+- The owner's new machine has Node 26, and Node 20 is out of support. Everything that names a version says 26 now, GitHub's checks included.
+- Ten unit tests failed on it, about the stored theme and the entry sequence: Node's own `localStorage` hid the one of the simulated page. One switch for the test processes.
+- *Learnt:* the unchanged code went through the new version first. Type check and build were clean; only the tests showed that something was different.

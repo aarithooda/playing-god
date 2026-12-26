@@ -825,3 +825,11 @@ Extends D-070, whose planner knew one geometry (a planet to its own moon).
   is designed in 5.7 s instead of 1.1.
 - **The contact search had to learn both** (D-078): an orbit that sinks leaves its shell. Drag is a disturbance that grows on the way down; flattening widens the shell by a
   measured amount with a margin of two. Without the forces its answers are the same to the last bit.
+
+## D-082 — Node 26, and no other (2026-12-26)
+
+- **Owner's decision.** Node 20 has had no support since 2026-04-30. Node 26 is the long-term release since 2026-10-28 and is supported until 2029-04-30. `.nvmrc`, `engines`,
+  CI and `scripts/run_tests.py` say 26; it replaces the pin to 20 (D-068). npm only warns on another version, `run_tests.py` refuses it.
+- **One thing broke:** ten unit tests about the stored theme and the entry sequence. Node now has a `localStorage` of its own, undefined unless it is given a file, and Vitest does
+  not put the one of jsdom over it. The test processes run with `--no-experimental-webstorage`. The application was never affected: a browser has its own.
+- **GitHub's actions** (`checkout`, `setup-node`, `setup-python`, `upload-artifact`) went to v7, which runs on Node 24. The versions before were built for Node 20, and GitHub warned of it.
