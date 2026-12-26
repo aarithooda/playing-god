@@ -18,7 +18,7 @@ from typing import NamedTuple, Optional
 
 from backend.collisions import StepCollapseGuard, select_ias15
 from backend.spaceflight import lambert, orbits
-from backend.spaceflight.dynamics import Hierarchy, build_hierarchy, gravitators, particle_index
+from backend.spaceflight.dynamics import Hierarchy, build_hierarchy, coast, gravitators, particle_index
 
 DEFAULT_DEPARTURES = 72
 DEFAULT_FLIGHTS = 48
@@ -139,7 +139,7 @@ class Ephemeris:
                 check()
             if every is not None and not any(k % self.stride[i] == 0 and k <= last[i] for i in ids):
                 continue
-            sim.integrate(self.t0 + self.h * k)
+            coast(sim, self.t0 + self.h * k)
             q = sim.particles[p]
             for i, j in zip(ids, index):
                 if every is not None and (k % self.stride[i] or k > last[i]):

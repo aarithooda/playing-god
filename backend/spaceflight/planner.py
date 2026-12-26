@@ -32,8 +32,8 @@ from typing import Optional
 from backend.collisions import StepCollapseGuard, select_ias15
 from backend.spaceflight import orbits
 from backend.spaceflight.craft import Spacecraft
-from backend.spaceflight.dynamics import (ActiveBurn, ThrustForce, build_hierarchy, gravitators, particle_index,
-                                          relative_state)
+from backend.spaceflight.dynamics import (ActiveBurn, ThrustForce, build_hierarchy, coast, gravitators, particle_index,
+                                          relative_state, surroundings_here)
 from backend.spaceflight.drive import Drive
 from backend.spaceflight.propulsion import exhaust_velocity
 
@@ -129,9 +129,13 @@ class _Watch:
 _DESIGN = threading.local()  # .watch: the watch of the design running in this thread (one design, many copies)
 
 
-def _integrate(sim, t: float) -> None:
-    """`sim.integrate(t)` on a planner copy; an integration the watch stopped is a timeout, never a silently shorter flight."""
-    sim.integrate(t)
+def _integrate(sim, t: float, burning: bool = False) -> None:
+    """`sim.integrate(t)` on a planner copy; an integration the watch stopped is a timeout, never a silently shorter flight. `burning`: a force is
+    bound to it already."""
+    if burning:
+        sim.integrate(t)
+    else:
+        coast(sim, t)
     watch = getattr(_DESIGN, "watch", None)
     if watch is not None and watch.expired:
         raise PlannerTimeout()
@@ -194,11 +198,11 @@ class _Flyer:
         pre = relative_state(p, q)
         left = self.left(propellant, window.propellant_kg)
         for k, leg in enumerate(window.legs):
-            force = ThrustForce()
+            force = ThrustForce(surroundings_here())
             select_ias15(sim)
             force.bind(sim, [ActiveBurn(self.craft_id, reference_id, orbits.unit(components), leg.thrust_n, leg.thrust_n / exhaust_velocity(leg.isp_s),
                                         leg.mass_kg, leg.start_s)])
-            _integrate(sim, leg.end_s)
+            _integrate(sim, leg.end_s, burning=True)
             force.release(sim)
             if force.errors:
                 raise RuntimeError("thrust force failed in the planner:\n" + force.errors[-1])

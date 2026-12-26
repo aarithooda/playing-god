@@ -25,6 +25,11 @@ class OrbitOut(BaseModel):
     eccentricity: Optional[float] = None
     inclinationDeg: Optional[float] = None  # to the simulation's x-y plane
     raanDeg: Optional[float] = None
+    equatorInclinationDeg: Optional[float] = None  # to the equator of the reference body, when it is a planet whose axis is known
+    equatorRaanDeg: Optional[float] = None  # counted from where that equator goes down through the x-y plane (Earth: the vernal equinox)
+    # How fast the bulge of the planet turns the plane and the long axis: first-order averages; null unless flattening is switched on and the orbit is closed.
+    nodeDriftDegPerDay: Optional[float] = None
+    periapsisDriftDegPerDay: Optional[float] = None
     argPeriapsisDeg: Optional[float] = None
     trueAnomalyDeg: Optional[float] = None
     periapsisRadiusM: Optional[float] = None
@@ -51,6 +56,15 @@ class StageOut(BaseModel):
     deltaVMPerS: float  # what this stage still adds, pushing everything above it
 
 
+class AirOut(BaseModel):
+    """The air a spacecraft flies through; only in a universe that counts it."""
+
+    bodyId: str
+    densityKgPerM3: float
+    dragMPerS2: float
+    sizeLostPerRevolutionM: Optional[float] = None  # by how much one revolution at the present rate lowers the semi-major axis; null when unbound
+
+
 class SpacecraftOut(BaseModel):
     """Masses and engine are those of the spacecraft itself; `stages` are attached below it, in the order they burn."""
 
@@ -65,6 +79,9 @@ class SpacecraftOut(BaseModel):
     deltaVRemainingMPerS: float  # Tsiolkovsky, stage after stage, from the propellant on board
     thrusting: bool
     homeBodyId: Optional[str] = None
+    dragAreaM2: float
+    dragCoefficient: float
+    air: Optional[AirOut] = None
     orbit: Optional[OrbitOut] = None  # null only in a universe without any gravitating body
 
 
@@ -119,11 +136,21 @@ class MissionOut(BaseModel):
     updatedAtS: float
 
 
+class ForcesOut(BaseModel):
+    """What acts on spacecraft besides the gravity of points, and on which bodies of this universe it is known."""
+
+    oblateness: bool
+    drag: bool
+    flattenedBodyIds: list[str]
+    airBodyIds: list[str]
+
+
 class SpaceflightOut(BaseModel):
-    """Manoeuvre nodes and missions of a universe; part of a state response only when there are any."""
+    """Manoeuvre nodes, missions and switched-on forces of a universe; part of a state response only when there are any."""
 
     maneuvers: list[ManeuverOut]
     missions: list[MissionOut]
+    forces: Optional[ForcesOut] = None  # null: neither is switched on
 
 
 class HaltOut(BaseModel):

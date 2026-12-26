@@ -10,6 +10,8 @@ dry mass + propellant, of itself and of the stages still attached; the book is t
 from dataclasses import dataclass, field, replace
 from typing import Optional
 
+from backend.spaceflight.environment import AREA_M2, DRAG_COEFFICIENT, Forces
+
 Vec = tuple[float, float, float]
 State = tuple[Vec, Vec]  # (position, velocity) relative to a reference body
 
@@ -49,6 +51,8 @@ class Spacecraft:
     home_body_id: Optional[str]  # the body it was placed around (provenance only; the live reference body is computed)
     created_at_s: float
     stages: tuple = ()
+    drag_area_m2: float = AREA_M2  # what the air meets, on average (environment.py)
+    drag_coefficient: float = DRAG_COEFFICIENT
 
     @property
     def total_propellant_kg(self) -> float:
@@ -82,6 +86,8 @@ class Spacecraft:
 
     def to_digest(self) -> list:
         own = [float(v).hex() for v in (self.dry_mass_kg, self.propellant_kg, self.thrust_n, self.isp_s)]
+        if (self.drag_area_m2, self.drag_coefficient) != (AREA_M2, DRAG_COEFFICIENT):
+            own += [float(self.drag_area_m2).hex(), float(self.drag_coefficient).hex()]
         return own + [[s.name, *(float(v).hex() for v in (s.dry_mass_kg, s.propellant_kg, s.thrust_n, s.isp_s))] for s in self.stages]
 
 
@@ -195,13 +201,14 @@ class SpaceflightBook:
     halt: Optional[Halt] = None
     seq: int = 0  # ids of manoeuvres and missions; never reused inside one engine state lineage
     physics_epoch: int = 0  # +1 whenever the universe changes in a way a stored plan did not foresee
+    forces: Forces = Forces()  # what acts on spacecraft besides the gravity of points
 
     def copy(self) -> "SpaceflightBook":
-        return SpaceflightBook(dict(self.craft), dict(self.maneuvers), dict(self.missions), self.halt, self.seq, self.physics_epoch)
+        return SpaceflightBook(dict(self.craft), dict(self.maneuvers), dict(self.missions), self.halt, self.seq, self.physics_epoch, self.forces)
 
     @property
     def empty(self) -> bool:
-        return not (self.craft or self.maneuvers or self.missions or self.halt)
+        return not (self.craft or self.maneuvers or self.missions or self.halt or self.forces)
 
     def next_id(self, prefix: str) -> str:
         self.seq += 1

@@ -8,9 +8,9 @@ from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel
 
 from backend.models import Body
-from backend.spaceflight.requests import (FlybyRouteRequest, ManeuverCreate, MissionCorrectionRequest, MissionCreate, MissionPlanRequest, OrbitChangeRequest,
+from backend.spaceflight.requests import (FlybyRouteRequest, ForcesUpdate, ManeuverCreate, MissionCorrectionRequest, MissionCreate, MissionPlanRequest, OrbitChangeRequest,
                                           OrbitPreviewRequest, SpacecraftCreate, SpacecraftUpdate, TransferWindowRequest)
-from backend.spaceflight.schemas import (FlybyRoutesOut, ManeuverOut, ManeuverPreviewOut, MissionCorrectionOut, MissionOut, OrbitChangeOut, OrbitPreviewOut,
+from backend.spaceflight.schemas import (FlybyRoutesOut, ForcesOut, ManeuverOut, ManeuverPreviewOut, MissionCorrectionOut, MissionOut, OrbitChangeOut, OrbitPreviewOut,
                                          TrajectoryOut, TransferWindowsOut)
 from backend.universes import UniverseRegistry, get_registry
 
@@ -30,6 +30,19 @@ def create_spacecraft(universe_id: str, data: SpacecraftCreate, epoch: int = Epo
     u, guard = reg.prepare(universe_id, epoch, "body")
     body, warnings = u.engine.add_spacecraft(data, guard=guard)
     return SpacecraftCreatedOut(body=body, warnings=warnings)
+
+
+@router.get("/{universe_id}/spacecraft-forces", response_model=ForcesOut)
+def get_forces(universe_id: str, reg: UniverseRegistry = Depends(get_registry)) -> ForcesOut:
+    """Whether flattened planets and air act on the spacecraft of this universe, and on which of its bodies they are known."""
+    return reg.get(universe_id).engine.flight_forces()
+
+
+@router.patch("/{universe_id}/spacecraft-forces", response_model=ForcesOut)
+def set_forces(universe_id: str, req: ForcesUpdate, epoch: int = Epoch, reg: UniverseRegistry = Depends(get_registry)) -> ForcesOut:
+    """Switch them on or off. The bodies never feel them; plans made before are out of date."""
+    u, guard = reg.prepare(universe_id, epoch, "body")
+    return u.engine.set_flight_forces(req, guard=guard)
 
 
 @router.post("/{universe_id}/spacecraft/orbit-preview", response_model=OrbitPreviewOut)

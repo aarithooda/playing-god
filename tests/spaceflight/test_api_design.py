@@ -33,6 +33,33 @@ def advance(client, base, epoch, until, dt=20000.0):
         t = client.get(f"{base}/state").json()["simulationTimeS"]
 
 
+def test_flattening_and_drag_are_switched_on_read_and_forgotten_by_a_reset(client):
+    base, epoch = universe(client, "solar-system-moons-j2000")
+    seen = client.get(f"{base}/spacecraft-forces").json()
+    assert not seen["oblateness"] and not seen["drag"] and seen["airBodyIds"] == ["body-earth"]
+    assert set(seen["flattenedBodyIds"]) == {f"body-{p}" for p in ("mercury", "venus", "earth", "mars", "jupiter", "saturn", "uranus", "neptune")}
+    craft = add_craft(client, base, epoch, {"centralBodyId": "body-earth", "periapsisAltitudeM": 200e3, "inclinationDeg": 51.6, "anglesFrom": "equator"},
+                      dragAreaM2=20.0, dragCoefficient=2.0)
+
+    def probe():
+        state = client.get(f"{base}/state").json()
+        return next(b for b in state["bodies"] if b["id"] == craft)["spacecraft"], state.get("spaceflight")
+
+    before, flight = probe()
+    assert flight is None and before["air"] is None and (before["dragAreaM2"], before["dragCoefficient"]) == (20.0, 2.0)
+    assert before["orbit"]["equatorInclinationDeg"] == pytest.approx(51.6)
+    r = client.patch(f"{base}/spacecraft-forces?activationEpoch={epoch}", json={"drag": True})
+    assert r.status_code == 200 and r.json()["drag"] and not r.json()["oblateness"]
+    after, flight = probe()
+    assert flight["forces"] == r.json() and after["air"]["bodyId"] == "body-earth"
+    assert after["air"]["dragMPerS2"] == pytest.approx(0.5 * 2.5407e-10 * 40.0 / 8000.0 * 7784.0 ** 2, rel=0.1)  # less the wind
+    assert client.patch(f"{base}/spacecraft/{craft}?activationEpoch={epoch}", json={"dragAreaM2": 40.0}).json()["spacecraft"]["air"]["dragMPerS2"] == pytest.approx(
+        2.0 * after["air"]["dragMPerS2"])
+    assert client.patch(f"{base}/spacecraft-forces?activationEpoch={epoch}", json={}).status_code == 422
+    client.post(f"{base}/reset?activationEpoch={epoch}")
+    assert not client.get(f"{base}/spacecraft-forces").json()["drag"]
+
+
 def test_from_the_window_survey_to_a_corrected_arrival(client):
     base, epoch = universe(client, "solar-system-moons-j2000")
     ask = {"originBodyId": "body-ganymede", "destinationBodyId": "body-callisto", "parkingAltitudeM": 200e3, "periapsisAltitudeM": 300e3,

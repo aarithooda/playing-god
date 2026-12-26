@@ -1,0 +1,124 @@
+{
+  "note": "Shape, axis and air of real planets, for the optional forces on spacecraft (environment.py). J2, equatorial radius, rotation period (negative: backwards) and the north pole at J2000 (equatorial coordinates; Neptune's with its periodic term at J2000) are from the NASA GSFC planetary fact sheets, read 2026-12-26. GM and mean radius are those of backend/presets/data (JPL). The Moon is missing because its sheet gives no pole, and because its field is as irregular in other terms as in J2.",
+  "source": "https://nssdc.gsfc.nasa.gov/planetary/factsheet/",
+  "bodies": [
+    {
+      "assetKey": "mercury",
+      "name": "Mercury",
+      "gmM3PerS2": 22031868551000.0,
+      "meanRadiusM": 2439400.0,
+      "j2": 5.03e-05,
+      "equatorialRadiusM": 2440500.0,
+      "rotationPeriodH": 1407.6,
+      "poleRaDeg": 281.01,
+      "poleDecDeg": 61.414
+    },
+    {
+      "assetKey": "venus",
+      "name": "Venus",
+      "gmM3PerS2": 324858592000000.0,
+      "meanRadiusM": 6051800.0,
+      "j2": 4.458e-06,
+      "equatorialRadiusM": 6051800.0,
+      "rotationPeriodH": -5832.6,
+      "poleRaDeg": 272.76,
+      "poleDecDeg": 67.16
+    },
+    {
+      "assetKey": "earth",
+      "name": "Earth",
+      "gmM3PerS2": 398600435507000.0,
+      "meanRadiusM": 6371008.4,
+      "j2": 0.00108263,
+      "equatorialRadiusM": 6378137.0,
+      "rotationPeriodH": 23.9345,
+      "poleRaDeg": 0.0,
+      "poleDecDeg": 90.0,
+      "air": {
+        "source": "U.S. Standard Atmosphere 1976, total density at geometric altitude, as tabulated at https://www.pdas.com/bigtables.html (table 1)",
+        "altitudeKmDensityKgPerM3": [
+          [0, 1.225],
+          [20, 0.08891],
+          [40, 0.0039957],
+          [60, 0.00030968],
+          [80, 1.8458e-05],
+          [100, 5.6044e-07],
+          [110, 9.6734e-08],
+          [120, 2.2199e-08],
+          [130, 8.1494e-09],
+          [140, 3.8313e-09],
+          [150, 2.0752e-09],
+          [160, 1.2336e-09],
+          [180, 5.194e-10],
+          [200, 2.5407e-10],
+          [250, 6.0706e-11],
+          [300, 1.9159e-11],
+          [350, 7.0011e-12],
+          [400, 2.8028e-12],
+          [450, 1.1843e-12],
+          [500, 5.2148e-13],
+          [600, 1.1367e-13],
+          [700, 3.0698e-14],
+          [800, 1.1358e-14],
+          [900, 5.7587e-15],
+          [1000, 3.5611e-15]
+        ]
+      }
+    },
+    {
+      "assetKey": "mars",
+      "name": "Mars",
+      "gmM3PerS2": 42828375011100.0,
+      "meanRadiusM": 3389500.0,
+      "j2": 0.00196045,
+      "equatorialRadiusM": 3396200.0,
+      "rotationPeriodH": 24.6229,
+      "poleRaDeg": 317.681,
+      "poleDecDeg": 52.887
+    },
+    {
+      "assetKey": "jupiter",
+      "name": "Jupiter",
+      "gmM3PerS2": 1.266865343562e+17,
+      "meanRadiusM": 69911000.0,
+      "j2": 0.014736,
+      "equatorialRadiusM": 71492000.0,
+      "rotationPeriodH": 9.925,
+      "poleRaDeg": 268.057,
+      "poleDecDeg": 64.495
+    },
+    {
+      "assetKey": "saturn",
+      "name": "Saturn",
+      "gmM3PerS2": 3.79312179158e+16,
+      "meanRadiusM": 58232000.0,
+      "j2": 0.016298,
+      "equatorialRadiusM": 60268000.0,
+      "rotationPeriodH": 10.656,
+      "poleRaDeg": 40.589,
+      "poleDecDeg": 83.537
+    },
+    {
+      "assetKey": "uranus",
+      "name": "Uranus",
+      "gmM3PerS2": 5794556400000000.0,
+      "meanRadiusM": 25362000.0,
+      "j2": 0.00334343,
+      "equatorialRadiusM": 25559000.0,
+      "rotationPeriodH": -17.24,
+      "poleRaDeg": 257.311,
+      "poleDecDeg": -15.175
+    },
+    {
+      "assetKey": "neptune",
+      "name": "Neptune",
+      "gmM3PerS2": 6836527100580000.0,
+      "meanRadiusM": 24622000.0,
+      "j2": 0.003411,
+      "equatorialRadiusM": 24764000.0,
+      "rotationPeriodH": 16.11,
+      "poleRaDeg": 299.3337,
+      "poleDecDeg": 42.9504
+    }
+  ]
+}

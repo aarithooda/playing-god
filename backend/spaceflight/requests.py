@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.models import MAX_MASS_KG, MAX_POSITION_M, MAX_SPEED_M_PER_S, Position3, Velocity3
 from backend.spaceflight.craft import Stage
+from backend.spaceflight.environment import AREA_M2, DRAG_COEFFICIENT
 
 MAX_DELTA_V_M_PER_S = 1.0e6
 MAX_THRUST_N = 1.0e12
@@ -12,6 +13,7 @@ MAX_ISP_S = 1.0e6
 MAX_CRAFT_RADIUS_M = 1.0e5
 MAX_STAGES = 4
 MAX_TIME_S = 1.0e15
+MAX_AREA_M2, MAX_DRAG_COEFFICIENT = 1.0e6, 10.0
 MIN_RENDEZVOUS_M, MAX_RENDEZVOUS_M = 50.0, 1.0e5
 
 
@@ -26,6 +28,8 @@ class OrbitSpec(BaseModel):
     eccentricity: float = Field(default=0.0, ge=0, le=100, allow_inf_nan=False)
     inclinationDeg: float = Field(default=0.0, ge=0, le=180, allow_inf_nan=False)
     raanDeg: float = Field(default=0.0, ge=-360, le=360, allow_inf_nan=False)
+    # What inclination and node are measured from: the universe's x-y plane, or the equator of the central body (only where it is known).
+    anglesFrom: Literal["reference", "equator"] = "reference"
     argPeriapsisDeg: float = Field(default=0.0, ge=-360, le=360, allow_inf_nan=False)
     trueAnomalyDeg: float = Field(default=0.0, ge=-360, le=360, allow_inf_nan=False)
     # Put the orbit in the plane of this body's orbit about the central body (inclination and node are then taken from it).
@@ -63,7 +67,14 @@ class StageSpec(BaseModel):
         return Stage(self.name, self.dryMassKg, self.propellantKg, self.propellantKg, self.thrustN, self.ispS)
 
 
-class SpacecraftCreate(BaseModel):
+class AirResistance(BaseModel):
+    """What the air meets: matters only in a universe that counts it."""
+
+    dragAreaM2: float = Field(default=AREA_M2, ge=0, le=MAX_AREA_M2, allow_inf_nan=False)
+    dragCoefficient: float = Field(default=DRAG_COEFFICIENT, ge=0, le=MAX_DRAG_COEFFICIENT, allow_inf_nan=False)
+
+
+class SpacecraftCreate(AirResistance):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=64)
@@ -84,7 +95,7 @@ class SpacecraftCreate(BaseModel):
         return self
 
 
-class PropulsionSpec(BaseModel):
+class PropulsionSpec(AirResistance):
     model_config = ConfigDict(extra="forbid")
 
     dryMassKg: float = Field(gt=0, le=MAX_MASS_KG, allow_inf_nan=False)
@@ -124,11 +135,28 @@ class SpacecraftUpdate(BaseModel):
     propellantKg: Optional[float] = Field(default=None, ge=0, le=MAX_MASS_KG, allow_inf_nan=False)
     thrustN: Optional[float] = Field(default=None, ge=0, le=MAX_THRUST_N, allow_inf_nan=False)
     ispS: Optional[float] = Field(default=None, ge=0, le=MAX_ISP_S, allow_inf_nan=False)
+    dragAreaM2: Optional[float] = Field(default=None, ge=0, le=MAX_AREA_M2, allow_inf_nan=False)
+    dragCoefficient: Optional[float] = Field(default=None, ge=0, le=MAX_DRAG_COEFFICIENT, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def _non_empty(self) -> "SpacecraftUpdate":
         if not self.model_fields_set or any(getattr(self, f) is None for f in self.model_fields_set):
             raise ValueError("give at least one field; fields must not be null")
+        return self
+
+
+class ForcesUpdate(BaseModel):
+    """Which forces act on spacecraft besides the gravity of points. A field left out stays as it is."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    oblateness: Optional[bool] = None
+    drag: Optional[bool] = None
+
+    @model_validator(mode="after")
+    def _non_empty(self) -> "ForcesUpdate":
+        if self.oblateness is None and self.drag is None:
+            raise ValueError("give at least one of oblateness and drag")
         return self
 
 
@@ -355,5 +383,5 @@ class FlybyRouteRequest(BaseModel):
     _capture = model_validator(mode="after")(_capture_matches)
 
 
-__all__ = ["OrbitSpec", "StateSpec", "PropulsionSpec", "SpacecraftCreate", "SpacecraftUpdate", "OrbitPreviewRequest", "ManeuverCreate", "OrbitChangeRequest", "MissionObjective",
+__all__ = ["OrbitSpec", "StateSpec", "PropulsionSpec", "SpacecraftCreate", "SpacecraftUpdate", "ForcesUpdate", "OrbitPreviewRequest", "ManeuverCreate", "OrbitChangeRequest", "MissionObjective",
            "MissionCreate", "MissionPlanRequest", "MissionCorrectionRequest", "TransferWindowRequest", "FlybyRouteRequest", "MAX_SPEED_M_PER_S"]

@@ -23,7 +23,9 @@ any apsis the argument rests on, of these bodies and of those that disturb them,
 hold, so the drifts computed from them do.
 
 The caller names the bodies reason 3 applies to: in a universe with a spacecraft all but those whose engine runs. A body under thrust is not on a
-closed orbit, and a force other than gravity between the bodies would have to be added to the disturbances. In a universe without spacecraft it is not
+closed orbit. What else acts on a spacecraft in a universe that asks for it (flattened planets, air) comes in through `beyond`
+(spaceflight/environment.py, Bounds): flattening widens the shell of its orbit, because it moves the apsides to and fro but not away, and what
+flattening of other bodies and drag do is added to the disturbances. Any further force has to be added there. In a universe without spacecraft it is not
 used, though it would hold: its chunks, and with them its trajectories to the last bit, are kept as they were validated
 (tests/validation/test_stage11_trajectory_baseline.py). Pure functions; SI units.
 """
@@ -95,9 +97,9 @@ class Orbit:
 class ClosedOrbits:
     """Reason 3 for one state of the bodies. Everything is computed when it is first asked for."""
 
-    def __init__(self, bodies: list, acc: Accelerations, pulls: list, g: float, eligible):
+    def __init__(self, bodies: list, acc: Accelerations, pulls: list, g: float, eligible, beyond=None):
         """`pulls`: for every body the sum of the attractions of all others, regardless of direction: its acceleration is never more."""
-        self.bodies, self.acc, self.pulls, self.g, self.eligible = bodies, acc, pulls, g, eligible
+        self.bodies, self.acc, self.pulls, self.g, self.eligible, self.beyond = bodies, acc, pulls, g, eligible, beyond
         self._orbits: dict = {}
         self._apart: dict = {}
         self._disturbances: dict = {}
@@ -129,7 +131,10 @@ class ClosedOrbits:
         e = math.sqrt(max(0.0, 1.0 - (h[0] * h[0] + h[1] * h[1] + h[2] * h[2]) / (mu * a)))
         if not e < 0.98:
             return None
-        return Orbit(primary, a * (1.0 - e), a * (1.0 + e), 4.0 * math.sqrt(a * a * a / mu) * math.sqrt((1.0 + e) / (1.0 - e)))
+        periapsis, apoapsis = a * (1.0 - e), a * (1.0 + e)
+        if self.beyond is not None:
+            periapsis, apoapsis = self.beyond.shell(i, primary, periapsis, apoapsis)
+        return Orbit(primary, periapsis, apoapsis, 4.0 * math.sqrt(a * a * a / mu) * math.sqrt((1.0 + e) / (1.0 - e)))
 
     def _branches(self, i: int, j: int) -> tuple:
         """What `i` rides on and what `j` rides on, each from the body itself upwards, up to a body both hang on. (common body or None, i's, j's)"""
@@ -163,12 +168,24 @@ class ClosedOrbits:
             return self._disturbances[b]
         o, g, bodies = self.orbit(b), self.g, self.bodies
         p, far = o.primary, (1.0 + DRIFT_KEPT) * o.apoapsis
-        total, lasts, rests = 0.0, math.inf, [((b,), o.apoapsis)]
+        total, lasts, rests, beyond = 0.0, math.inf, [((b,), o.apoapsis)], self.beyond
+        if beyond is not None:
+            height = o.periapsis - bodies[p][1]
+            braked = beyond.braked(b, p, bodies[p][1] + KEPT * height) if height > 0.0 else math.inf
+            if braked > 0.0:  # as strong as this only while the periapsis has not come down by a tenth of its height
+                total += braked
+                rests.append(((b,), max(height, 0.0)))
         for k, (mk, rk, xk, vk) in enumerate(bodies):
             if k == b or k == p:
                 continue
             gm = g * mk
             surface = 2.0 * gm / (rk * rk) if rk > 0.0 else math.inf
+            if beyond is not None:
+                most = beyond.flattened(b, k, 0.0)
+                if most * o.sensitivity * LONG > SMALL * o.apoapsis:
+                    nearest, holds, on = self._nearest(k, b)
+                    most, lasts, rests = beyond.flattened(b, k, nearest), min(lasts, holds), rests + on
+                total += most
             if surface * o.sensitivity * LONG <= SMALL * o.apoapsis:
                 total += surface
                 continue
@@ -187,6 +204,15 @@ class ClosedOrbits:
                 total += surface
         self._disturbances[b] = (SPARE * o.sensitivity * total, lasts, rests)
         return self._disturbances[b]
+
+    def _nearest(self, k: int, b: int) -> tuple:
+        """(how close `k` and `b` can come, how long that lasts, [(bodies, room)] whose orbits it rests on)"""
+        shells = self.apart(k, b)
+        if shells is not None and shells[0] > 0.0:
+            return KEPT * shells[0], math.inf, [(shells[1], shells[0])]
+        d, speed = math.dist(self.bodies[k][2], self.bodies[b][2]), math.dist(self.bodies[k][3], self.bodies[b][3])
+        fall = self.pulls[k] + self.pulls[b]
+        return KEPT * d, min(GEOMETRY_SPEED * d / speed if speed > 0.0 else math.inf, GEOMETRY_FALL * math.sqrt(d / fall) if fall > 0.0 else math.inf), []
 
     def _between_shells(self, gm: float, k: int, b: int, p: int, far: float) -> tuple:
         """(how strongly `k` can disturb the orbit of `b` about `p` while the shells keep them apart, what that rests on); inf if they do not."""
@@ -262,9 +288,9 @@ def _out_of_reach(gap: float, speed: float, acceleration: float) -> float:
     return 0.5 * gap / speed if speed > 0.0 else math.inf
 
 
-def chunk_limit(bodies: list, g: float, fraction: float, orbiting=frozenset()) -> float:
+def chunk_limit(bodies: list, g: float, fraction: float, orbiting=frozenset(), beyond=None) -> float:
     """The longest safe chunk [s] for these bodies: (mass, radius, position, velocity). inf when nothing limits it. `orbiting`: the indices
-    reason 3 is considered for."""
+    reason 3 is considered for. `beyond`: what acts on spacecraft besides the attraction of points (environment.Bounds), or None."""
     n = len(bodies)
     if n < 2:
         return math.inf
@@ -284,8 +310,10 @@ def chunk_limit(bodies: list, g: float, fraction: float, orbiting=frozenset()) -
             pairs.append((d - (ri + rj), i, j))
         pull[i] += total
     acc = Accelerations(bodies, g)
+    if beyond is not None:
+        pull = [p + 2.0 * beyond.now(k) for k, p in enumerate(pull)]  # twice: it grows on the way down (`calm`)
     if orbiting:
-        return _limit_with_orbits(bodies, pairs, pull, ClosedOrbits(bodies, acc, pull, g, orbiting), fraction)
+        return _limit_with_orbits(bodies, pairs, pull, ClosedOrbits(bodies, acc, pull, g, orbiting, beyond), fraction)
     pairs.sort()  # the closest pairs set the limit: with them first nearly all others are recognised as harmless
 
     limit = math.inf
@@ -311,18 +339,22 @@ def chunk_limit(bodies: list, g: float, fraction: float, orbiting=frozenset()) -
 def _limit_with_orbits(bodies: list, pairs: list, pulls: list, closed: ClosedOrbits, fraction: float) -> float:
     """The limit when reason 3 may be used. It takes a closer look at many bodies, so it is asked last and as rarely as possible: only for a pair that
     would set the limit after the pairs it cannot help, and in a crowd of crossing orbits one of those comes first."""
-    acc, ranked = closed.acc, []
+    acc, ranked, beyond = closed.acc, [], closed.beyond
     for room, i, j in pairs:
         speed = math.dist(bodies[i][3], bodies[j][3])
-        ranked.append((_out_of_reach(room, speed, pulls[i] + pulls[j]) if room > 0.0 else 0.0, i, j, room, speed))  # never more than the pair allows
+        least = _out_of_reach(room, speed, pulls[i] + pulls[j]) if room > 0.0 else 0.0  # never more than the pair allows
+        ranked.append((least if beyond is None else min(least, beyond.calm(i, j)), i, j, room, speed))
     ranked.sort()
 
     def without(i: int, j: int, room: float, speed: float) -> float:
         a_rel = math.dist(acc[i], acc[j])
+        if beyond is not None:
+            a_rel += 2.0 * (beyond.now(i) + beyond.now(j))
         if not a_rel > 0.0:
             return math.inf
         curvature = math.sqrt(8.0 * fraction * (bodies[i][1] + bodies[j][1]) / a_rel)
-        return max(curvature, _out_of_reach(room, speed, a_rel)) if room > 0.0 else curvature
+        time = max(curvature, _out_of_reach(room, speed, a_rel)) if room > 0.0 else curvature
+        return time if beyond is None else min(time, beyond.calm(i, j))
 
     limit, waiting = math.inf, []
 

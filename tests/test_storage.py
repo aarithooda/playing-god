@@ -9,7 +9,7 @@ from backend import orbit_lab, storage, universes
 from backend.api_universes import create_preset_universe
 from backend.models import BodyCreate
 from backend.simulation import STOP_ON_CONTACT_CONFIG, SimulationService
-from backend.spaceflight.requests import ManeuverCreate, MissionCreate, MissionObjective, StageSpec
+from backend.spaceflight.requests import ForcesUpdate, ManeuverCreate, MissionCreate, MissionObjective, StageSpec
 from tests.spaceflight.helpers import craft_request, earth_moon_service
 
 
@@ -150,6 +150,30 @@ def test_a_burn_saved_before_there_were_stages_goes_on(registry, monkeypatch, tm
     again.engine.restore_snapshot(next(iter(again.snapshots.values())).snap)
     engine.restore_snapshot(stored.snap)
     assert engine.step(400.0).bodies == again.engine.step(400.0).bodies
+
+
+def test_the_forces_on_spacecraft_survive_and_a_universe_saved_before_them_has_none(registry, monkeypatch, tmp_path):
+    (tmp_path / "now").mkdir(), (tmp_path / "old").mkdir()
+    u = create_preset_universe(registry, "earth-moon-j2000", None, True)
+    engine = u.engine
+    engine.add_spacecraft(craft_request("body-earth", 200e3))
+    engine.set_flight_forces(ForcesUpdate(oblateness=True, drag=True))
+    engine.step(3000.0)
+    again = restart(monkeypatch, tmp_path / "now", registry).get(u.id)
+    same(engine, again.engine)
+    assert again.engine.flight_forces().drag and engine.step(20000.0).bodies == again.engine.step(20000.0).bodies
+    # a file of 2026-12-26 or older: the book knows no forces, the spacecraft no area
+    engine.set_flight_forces(ForcesUpdate(oblateness=False, drag=False))
+    books = [engine._flight, engine._initial.flight, engine._pub_flight]
+    records = [(r, dict(r.__dict__)) for r in (*books, *(c for b in books for c in b.craft.values()))]
+    for r, _ in records:
+        for new in ("forces", "drag_area_m2", "drag_coefficient"):
+            r.__dict__.pop(new, None)
+    storage.Store(registry, tmp_path / "old").save()
+    for r, attributes in records:
+        r.__dict__.update(attributes)
+    old = restart(monkeypatch, tmp_path / "old").get(u.id)
+    assert old.engine.step(5000.0).bodies == engine.step(5000.0).bodies and not old.engine.flight_forces().oblateness
 
 
 def test_the_tests_do_not_use_the_universes_saved_on_this_machine():

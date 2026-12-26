@@ -20,21 +20,22 @@ import traceback
 import uuid
 from contextlib import contextmanager
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Optional
 
 from backend.collisions import SPACECRAFT_NAME_PREFIX, add_named_particle, contact_time_estimate, select_ias15
 from backend.models import MAX_BODIES, Body, Position3
 from backend.spaceflight import missions as mission_rules
-from backend.spaceflight import assist, gravity_assist, interplanetary, lambert, orbits, rendezvous, windows
+from backend.spaceflight import assist, environment, gravity_assist, interplanetary, lambert, orbits, rendezvous, windows
 from backend.spaceflight.craft import Halt, Maneuver, Mission, Spacecraft
 from backend.spaceflight.drive import Drive, performance as propulsion_performance
-from backend.spaceflight.dynamics import ActiveBurn, Hierarchy, build_hierarchy, burn_vector, gravitators, relative_state
+from backend.spaceflight.dynamics import ActiveBurn, Hierarchy, build_hierarchy, burn_vector, gravitators, relative_state, surrounded
 from backend.spaceflight.interplanetary import design as design_transfer
 from backend.spaceflight.planner import TransferRequest, account_for_stages
 from backend.spaceflight.propulsion import exhaust_velocity, mass_flow
-from backend.spaceflight.requests import (FlybyRouteRequest, ManeuverCreate, MissionCorrectionRequest, MissionCreate, MissionPlanRequest, OrbitChangeRequest,
+from backend.spaceflight.requests import (FlybyRouteRequest, ForcesUpdate, ManeuverCreate, MissionCorrectionRequest, MissionCreate, MissionPlanRequest, OrbitChangeRequest,
                                           OrbitSpec, PropulsionSpec, SpacecraftCreate, SpacecraftUpdate, StateSpec, TransferWindowRequest)
-from backend.spaceflight.schemas import (V3, ContactEvent, FlybyRoutesOut, HaltOut, ManeuverEvent, ManeuverOut, ManeuverPreviewOut, MissionCorrectionOut,
+from backend.spaceflight.schemas import (V3, AirOut, ContactEvent, FlybyRoutesOut, ForcesOut, HaltOut, ManeuverEvent, ManeuverOut, ManeuverPreviewOut, MissionCorrectionOut,
                                          MissionOut, OrbitChangeBurnOut, OrbitChangeOut, OrbitOut, OrbitPreviewOut, PerformanceOut, SeparationEvent, SpaceflightOut,
                                          SpacecraftOut, StageOut, TrajectoryOut, TransferWindowsOut)
 
@@ -148,6 +149,48 @@ class SpaceflightMixin:
             select_ias15(sim)
         return sim
 
+    # ------------------------------------------------------------------------------------------------------------------
+    # flattened planets and air (environment.py)
+    # ------------------------------------------------------------------------------------------------------------------
+    def _flight_figures(self) -> dict:
+        """body id -> environment.Figure of the bodies that are real planets."""
+        return {p.name: f for p in self._sim.particles if p.name in self._meta and p.name not in self._flight.craft
+                and (f := environment.figure_of(self._meta[p.name].asset_key, self._sim.G * p.m, p.r)) is not None}
+
+    def _flight_surroundings(self) -> Optional[environment.Surroundings]:
+        """What acts on the spacecraft of this universe besides the gravity of points; None if nothing does."""
+        if not (self._flight.forces and self._flight.craft):
+            return None
+        return environment.Surroundings(self._flight.forces, self._flight_figures(), {
+            i: c.drag_area_m2 * c.drag_coefficient for i, c in self._flight.craft.items()}) or None
+
+    def _flight_bounds(self, particles: list, bodies: list) -> Optional[environment.Bounds]:
+        """The same for the search for contacts (backend/chunking.py)."""
+        surroundings = self._flight_surroundings()
+        return None if surroundings is None else environment.Bounds(surroundings, [p.name for p in particles], bodies)
+
+    def flight_forces(self) -> ForcesOut:
+        with self._flight_reading():
+            return self._flight_forces_out()
+
+    def _flight_forces_out(self) -> ForcesOut:
+        forces, figures = self._flight.forces, self._flight_figures()
+        return ForcesOut(oblateness=forces.oblateness, drag=forces.drag, flattenedBodyIds=list(figures),
+                         airBodyIds=[i for i, f in figures.items() if f.air is not None])
+
+    def set_flight_forces(self, request: ForcesUpdate, guard=None) -> ForcesOut:
+        """Switch the flattening of planets and the drag of air on or off. Plans made before are out of date."""
+        with self._mutation(guard):
+            before = self._flight.forces
+            after = environment.Forces(before.oblateness if request.oblateness is None else request.oblateness,
+                                       before.drag if request.drag is None else request.drag)
+            if after != before:
+                self._flight.forces = after
+                self._flight.physics_epoch += 1
+                self._audit("update", "forces", {k: [getattr(before, k), getattr(after, k)] for k in ("oblateness", "drag")
+                                                 if getattr(before, k) != getattr(after, k)}, True)
+            return self._flight_forces_out()
+
     def _flight_event_id(self, prefix: str) -> str:
         self._event_seq += 1
         return f"{prefix}-{self._event_seq}"
@@ -165,8 +208,37 @@ class SpaceflightMixin:
             dryMassKg=craft.dry_mass_kg, propellantKg=craft.propellant_kg, propellantCapacityKg=craft.propellant_capacity_kg,
             thrustN=craft.thrust_n, ispS=craft.isp_s, massFlowKgPerS=mass_flow(craft.thrust_n, craft.isp_s),
             stages=stages, totalPropellantKg=craft.total_propellant_kg, deltaVRemainingMPerS=drive.capacity(drive.propellant), thrusting=thrusting,
-            homeBodyId=craft.home_body_id,
-            orbit=orbit_summary((p.x, p.y, p.z), (p.vx, p.vy, p.vz), craft.mass_kg, hierarchy, self._sim.G, names))
+            homeBodyId=craft.home_body_id, dragAreaM2=craft.drag_area_m2, dragCoefficient=craft.drag_coefficient, air=self._flight_air_out(craft, p),
+            orbit=self._flight_from_equator(orbit_summary((p.x, p.y, p.z), (p.vx, p.vy, p.vz), craft.mass_kg, hierarchy, self._sim.G, names), p))
+
+    def _flight_from_equator(self, orbit: Optional[OrbitOut], p) -> Optional[OrbitOut]:
+        """The orbit with its inclination and node counted from the planet's equator too, where that is known. `p`: anything with x..vz."""
+        figure = self._flight_figures().get(orbit.referenceBodyId) if orbit is not None and orbit.inclinationDeg is not None else None
+        if figure is None:
+            return orbit
+        h = orbits.cross(*relative_state(p, self._particle(orbit.referenceBodyId)))
+        inclination, node = orbits.plane_of(tuple(orbits.dot(h, axis) for axis in figure.equator()))
+        found = {"equatorInclinationDeg": _deg(inclination), "equatorRaanDeg": _deg(node)}
+        if self._flight.forces.oblateness and orbit.regime == "bound":
+            turning = environment.drift(figure, orbit.semiMajorAxisM, orbit.eccentricity, inclination)
+            found.update(zip(("nodeDriftDegPerDay", "periapsisDriftDegPerDay"), (math.degrees(rate) * 86400.0 for rate in turning)))
+        return orbit.model_copy(update=found)
+
+    def _flight_air_out(self, craft: Spacecraft, p) -> Optional[AirOut]:
+        """The air the spacecraft flies through, if the universe counts it and there is any."""
+        if not self._flight.forces.drag:
+            return None
+        for body_id, figure in self._flight_figures().items():
+            q = self._particle(body_id)
+            r, v = relative_state(p, q)
+            density = figure.air.density(orbits.norm(r) - q.r) if figure.air is not None else 0.0
+            if density > 0.0:
+                a = environment.drag(figure, r, v, q.r, craft.drag_area_m2 * craft.drag_coefficient / p.m)
+                mu = self._sim.G * (q.m + p.m)
+                size = 1.0 / (2.0 / orbits.norm(r) - orbits.dot(v, v) / mu)  # semi-major axis; da/dt = 2 a^2 (v . acceleration) / mu
+                lost = -2.0 * size * size * orbits.dot(v, a) / mu * 2.0 * math.pi * math.sqrt(size ** 3 / mu) if size > 0.0 else None
+                return AirOut(bodyId=body_id, densityKgPerM3=density, dragMPerS2=orbits.norm(a), sizeLostPerRevolutionM=lost)
+        return None
 
     @staticmethod
     def _flight_maneuver_out(m: Maneuver) -> ManeuverOut:
@@ -189,12 +261,13 @@ class SpaceflightMixin:
 
     def _flight_state_out(self, hierarchy: Optional[Hierarchy]) -> Optional[SpaceflightOut]:
         book = self._flight
-        if not (book.maneuvers or book.missions):
+        if not (book.maneuvers or book.missions or book.forces):
             return None
         fp = mission_rules.fingerprint(book, hierarchy) if hierarchy is not None else None
         return SpaceflightOut(
             maneuvers=[self._flight_maneuver_out(m) for m in book.maneuvers.values()],
-            missions=[self._flight_mission_out(m, m.plan is not None and m.plan_fingerprint != fp) for m in book.missions.values()])
+            missions=[self._flight_mission_out(m, m.plan is not None and m.plan_fingerprint != fp) for m in book.missions.values()],
+            forces=self._flight_forces_out() if book.forces else None)
 
     def _flight_halt_out(self) -> Optional[HaltOut]:
         halt = self._flight.halt
@@ -239,6 +312,12 @@ class SpaceflightMixin:
                 raise self._flight_refuse("the plane reference body moves radially with respect to the central body: it defines no orbit plane",
                                           "orbit_invalid", 422)
             inclination, raan = orbits.plane_of(h)
+        axes = None
+        if spec.anglesFrom == "equator" and spec.matchPlaneOfBodyId is None:
+            figure = self._flight_figures().get(spec.centralBodyId)
+            if figure is None:
+                raise self._flight_refuse("the equator of this body is not known: only the real planets have one here", "orbit_invalid", 422)
+            axes = figure.equator()
         e = spec.eccentricity
         if abs(e - 1.0) < orbits.PARABOLIC_TOL:
             raise self._flight_refuse("a parabolic orbit (eccentricity exactly 1) is not supported; use e < 1 or e > 1", "orbit_invalid", 422)
@@ -260,6 +339,8 @@ class SpaceflightMixin:
             r, v = orbits.elements_to_state(el, mu)
         except orbits.OrbitError as exc:
             raise self._flight_refuse(str(exc), "orbit_invalid", 422) from exc
+        if axes is not None:
+            r, v = (orbits.add(orbits.add(orbits.scale(axes[0], w[0]), orbits.scale(axes[1], w[1])), orbits.scale(axes[2], w[2])) for w in (r, v))
         warnings = []
         hierarchy = self._flight_hierarchy()
         soi = hierarchy.soi.get(spec.centralBodyId, math.inf)
@@ -308,7 +389,8 @@ class SpaceflightMixin:
             ref = hierarchy.by_id(spec.centralBodyId) if spec is not None else hierarchy.reference_for(position)
             if ref is None:
                 raise self._flight_refuse("there is no body to describe an orbit about", "orbit_invalid", 422)
-            orbit = orbit_about(position, velocity, mass, ref, hierarchy, self._sim.G, self._flight_names())
+            orbit = self._flight_from_equator(orbit_about(position, velocity, mass, ref, hierarchy, self._sim.G, self._flight_names()),
+                                              SimpleNamespace(**dict(zip(("x", "y", "z", "vx", "vy", "vz"), (*position, *velocity)))))
         if state is not None and orbit.regime in ("suborbital", "escape"):
             warnings = ["periapsis_below_surface" if orbit.regime == "suborbital" else "escape_trajectory"]
         performance = None
@@ -352,7 +434,8 @@ class SpaceflightMixin:
     def _flight_vehicle(data) -> Spacecraft:
         """The record of a vehicle as it was asked for (SpacecraftCreate or PropulsionSpec); not placed anywhere yet."""
         return Spacecraft(id="", dry_mass_kg=data.dryMassKg, propellant_kg=data.propellantKg, propellant_capacity_kg=data.propellantKg,
-                          thrust_n=data.thrustN, isp_s=data.ispS, home_body_id=None, created_at_s=0.0, stages=tuple(s.record() for s in data.stages))
+                          thrust_n=data.thrustN, isp_s=data.ispS, home_body_id=None, created_at_s=0.0, stages=tuple(s.record() for s in data.stages),
+                          drag_area_m2=data.dragAreaM2, drag_coefficient=data.dragCoefficient)
 
     @staticmethod
     def _flight_meta(name: str, color: str):
@@ -374,12 +457,15 @@ class SpaceflightMixin:
             updated = replace(craft, dry_mass_kg=dry, propellant_kg=propellant,
                               propellant_capacity_kg=max(craft.propellant_capacity_kg, propellant),
                               thrust_n=patch.thrustN if "thrustN" in fields else craft.thrust_n,
-                              isp_s=patch.ispS if "ispS" in fields else craft.isp_s)
+                              isp_s=patch.ispS if "ispS" in fields else craft.isp_s,
+                              drag_area_m2=patch.dragAreaM2 if "dragAreaM2" in fields else craft.drag_area_m2,
+                              drag_coefficient=patch.dragCoefficient if "dragCoefficient" in fields else craft.drag_coefficient)
             self._flight.put(updated)
             self._flight_reschedule(craft_id)  # raises before anything else changed if the new engine cannot fly the pending nodes
             p = self._particle(craft_id)
             changes = {k: [getattr(craft, a), getattr(updated, a)] for k, a in (("dryMassKg", "dry_mass_kg"), ("propellantKg", "propellant_kg"),
-                                                                              ("thrustN", "thrust_n"), ("ispS", "isp_s")) if k in fields}
+                                                                              ("thrustN", "thrust_n"), ("ispS", "isp_s"), ("dragAreaM2", "drag_area_m2"),
+                                                                              ("dragCoefficient", "drag_coefficient")) if k in fields}
             if p.m != updated.mass_kg:
                 p.m = updated.mass_kg
                 select_ias15(self._sim)
@@ -611,12 +697,13 @@ class SpaceflightMixin:
             if request.planeOfBodyId is not None and (request.planeOfBodyId not in self._meta or request.planeOfBodyId == craft_id):
                 raise self._flight_refuse(f"{request.planeOfBodyId} is not another body of this universe", "body_not_found", 404)
             sim, craft_ids, names, hierarchy = self._flight_design_copy(craft_id, keep=request.planeOfBodyId), set(self._flight.craft), self._flight_names(), self._flight_hierarchy()
-            stamp, t0 = (self._flight.physics_epoch, craft), self._sim.t
+            stamp, t0, around = (self._flight.physics_epoch, craft), self._sim.t, self._flight_surroundings()
         goal = assist.Goal(kind=request.goal, at=request.at, altitude_m=request.altitudeM, apoapsis_altitude_m=request.apoapsisAltitudeM,
                            plane_of_id=request.planeOfBodyId, inclination_deg=request.inclinationDeg, excess_speed=request.excessSpeedMPerS,
                            mode=request.mode)
         try:
-            found = assist.design(sim, craft_id, craft, craft_ids, goal, time_budget_s=self.plan_time_limit_s, names=names)
+            with surrounded(around):
+                found = assist.design(sim, craft_id, craft, craft_ids, goal, time_budget_s=self.plan_time_limit_s, names=names)
         except assist.AssistError as exc:
             raise self._flight_refuse(str(exc), "orbit_change_unavailable", 422) from exc
         except assist.PlannerTimeout as exc:
@@ -922,7 +1009,7 @@ class SpaceflightMixin:
         return burns
 
     def _flight_integrate(self, target: float) -> None:
-        """`sim.integrate(target)` with the thrust of every burning engine."""
+        """`sim.integrate(target)` with the thrust of every burning engine and what else acts on the spacecraft."""
         self._step_guard.arm(self._sim)  # a collapsed PRS23 step is handed to GLOBAL from the heartbeat (backend/collisions.py)
         try:
             self._flight_integrate_guarded(target)
@@ -931,14 +1018,18 @@ class SpaceflightMixin:
 
     def _flight_integrate_guarded(self, target: float) -> None:
         sim = self._sim
-        if not (self._flight.maneuvers and self._flight.executing()):
+        burning = bool(self._flight.maneuvers and self._flight.executing())
+        surroundings = self._flight_surroundings()
+        if not burning and surroundings is None:
             sim.integrate(target)
             return
-        self._flight_check_burns()  # a reference body removed between integrations (deferred collision resolution)
-        burns = self._flight_active_burns()
-        if not burns:
+        if burning:
+            self._flight_check_burns()  # a reference body removed between integrations (deferred collision resolution)
+        burns = self._flight_active_burns() if burning else []
+        if not burns and surroundings is None:
             sim.integrate(target)
             return
+        self._thrust.surroundings = surroundings
         self._thrust.bind(sim, burns)
         try:
             sim.integrate(target)
@@ -947,8 +1038,9 @@ class SpaceflightMixin:
         if self._thrust.errors:
             error = self._thrust.errors[-1]
             self._thrust.errors.clear()
-            raise RuntimeError("thrust force failed:\n" + error)
-        self._flight_check_burns(lost)  # a reference body merged away inside this integration (legacy merge in the callback)
+            raise RuntimeError("the force on a spacecraft failed:\n" + error)
+        if burning:
+            self._flight_check_burns(lost)  # a reference body merged away inside this integration (legacy merge in the callback)
 
     def _flight_advance(self, target: float) -> None:
         """Advance to `target`, landing exactly on every manoeuvre boundary on the way (the grid-history analogue for burns)."""
@@ -1163,16 +1255,17 @@ class SpaceflightMixin:
             pending = len(self._flight.pending_maneuvers(mission.craft_id))
             target_pending = sum(not m.is_observation for m in self._flight.pending_maneuvers(mission.destination_body_id)) if meeting else 0
             stamp = (mission_rules.fingerprint(self._flight, self._flight_hierarchy()), craft, mission.plan_revision)
-            names = self._flight_names()
+            names, around = self._flight_names(), self._flight_surroundings()
             halted = self._flight.halt is not None
         if request.separateAfterDeparture and not craft.stages:
             raise self._flight_refuse("this spacecraft has no stage to separate", "no_stage")
         if halted:
             raise self._flight_refuse("the simulation is stopped at a collision", "simulation_halted")
         if meeting:
-            result = rendezvous.design(sim, mission.craft_id, craft, craft_ids, rendezvous.RendezvousRequest(
-                mission.destination_body_id, objective["distanceM"], request.withinS, request.burnMode, request.separateAfterDeparture), pending_nodes=pending,
-                target_pending=target_pending, time_budget_s=self.plan_time_limit_s, names=names)
+            with surrounded(around):
+                result = rendezvous.design(sim, mission.craft_id, craft, craft_ids, rendezvous.RendezvousRequest(
+                    mission.destination_body_id, objective["distanceM"], request.withinS, request.burnMode, request.separateAfterDeparture), pending_nodes=pending,
+                    target_pending=target_pending, time_budget_s=self.plan_time_limit_s, names=names)
         else:
             transfer = TransferRequest(
                 destination_id=mission.destination_body_id, periapsis_altitude_m=objective["periapsisAltitudeM"],
@@ -1180,8 +1273,9 @@ class SpaceflightMixin:
                 apoapsis_altitude_m=objective.get("apoapsisAltitudeM"), direction=objective["direction"], transfer_time_s=request.transferTimeS,
                 burn_mode=request.burnMode, earliest_departure_s=request.earliestDepartureS, departure_s=request.departureS, arrival_s=request.arrivalS,
                 separate=request.separateAfterDeparture, via_id=request.viaBodyId, flyby_s=request.flybyS)
-            result = design_transfer(sim, mission.craft_id, craft, craft_ids, transfer, pending_nodes=pending, time_budget_s=self.plan_time_limit_s,
-                                     names=names)
+            with surrounded(around):
+                result = design_transfer(sim, mission.craft_id, craft, craft_ids, transfer, pending_nodes=pending, time_budget_s=self.plan_time_limit_s,
+                                         names=names)
         with self._mutation(guard):
             mission = self._flight_mission(mission_id)
             now = (mission_rules.fingerprint(self._flight, self._flight_hierarchy()), self._flight.craft.get(mission.craft_id), mission.plan_revision)
@@ -1318,12 +1412,13 @@ class SpaceflightMixin:
             if meeting and any(not m.is_observation for m in self._flight.pending_maneuvers(mission.destination_body_id)):
                 raise self._flight_refuse("the target has burns ahead of it, so where it will be is not known yet", "no_correction")
             sim = self._flight_design_copy(mission.craft_id, keep=mission.destination_body_id if meeting else None)
-            craft_ids, names = set(self._flight.craft), self._flight_names()
+            craft_ids, names, around = set(self._flight.craft), self._flight_names(), self._flight_surroundings()
             stamp = (self._flight.physics_epoch, craft, mission.maneuver_ids)
         try:
             solve = rendezvous.correct if meeting else interplanetary.design_correction
-            found = solve(sim, mission.craft_id, craft, craft_ids, mission.plan, mission.objective, lead_s=self.CORRECTION_LEAD_S,
-                          time_budget_s=self.plan_time_limit_s, names=names)
+            with surrounded(around):
+                found = solve(sim, mission.craft_id, craft, craft_ids, mission.plan, mission.objective, lead_s=self.CORRECTION_LEAD_S,
+                              time_budget_s=self.plan_time_limit_s, names=names)
         except (interplanetary.NoSolution, orbits.OrbitError) as exc:
             raise self._flight_refuse(f"no correction was found: {exc}", "no_correction") from exc
         except interplanetary.PlannerTimeout as exc:

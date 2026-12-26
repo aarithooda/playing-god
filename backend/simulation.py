@@ -223,7 +223,7 @@ def _sim_from_bytes(saved: tuple[bytes, list[str]]) -> rebound.Simulation:
 
 def _digest(sim: rebound.Simulation, meta: dict, history_mode: str, sample_interval_s: float | None,
             materials: dict | None = None, rotations: dict | None = None, products: dict | None = None, sites: dict | None = None,
-            craft: dict | None = None) -> str:
+            craft: dict | None = None, forces=None) -> str:
     """SHA-256 over canonical JSON of the physical initial state and configuration (colour excluded; plan 8.3)."""
     by_id = {p.name: p for p in sim.particles}
     bodies = []
@@ -245,6 +245,8 @@ def _digest(sim: rebound.Simulation, meta: dict, history_mode: str, sample_inter
     doc = {"bodies": bodies, "t": float(sim.t).hex(), "G": float(sim.G).hex(), "integrator": "ias15",
            "adaptive": "global", "collision": "line", "randSeed": RAND_SEED, "historyMode": history_mode,
            "sampleIntervalS": None if sample_interval_s is None else float(sample_interval_s).hex()}
+    if forces:  # what acts on spacecraft besides the gravity of points: only when switched on
+        doc["spacecraftForces"] = {"oblateness": forces.oblateness, "drag": forces.drag}
     return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -481,7 +483,7 @@ class SimulationService(SpaceflightMixin):
             first_uncontrolled_at_s=self.first_uncontrolled_at_s, simulation_time_s=self._sim.t,
             revision=self.revision if revision is None else revision,
             digest=_digest(self._sim, self._meta, self._history.mode, self._history.sample_interval_s, self._materials, self._rotations, self._products, self._sites,
-                           self._flight.craft),
+                           self._flight.craft, self._flight.forces),
             body_count=len(self._meta), records=list(self._collision_records), materials=dict(self._materials),
             rotations=dict(self._rotations), products=dict(self._products), sites=dict(self._sites),
             escaped=_copy_escaped(self._escaped), flight=self._flight.copy())
@@ -1241,8 +1243,8 @@ class SimulationService(SpaceflightMixin):
         if self._flight.craft:
             burning = {m.craft_id for m in self._flight.executing()}
             orbiting = {k for k, p in enumerate(particles) if p.name not in burning}
-        return chunk_limit([(p.m, p.r, (p.x, p.y, p.z), (p.vx, p.vy, p.vz)) for p in particles], G_SI, CURVATURE_FRACTION,
-                           orbiting)
+        bodies = [(p.m, p.r, (p.x, p.y, p.z), (p.vx, p.vy, p.vz)) for p in particles]
+        return chunk_limit(bodies, G_SI, CURVATURE_FRACTION, orbiting, self._flight_bounds(particles, bodies) if self._flight.forces else None)
 
     def _verify_finite(self) -> None:
         for p in self._sim.particles:
