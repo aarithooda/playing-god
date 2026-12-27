@@ -39,7 +39,9 @@ synchronisation, regression and scientific validation, performance, preset fidel
 - **Do:** versioned on-disk save/load using the existing `CollisionState` serialisation; a backend-restart test through the real UI path.
 - **Depends on:** #1, #2. **Acceptance:** restart keeps a saved universe bit-identically (same platform) and the UI reconnects without stale lookahead.
 
-## Space Mission Design (pillar 2) — delivered 2026-11-15 on `claude/clever-curie-d7sf4k` (D-070; PR open, not merged)
+## Space Mission Design (pillar 2) — delivered 2026-11-15 on `claude/clever-curie-d7sf4k` (D-070); merged and switched off for users 2026-12-27 (D-083)
+First of all: find out with the owner what does not work in use, and reproduce it in a test. Then switch it on again.
+
 Spacecraft as simulation entities, orbits from elements, impulsive and finite burns, planet → moon transfer design, missions judged on
 the simulated state, stop-on-contact. Reference and limits: [SPACE_MISSION_DESIGN.md](SPACE_MISSION_DESIGN.md). Open items, in order:
 1. ~~Owner decision on the default collision mode~~ DONE 2026-12-23 (D-072): real outcomes in every universe; a spacecraft

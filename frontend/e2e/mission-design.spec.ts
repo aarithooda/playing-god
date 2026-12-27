@@ -5,6 +5,8 @@ import { openTool } from "./tools";
 // Space Mission Design in the browser, against a stubbed API (so it runs in the regular CI browser job without a backend):
 // a spacecraft is its own kind of entity in the scene and the inspector, a planned mission is shown as a plan and not as a result,
 // the planned trajectory is drawn, and a collision halt stops Play and says why. The real-backend journey is `npm run e2e:mission`.
+// Users have missions switched off (missions-off.spec.ts); the server on this port has them on.
+test.use({ baseURL: "http://127.0.0.1:5179" });
 const v0 = { x: 0, y: 0, z: 0 };
 const earth = { id: "body-earth", name: "Earth", massKg: 5.9722e24, radiusM: 6.371e6, positionM: { x: -4.7e6, y: 0, z: 0 }, velocityMPerS: v0, colorHex: "#3b82f6", kind: "planet", catalogueEntryId: null, bodyType: "rocky-planet", assetKey: "earth" };
 const moon = { id: "body-moon", name: "Moon", massKg: 7.346e22, radiusM: 1.7374e6, positionM: { x: 3.8e8, y: 0, z: 0 }, velocityMPerS: v0, colorHex: "#9ca3af", kind: "planet", catalogueEntryId: null, bodyType: "moon", assetKey: "moon", primaryId: "body-earth" };

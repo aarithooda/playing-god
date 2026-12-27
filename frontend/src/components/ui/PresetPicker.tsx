@@ -1,5 +1,6 @@
 import React from 'react';
 import type { PresetSummaryDto } from '../../api/types';
+import { MISSION_PRESET_ID, missionsEnabled } from '../../missionsEnabled';
 import { btnStyle, noteTextStyle, sectionTitleStyle } from './styles';
 import { theme } from './theme';
 
@@ -86,6 +87,10 @@ const PresetArt: React.FC<{ kind: ArtKind; dimmed: boolean }> = ({ kind, dimmed 
   </svg>
 );
 
+/** The universe made for missions is not offered while they are switched off. */
+const offered = (p: PresetSummaryDto): PresetSummaryDto =>
+  p.id === MISSION_PRESET_ID && !missionsEnabled() ? { ...p, available: false, unavailableReason: 'missions are switched off for now' } : p;
+
 /** Loading a preset always creates a new universe: nothing that exists is replaced or deleted. */
 export const PresetPicker: React.FC<PresetPickerProps> = ({ presets, disabled, onLoad }) => {
   if (presets.length === 0) return null;
@@ -96,7 +101,7 @@ export const PresetPicker: React.FC<PresetPickerProps> = ({ presets, disabled, o
         <p style={noteTextStyle}>Creates a new universe; nothing existing is replaced.</p>
       </div>
       <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {presets.map((p) => {
+        {presets.map(offered).map((p) => {
           const titleId = `preset-${p.id}-title`;
           return (
             <li key={p.id}>

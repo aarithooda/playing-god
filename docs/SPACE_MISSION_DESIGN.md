@@ -1,5 +1,8 @@
 # Space Mission Design
 
+> **Switched off for users since 2026-12-27 (D-083).** The owner found that missions do not work well enough in use. The code and its tests stay;
+> `VITE_MISSIONS=on` brings the interface back.
+
 The second pillar of Playing God: spacecraft that fly inside the same N-body simulation as the planets and moons, with orbits set
 from classical elements, manoeuvres that change the simulated state, and missions that are designed, shown as a proposal, flown, and
 judged on what the simulation actually did.

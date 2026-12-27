@@ -53,6 +53,7 @@ import { buildSceneBodies } from "./sim/sceneBodies";
 import { BodyList } from "./components/ui/BodyList";
 import { MoonOrbitInset } from "./components/ui/MoonOrbitInset";
 import { Icon } from "./components/ui/Icon";
+import { MISSION_PRESET_ID, missionsEnabled } from "./missionsEnabled";
 import { focusRadiusFor, systemIds } from "./sim/moonSystems";
 import { moonRelativeOrbits } from "./sim/moonOrbit";
 import { orbitColorForBody, referenceOrbitsApply, SUN_BODY_ID, visibleReferenceOrbits } from "./sim/referenceOrbits";
@@ -97,7 +98,6 @@ export interface UniverseWorkspaceProps {
 
 const BASELINE_LOCK = "The Orbit Lab baseline is an immutable reference: its bodies cannot be added, edited or deleted.";
 /** The Earth-Moon mission-design preset: framed whole (both bodies in view) and opened at a step size that suits a parking orbit. */
-const MISSION_PRESET_ID = "earth-moon-j2000";
 const MISSION_PRESET_SPEED_EXP = 3;
 /** A spacecraft is framed by its orbit, not by its few metres of hull: this fraction of its distance to the body it orbits. */
 const SPACECRAFT_FOCUS_FRACTION = 0.45;
@@ -463,6 +463,7 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
   };
   const { tool, onToolChange } = props;
   const openTool = (next: ToolId) => {
+    if (next === "missions" && !missionsEnabled()) return;
     onToolChange(next);
     setSidebars((s) => (s.left ? s : toggleSidebar(s, "left", true, windowWidth)));
   };
@@ -702,7 +703,7 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
               <BodyList bodies={bodies} selectedBodyId={selectedBodyId} onSelect={selectBody} onFocus={focusBody} />
             </>
           ),
-          missions: (
+          missions: missionsEnabled() && (
             <>
               <SpacecraftPanel
                 api={flight}
@@ -811,7 +812,7 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
             }}
             onDelete={deleteWithFeedback}
             onFocus={focusBody}
-            onOpenMissions={() => openTool("missions")}
+            onOpenMissions={missionsEnabled() ? () => openTool("missions") : undefined}
             onClose={closeInspector}
           />
         )}

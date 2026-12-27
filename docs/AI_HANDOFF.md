@@ -383,7 +383,7 @@ Tests: `tests/spaceflight/test_step_collapse.py` (reproduces the collapse on pla
 
 ## 16. Architectural decisions that matter most
 
-Full log: `context/DECISIONS.md` (append-only; D-001 … D-072). The ones to know before changing anything:
+Full log: `context/DECISIONS.md` (append-only; D-001 … D-072, D-082, D-083; the numbers between belong to PR #29). The ones to know before changing anything:
 
 | Decision | Content |
 |---|---|
@@ -397,10 +397,11 @@ Full log: `context/DECISIONS.md` (append-only; D-001 … D-072). The ones to kno
 | **D-070** | **Space Mission Design.** Spacecraft are particles of the universe's own simulation; a `SpaceflightBook` of immutable records copied with every checkpoint; impulsive burns at exact integration targets and finite burns as `additional_forces` with analytic mass; PRS23 for universes with a spacecraft; planner = patched-conic first guess + N-body shooting on a private copy, deliberately narrow; missions judged on the actual state; no integrator in the browser |
 | **D-071** | **Owner decision.** Stop-on-contact for every universe; merge and outcome engines dormant, not deleted; the PRS23 step collapse root-caused and fixed with `StepCollapseGuard`; PR #27 retargeted to the checkpoint branch |
 | **D-072** | **Owner decision.** Real collision outcomes in every universe (supersedes the policy of D-071), materials assumed from the body type, universes saved to disk. |
+| **D-083** | **Owner decision.** Missions are switched off for users: `frontend/src/missionsEnabled.ts`; `VITE_MISSIONS=on` for the mission tests and for work on them. |
 
 ## 17. Tests: architecture, commands, expected results
 
-**Prerequisites:** Python **3.11** (`.python-version`), Node **20** (`.nvmrc`), `npm ci` (never `npm install`).
+**Prerequisites:** Python **3.11** (`.python-version`), Node **26** (`.nvmrc`), `npm ci` (never `npm install`).
 
 ```bash
 # install (repository root)
@@ -449,8 +450,7 @@ screenshots on purpose).
 | `npm run e2e:mission` | 9 `PASS` lines, then `ALL PASSED` |
 | `npm run e2e:collision` | 10 `PASS` lines, then `ALL PASSED` |
 
-`scripts/run_tests.py` checks the environment first and **refuses to run with a Node major other than 20**; on another Node, run
-the commands one by one (they pass on Node 22).
+`scripts/run_tests.py` checks the environment first and **refuses to run with a Node major other than 26** (D-082).
 
 **Where the tests are:**
 
@@ -498,7 +498,7 @@ an id or an ordering that depends on one.
 | Planner copies | Collisions are off in the planner's copies, so two bodies that would touch in the live universe can pass through each other's centre there; such a design ends at its time budget with that reason. |
 | Step-collapse threshold | Rests on a physical bound and on the suites staying bit-identical, not on a proof. If a healthy system ever stepped below it the cost would be speed, not accuracy. |
 | Dormant code | About 4,300 lines of collision engine and its tests are carried but unused. Owner decision open: delete or keep. |
-| `scripts/run_tests.py` | Requires Node 20 exactly. |
+| `scripts/run_tests.py` | Requires Node 26 exactly. |
 | Stale documents | `context/HANDOFF.md`, `STATUS.md`, `TASKS.md`, `WORKLOG.md` and the collision plans describe earlier phases. |
 | Bundle size | The production build is one chunk above 500 kB. |
 

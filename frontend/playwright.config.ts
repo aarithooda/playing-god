@@ -17,10 +17,12 @@ export default defineConfig({
       ...(process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {}),
     },
   },
-  webServer: {
-    command: "npm run dev -- --host 127.0.0.1 --port 5178 --strictPort",
-    url: "http://127.0.0.1:5178",
+  // The page as users get it, and once more with missions switched on for the tests of missions (src/missionsEnabled.ts).
+  webServer: [{ port: 5178, missions: "" }, { port: 5179, missions: "on" }].map(({ port, missions }) => ({
+    command: `npm run dev -- --host 127.0.0.1 --port ${port} --strictPort`,
+    url: `http://127.0.0.1:${port}`,
+    env: { VITE_MISSIONS: missions },
     reuseExistingServer: !process.env.CI,
     timeout: 30_000,
-  },
+  })),
 });

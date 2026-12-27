@@ -145,7 +145,7 @@ try {
   spawnServer(pythonPath(), ["-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", String(BACKEND_PORT), "--log-level", "warning"], { cwd: root, env: { ...process.env, PG_DATA_DIR: "off" } });
   spawnServer(process.execPath, [join(frontend, "node_modules", "vite", "bin", "vite.js"), "--port", String(VITE_PORT), "--strictPort"], {
     cwd: frontend,
-    env: { ...process.env, BACKEND_URL: API },
+    env: { ...process.env, BACKEND_URL: API, VITE_MISSIONS: "on" }, // switched off for users (src/missionsEnabled.ts)
   });
   const alive = () => {
     for (const p of procs) {

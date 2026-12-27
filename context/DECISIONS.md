@@ -707,3 +707,22 @@ Supersedes D-071 (stop on contact in every universe) and the material part (M1) 
   orbits were a few pixels. This was the cause of the failing Experiment 01 journey (`npm run e2e`), which passes now.
 - **Reconnect.** When the backend answers again, the page re-reads the universes, so the first Play after a restart works.
 - **Not done.** Tidal deformation and craters (offered, not chosen). The outcome models remain provisional and unreviewed.
+
+## D-082 — Node 26, and no other (2026-12-26)
+
+- **Owner's decision.** Node 20 has had no support since 2026-04-30. Node 26 is the long-term release since 2026-10-28 and is supported until 2029-04-30. `.nvmrc`, `engines`,
+  CI and `scripts/run_tests.py` say 26; it replaces the pin to 20 (D-068). npm only warns on another version, `run_tests.py` refuses it.
+- **One thing broke:** ten unit tests about the stored theme and the entry sequence. Node now has a `localStorage` of its own, undefined unless it is given a file, and Vitest does
+  not put the one of jsdom over it. The test processes run with `--no-experimental-webstorage`. The application was never affected: a browser has its own.
+- **GitHub's actions** (`checkout`, `setup-node`, `setup-python`, `upload-artifact`) went to v7, which runs on Node 24. The versions before were built for Node 20, and GitHub warned of it.
+
+## D-083 — Missions are switched off for users (2026-12-27)
+
+(D-073 to D-081 belong to PR #29, which is not merged.)
+
+- **Owner's decision** after trying them: they do not work well enough. #27 and #28 are merged, because the collision work, saved universes and repairs of #28 are built on #27; the
+  way into missions is closed. The button stays on the rail, faded, and cannot be pressed. The universe made for missions is not offered, and a spacecraft of a universe saved
+  earlier can be looked at and deleted but not flown.
+- **One switch**, `frontend/src/missionsEnabled.ts`. `VITE_MISSIONS=on` when Vite starts brings everything back. The mission tests use it and go on running, so that the code does not
+  decay while it is hidden. The backend is unchanged: its routes answer as before, and nothing in the interface calls them to make a mission.
+- **What it says about the tests:** they all passed. They fly the routes their author thought of, and that is not the same as somebody using it.
