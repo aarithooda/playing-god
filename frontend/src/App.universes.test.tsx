@@ -249,7 +249,7 @@ describe("resync", () => {
     h.backend.stepError["uni-solar"] = new ApiError("http", "unknown universe: uni-solar", 404, "universe_not_found");
     fireEvent.click(screen.getByRole("button", { name: "Step Forward" }));
     const notice = await screen.findByTestId("universes-lost-notice");
-    expect(notice.textContent).toMatch(/universes held in memory were lost/);
+    expect(notice.textContent).toMatch(/universes are no longer on the backend/);
     await waitFor(() => expect(screen.getByTestId("universe-badge").textContent).toBe("Sandbox"));
   });
 

@@ -11,6 +11,8 @@ from backend.impact.config import CollisionConfig
 from backend.simulation import G_SI, SimulationService
 from tests.helpers import make
 
+pytestmark = pytest.mark.plain_merges  # these Earths have no material: D-072 would assume one
+
 M, R, D0 = 5.972e24, 6.371e6, 3.0e9
 V_CONTACT = math.sqrt(2.0 * G_SI * 2.0 * M * (1.0 / (2.0 * R) - 1.0 / D0))
 

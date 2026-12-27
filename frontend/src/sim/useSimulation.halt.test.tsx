@@ -73,12 +73,12 @@ describe("useSimulation: a collision halt", () => {
 });
 
 describe("motion feed with spacecraft", () => {
-  it("a burning or halted spacecraft is not interpolated across the step, and nothing else is cut by a burn", () => {
+  it("a burning spacecraft is not interpolated across the step; one that touched something is drawn all the way to the touch", () => {
     const burn = { id: "burn-1", type: "maneuver" as const, simulationTimeS: 10, bodyIds: ["craft-111111111111"], maneuverId: "mnv-1", phase: "impulse" as const, mode: "impulsive" as const,
       referenceBodyId: earth.id, commandedDeltaVMPerS: 150, deliveredDeltaVMPerS: 150, propellantUsedKg: 501, missionId: null, label: "" };
     expect([...cutIdsOf([burn])]).toEqual(["craft-111111111111"]); // the reference body keeps its smooth motion
     const contact = { id: "halt-2", type: "contact" as const, simulationTimeS: 99, estimatedContactTimeS: 99, bodyIds: ["craft-111111111111", earth.id], relativeSpeedMPerS: 7933, refined: true, involvesSpacecraft: true };
-    expect([...cutIdsOf([contact])].sort()).toEqual([earth.id, "craft-111111111111"].sort());
+    expect([...cutIdsOf([contact])]).toEqual([]); // the state is the contact itself, on the path it was flying (D-072)
   });
 
   it("a spacecraft is interpolated about the body it orbits now", () => {

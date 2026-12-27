@@ -354,6 +354,25 @@ class DetectionSummary(BaseModel):
     chunksAboveLimit: int
 
 
+class MotionPoint(BaseModel):
+    """One body of a contact frame: just what drawing its motion needs."""
+    id: str
+    massKg: float
+    positionM: Vec3
+    velocityMPerS: Vec3
+
+
+class ContactFrame(BaseModel):
+    """The whole system at one resolved contact inside a step (D-072). A client that draws the motion between two step results needs it:
+    bodies vanish, appear and change velocity at the contact, not at the step's end. `before` is the integrated state at the first touch,
+    `after` the state the outcome was applied to (at most one internal integrator step later). Both are the backend's own states."""
+    eventIds: list[str]
+    contactTimeS: float
+    before: list[MotionPoint]
+    resolvedTimeS: float
+    after: list[MotionPoint]
+
+
 class StepResponse(SimulationState):
     advancedS: float  # simulation time actually advanced (== dtS up to rounding, unless `collision_budget_reached` is in `warnings`, DQ-10)
     events: list[AnyEvent]  # events that occurred during this step only
@@ -363,6 +382,7 @@ class StepResponse(SimulationState):
     # "collision_stopped" = a contact stopped the simulation during this step (advancedS < dtS; see `halt` and the `contact` event)
     warnings: list[str] = []
     detection: Optional[DetectionSummary] = None  # present only when detection was degraded during the step (M3)
+    contactFrames: list[ContactFrame] = []  # present only when non-empty: contacts resolved during the step, in time order (D-072)
 
     @model_serializer(mode="wrap")
     def _omit_empty_warnings(self, handler):
@@ -371,6 +391,8 @@ class StepResponse(SimulationState):
             data.pop("warnings", None)
         if data.get("detection") is None:
             data.pop("detection", None)
+        if not data.get("contactFrames"):
+            data.pop("contactFrames", None)
         for key in OPTIONAL_STATE_FIELDS:
             if data.get(key) is None:
                 data.pop(key, None)

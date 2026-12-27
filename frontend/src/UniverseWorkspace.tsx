@@ -53,6 +53,7 @@ import { buildSceneBodies } from "./sim/sceneBodies";
 import { BodyList } from "./components/ui/BodyList";
 import { MoonOrbitInset } from "./components/ui/MoonOrbitInset";
 import { Icon } from "./components/ui/Icon";
+import { MISSION_PRESET_ID, missionsEnabled } from "./missionsEnabled";
 import { focusRadiusFor, systemIds } from "./sim/moonSystems";
 import { moonRelativeOrbits } from "./sim/moonOrbit";
 import { orbitColorForBody, referenceOrbitsApply, SUN_BODY_ID, visibleReferenceOrbits } from "./sim/referenceOrbits";
@@ -91,12 +92,12 @@ export interface UniverseWorkspaceProps {
   onAxesChange: (on: boolean) => void;
   onGridChange: (on: boolean) => void;
   onScopeInvalid: (error: ApiError) => void;
+  onReconnected: () => void;
   onBusyWriteChange: (pending: boolean) => void;
 }
 
 const BASELINE_LOCK = "The Orbit Lab baseline is an immutable reference: its bodies cannot be added, edited or deleted.";
 /** The Earth-Moon mission-design preset: framed whole (both bodies in view) and opened at a step size that suits a parking orbit. */
-const MISSION_PRESET_ID = "earth-moon-j2000";
 const MISSION_PRESET_SPEED_EXP = 3;
 /** A spacecraft is framed by its orbit, not by its few metres of hull: this fraction of its distance to the body it orbits. */
 const SPACECRAFT_FOCUS_FRACTION = 0.45;
@@ -113,6 +114,7 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
   const { client, universe, sidebars, setSidebars, windowWidth, showAxes, showGrid } = props;
   const simulation = useSimulation(client, {
     onScopeInvalid: props.onScopeInvalid,
+    onReconnected: props.onReconnected,
     initialSpeedExp: props.speedExp,
     onSpeedExpChange: props.onSpeedExpChange,
   });
@@ -252,14 +254,14 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
     events: simulation.events,
     bodies: effectBodies,
     displayTimeS: frame ? frame.simulationTimeS : sim ? sim.simulationTimeS : null,
-    seekKey: viewingHistory ? `history:${nav.position}` : "live",
-    advancing: viewingHistory ? nav.replaying : simulation.playing,
     enabled: loadStatus === "ready",
   });
 
   // Solar System presets (D-064): display-only J2000 reference orbits, the outer-body web and the main-belt sample.
   const displayBodyIds = displayBodies.map((b) => b.id);
-  const hasReferenceOrbits = referenceOrbitsApply(universe?.presetId, displayBodyIds);
+  // Not in an Orbit Lab run, although it starts from the same preset: framed on the outer Solar System, the two orbits it compares are a few
+  // pixels wide.
+  const hasReferenceOrbits = !universe?.experimentId && referenceOrbitsApply(universe?.presetId, displayBodyIds);
   const displayTimeS = frame ? frame.simulationTimeS : sim ? sim.simulationTimeS : 0;
   const referenceOrbitIds = displayBodyIds.join("|");
   const referenceOrbitList = useMemo(
@@ -461,6 +463,7 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
   };
   const { tool, onToolChange } = props;
   const openTool = (next: ToolId) => {
+    if (next === "missions" && !missionsEnabled()) return;
     onToolChange(next);
     setSidebars((s) => (s.left ? s : toggleSidebar(s, "left", true, windowWidth)));
   };
@@ -624,7 +627,7 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
                 <p style={{ margin: "0 0 12px 0", fontSize: 12, color: theme.textMuted }}>
                   The backend answers health checks, but the simulation itself did not respond. A step may still be
                   running or stuck; the simulation state on the backend is unchanged. Retry, or restart the backend
-                  (restarting clears the in-memory universe).
+                  (it saves universes every few seconds and loads them again).
                 </p>
               )}
               <button style={btnStyle} onClick={() => void simulation.reload()}>Retry</button>
@@ -700,7 +703,7 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
               <BodyList bodies={bodies} selectedBodyId={selectedBodyId} onSelect={selectBody} onFocus={focusBody} />
             </>
           ),
-          missions: (
+          missions: missionsEnabled() && (
             <>
               <SpacecraftPanel
                 api={flight}
@@ -809,7 +812,7 @@ export function UniverseWorkspace(props: UniverseWorkspaceProps) {
             }}
             onDelete={deleteWithFeedback}
             onFocus={focusBody}
-            onOpenMissions={() => openTool("missions")}
+            onOpenMissions={missionsEnabled() ? () => openTool("missions") : undefined}
             onClose={closeInspector}
           />
         )}

@@ -1,8 +1,8 @@
-"""The active collision path: stop on contact (owner decision D-071).
+"""The stop-on-contact collision mode.
 
-Every universe the application creates stops at the instant two bodies first touch, reports the contact and keeps one consistent
-state. Nothing is merged, nothing fragments, no debris, ejecta or aftermath exists. These tests run on the DEFAULT engine, exactly
-as the application builds it, and cover what matters under that policy:
+It was the policy of every universe under D-071. Since D-072 collisions have real outcomes by default; a sandbox can still ask for this
+mode, and a contact with a spacecraft stops every universe the same way. In this mode the simulation stops at the instant two bodies first
+touch, reports the contact and keeps one consistent state: nothing is merged, nothing fragments. The tests name the mode and cover:
 
 - the contact is found, at the right time, with the right bodies (the detection scenarios that used to end in a merge:
   Kepler orbits, radial free fall, fast and near-relativistic head-on passes, grazing geometry, several contacts at once);
@@ -13,7 +13,7 @@ as the application builds it, and cover what matters under that policy:
 
 Expected values are closed forms (Kepler's equation, vis-viva, the free-fall time, straight-line kinematics), never REBOUND output.
 The same scenarios still pin the dormant merge behaviour in tests/test_stress_p003.py, tests/test_simulation_service.py and
-tests/validation/test_independent_physics.py under the marker `dormant_collisions`.
+tests/validation/test_independent_physics.py under the marker `plain_merges`.
 """
 import math
 
@@ -24,7 +24,7 @@ from backend import universes
 from backend.api_universes import create_preset_universe
 from backend.main import app
 from backend.models import BodyCreate, BodyUpdate
-from backend.simulation import SimulationService
+from backend.simulation import STOP_ON_CONTACT_CONFIG, SimulationService
 
 G = 6.67430e-11
 C = 299_792_458.0
@@ -73,7 +73,7 @@ def assert_halted_at_first_contact(svc, out, i, j, contact_distance):
 
 @pytest.fixture
 def svc():
-    return SimulationService()  # the default: what every universe gets
+    return SimulationService(STOP_ON_CONTACT_CONFIG)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -252,9 +252,8 @@ def test_a_violent_impact_of_bodies_with_materials_and_spin_produces_no_fragment
     assert svc.collision_state() is None or not getattr(svc.collision_state(), "records", [])
 
 
-def test_a_body_added_to_a_preset_stops_the_preset_when_it_hits_a_planet(registry):
-    """Presets merged on contact until D-071 (legacy-merge). A rock put on a collision course with the Earth of the Solar System
-    preset is now reported and stops that universe; the Earth keeps its mass and every preset body is still there."""
+def test_a_body_added_to_a_preset_has_a_real_impact_and_the_preset_goes_on(registry):
+    """D-072: a rock put on a collision course with the Earth of the Solar System preset hits it; the preset keeps running."""
     universe = create_preset_universe(registry, "solar-system-j2000", None, True)
     engine = universe.engine
     start = engine.snapshot()
@@ -262,10 +261,14 @@ def test_a_body_added_to_a_preset_stops_the_preset_when_it_hits_a_planet(registr
     ex, ev = vec(earth.positionM), vec(earth.velocityMPerS)
     rock = engine.add_body(make("rock", 1.0e15, 1.0e4, x=(ex[0] + 4.0 * earth.radiusM, ex[1], ex[2]), v=(ev[0] - 2.0e4, ev[1], ev[2])))
     out = engine.step(3600.0)
-    event = assert_halted_at_first_contact(engine, out, earth.id, rock.id, earth.radiusM + 1.0e4)
-    assert 100.0 < out.simulationTimeS < 1000.0 and event.relativeSpeedMPerS > 2.0e4
-    assert len(out.bodies) == len(start.bodies) + 1 and of(out, earth.id).massKg == earth.massKg
-    assert universe.engine.collision_config.mode == "stop-on-contact"
+    (event,) = out.events
+    assert event.type == "collision" and set(event.bodyIds) == {earth.id, rock.id} and event.impactSpeedMPerS > 2.0e4
+    assert out.halt is None and out.advancedS == 3600.0 and 100.0 < event.estimatedContactTimeS < 1000.0
+    ids = {b.id for b in out.bodies}
+    assert {b.id for b in start.bodies} <= ids and rock.id not in ids
+    escaped = out.diagnostics.escaped.massKg if out.diagnostics.escaped else 0.0
+    assert sum(b.massKg for b in out.bodies) + escaped == pytest.approx(sum(b.massKg for b in start.bodies) + 1.0e15, rel=1.0e-14)
+    assert engine.step(3600.0).advancedS == 3600.0
 
 
 def test_the_halt_survives_reads_and_is_cleared_by_reset_restore_removal_or_a_separating_edit(svc):
@@ -300,12 +303,12 @@ def test_the_halt_survives_reads_and_is_cleared_by_reset_restore_removal_or_a_se
 # ---------------------------------------------------------------------------------------------------------------
 # through the API
 # ---------------------------------------------------------------------------------------------------------------
-def test_no_route_reports_a_merger_a_collision_outcome_or_debris_any_more():
-    """End to end over HTTP on a fresh sandbox and on a preset: bodies on collision courses, stepped to the contact. The only event
+def test_a_sandbox_that_asked_for_it_reports_only_contacts_over_http():
+    """End to end over HTTP on a sandbox created with `collisionMode: stop-on-contact`: bodies on collision courses, stepped to the contact. The only event
     type that exists is `contact`; the collision-record routes stay empty; no body carries a debris or fragment field."""
     client = TestClient(app)
-    for source in ({"kind": "empty"}, {"kind": "preset", "presetId": "earth-moon-j2000"}):
-        uid = client.post("/api/v1/universes", json={"source": source, "activate": True}).json()["id"]
+    for source in ({"kind": "empty"},):
+        uid = client.post("/api/v1/universes", json={"source": source, "activate": True, "collisionMode": "stop-on-contact"}).json()["id"]
         epoch = client.get("/api/v1/universes").json()["activationEpoch"]
         assert client.get(f"/api/v1/universes/{uid}").json()["collisionMode"] == "stop-on-contact"
         base = {"x": 5.0e9, "y": 0.0, "z": 0.0}  # well away from the preset's own bodies

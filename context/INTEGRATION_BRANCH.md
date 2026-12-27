@@ -73,7 +73,7 @@ Purpose: one locally checkable branch that contains current `main`, the complete
 
 ## 2. Install and run
 
-Requirements: Python 3.11+, Node 20+, npm, git. No GPU is required (the app and tests use software WebGL where no GPU exists); a real GPU only improves frame rate. No new dependencies were added. No environment variables are needed: the frontend dev server proxies `/api` and `/healthz` to `http://127.0.0.1:8000`; set `BACKEND_URL` (shell or `frontend/.env`) if the backend runs elsewhere. When the backend is down the UI shows "Backend: disconnected" and recoverable errors (covered by `events-and-recovery.spec.ts`).
+Requirements: Python 3.11, Node 26 (D-082; 20 when this was written), npm, git. No GPU is required (the app and tests use software WebGL where no GPU exists); a real GPU only improves frame rate. No new dependencies were added. No environment variables are needed: the frontend dev server proxies `/api` and `/healthz` to `http://127.0.0.1:8000`; set `BACKEND_URL` (shell or `frontend/.env`) if the backend runs elsewhere. When the backend is down the UI shows "Backend: disconnected" and recoverable errors (covered by `events-and-recovery.spec.ts`).
 
 ```bash
 git checkout integration/collision-engine

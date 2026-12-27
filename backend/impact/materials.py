@@ -90,6 +90,21 @@ def resolve_material(data: "dict[str, Any] | MaterialRef | None") -> Optional[Ma
     return ref
 
 
+# The material ASSUMED for a body that was given none, from its display type (owner decision D-072, which replaces D-029 / D-033 DQ-2 (a)
+# for the choice of an outcome model). A coarse class choice, not a measurement: it only decides which outcome model a contact uses, it
+# is never stored on the body, and a material the user did choose always wins. Ice giants count as gas because what an impactor meets
+# first is their hydrogen-helium envelope.
+ASSUMED_PROFILE_BY_BODY_TYPE: Mapping[str, str] = MappingProxyType({
+    "star": "gas-envelope-hhe", "gas-giant": "gas-envelope-hhe", "ice-giant": "gas-envelope-hhe",
+    "rocky-planet": "silicate-rock", "moon": "silicate-rock", "asteroid": "silicate-rock", "default": "silicate-rock"})
+
+
+def assumed_material(body_type: str) -> Optional[MaterialRef]:
+    """The material a contact assumes for a body of `body_type` without one; None for a type that has none (a spacecraft)."""
+    profile_id = ASSUMED_PROFILE_BY_BODY_TYPE.get(body_type)
+    return None if profile_id is None else MaterialRef(profile_id, None)
+
+
 def moment_of_inertia_factor(ref: Optional[MaterialRef]) -> Optional[float]:
     """The sourced factor k of the body's profile, or None (no material, or a profile without one)."""
     if ref is None:

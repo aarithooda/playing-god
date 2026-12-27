@@ -24,14 +24,14 @@ def craft_body(**orbit):
     return {"name": "Probe", "dryMassKg": 3000, "propellantKg": 12000, "thrustN": 50000, "ispS": 450, "orbit": orbit}
 
 
-def test_the_mission_preset_is_listed_and_creates_a_stop_on_contact_universe(client):
+def test_the_mission_preset_is_listed_and_creates_a_universe(client):
     presets = client.get("/api/v1/presets").json()["presets"]
     assert [p["id"] for p in presets][:2] == ["solar-system-moons-j2000", "solar-system-j2000"]  # the default is unchanged
     entry = next(p for p in presets if p["id"] == "earth-moon-j2000")
     assert entry["available"] and entry["bodyCount"] == 2 and entry["sampleIntervalS"] == 180.0
     uid, _ = mission_universe(client)
     summary = client.get(f"/api/v1/universes/{uid}").json()
-    assert summary["role"] == "preset" and summary["collisionMode"] == "stop-on-contact" and summary["bodyCount"] == 2
+    assert summary["role"] == "preset" and summary["collisionMode"] == "outcome-v1" and summary["bodyCount"] == 2
     state = client.get(f"/api/v1/universes/{uid}/state").json()
     assert [b["id"] for b in state["bodies"]] == ["body-earth", "body-moon"] and "spaceflight" not in state and "halt" not in state
     # Earth and Moon about their barycentre: zero total momentum
@@ -39,17 +39,17 @@ def test_the_mission_preset_is_listed_and_creates_a_stop_on_contact_universe(cli
     assert max(abs(p[k]) for k in "xyz") < 1e-6 * 7.3e22 * 1000.0
 
 
-def test_every_universe_reports_stop_on_contact_and_no_other_mode_can_be_asked_for(client):
-    """D-071: the startup universe, a new sandbox and a preset all stop on contact; `collisionMode` accepts only that value."""
+def test_every_universe_reports_real_outcomes_and_only_stop_on_contact_can_be_asked_for(client):
+    """D-072: the startup universe, a new sandbox and a preset; `collisionMode` accepts only "stop-on-contact"."""
     listed = client.get("/api/v1/universes").json()["universes"]
-    assert listed[0]["collisionMode"] == "stop-on-contact"
+    assert listed[0]["collisionMode"] == "outcome-v1"
     r = client.post("/api/v1/universes", json={"source": {"kind": "empty"}, "collisionMode": "stop-on-contact"})
     assert r.status_code == 201 and r.json()["collisionMode"] == "stop-on-contact" and r.json()["role"] == "sandbox"
-    assert client.post("/api/v1/universes", json={"source": {"kind": "empty"}}).json()["collisionMode"] == "stop-on-contact"
+    assert client.post("/api/v1/universes", json={"source": {"kind": "empty"}}).json()["collisionMode"] == "outcome-v1"
     for dormant in ("legacy-merge", "outcome-v1"):
         assert client.post("/api/v1/universes", json={"source": {"kind": "empty"}, "collisionMode": dormant}).status_code == 422
     solar = client.post("/api/v1/universes", json={"source": {"kind": "preset", "presetId": "solar-system-j2000"}}).json()
-    assert solar["collisionMode"] == "stop-on-contact"
+    assert solar["collisionMode"] == "outcome-v1"
 
 
 def test_create_inspect_and_delete_a_spacecraft(client):

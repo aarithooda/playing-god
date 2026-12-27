@@ -38,6 +38,12 @@ from backend.impact.models.ls12 import BETA
 
 DEBRIS_LAUNCH_FACTOR = 1.1  # placeholder relative speed of the parcel in units of the mutual escape speed (D-043, DQ-6 choice (a))
 MASS_FLOOR = 1.0e-15  # a debris mass below this fraction of the total is numerical noise and is folded into the remnant
+
+
+def _density(body) -> float:
+    return body.mass_kg / (4.0 / 3.0 * math.pi * body.radius_m ** 3)
+
+
 SINGLE_REMNANT = frozenset({"perfect_merge", "graze_and_merge", "envelope_deposition", "envelope_merge_approximation", "cratering"})
 KEEPS_TARGET_ID = frozenset({"partial_accretion", "partial_erosion"})
 NEW_REMNANT = frozenset({"catastrophic_disruption", "super_catastrophic_disruption"})
@@ -376,7 +382,10 @@ def realise(data: CollisionInput, spec: OutcomeSpec, g: float, parcel_allowed: b
         created.extend(fragment_posts)
         recoil_report = recoil
         removed = [prj.id] if keeps else [tgt.id, prj.id]
-        after = [cons.State(m1, _add(x_c, pos1), vel1, rem_radius, spin1, i1), *products_after]
+        # what a remnant that gained mass is made of: the target and what stuck to it (for the energy accounting only)
+        gained = m1 - tgt.mass_kg
+        parts = ((tgt.mass_kg, _density(tgt)), (gained, _density(prj))) if gained > 0.0 else ()
+        after = [cons.State(m1, _add(x_c, pos1), vel1, rem_radius, spin1, i1, parts=parts), *products_after]
         if i1 is not None and rem_radius > 0.0 and m1 > 0.0:
             omega = _norm(spin1) / i1
             if omega > math.sqrt(g * m1 / rem_radius ** 3):

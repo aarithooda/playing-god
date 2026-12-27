@@ -6,9 +6,8 @@ afterEach(cleanup);
 
 const ok = async (..._args: unknown[]) => ({ ok: true }) as const;
 
-/** M1 (repair 2026-10-28): D-033 DQ-2 (a) — a material is never assigned silently, and D-029 — `bodyType` is display-only. The create
- *  form therefore sends a material only when the user picked one; "not specified" sends none (the backend then resolves the body's
- *  contacts with the exact legacy merge, labelled `material_unspecified`). */
+/** D-072: a body without a chosen material gets one assumed from its type when it hits something. The form sends only a real choice, and
+ *  otherwise SHOWS what will be assumed: the assumption is never silent. */
 describe("CreateBodyPanel material", () => {
   async function create(role: string | null, material: string | null) {
     const onCreate = vi.fn(ok);
@@ -31,12 +30,12 @@ describe("CreateBodyPanel material", () => {
     expect(payload.material).toEqual({ profileId: "iron", layers: null });
   });
 
-  it("labels the default as not specified, not as an inferred material", () => {
+  it.each([["planet", "Assumed: Silicate rock"], ["star", "Assumed: Gas (hydrogen-helium)"]])("shows what is assumed for a %s", (role, label) => {
     render(<CreateBodyPanel disabled={false} onCreate={ok} />);
     fireEvent.click(screen.getByText("Add body…"));
+    fireEvent.change(screen.getByLabelText("Physics role"), { target: { value: role } });
     const select = screen.getByLabelText("Material") as HTMLSelectElement;
     expect(select.value).toBe("");
-    expect(select.options[0]!.textContent).toMatch(/not specified/i);
-    expect(select.options[0]!.textContent).not.toMatch(/automatic|silicate|gas/i);
+    expect(select.options[0]!.textContent).toBe(label);
   });
 });

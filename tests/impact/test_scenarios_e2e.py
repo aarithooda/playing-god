@@ -118,6 +118,7 @@ def test_scenario_g_independent_universes():
 
 
 # ------------------------------------------------------------------------------------------------ H: regression
+@pytest.mark.plain_merges
 def test_scenario_h_legacy_workflow_is_unchanged_when_no_materials_are_present():
     """A material-less pair in outcome-v1 produces the legacy merger (existing behaviour preserved; the full suites are the regression)."""
     svc, *_ = pair_service(3.0, material=None)

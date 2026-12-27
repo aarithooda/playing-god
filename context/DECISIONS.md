@@ -683,3 +683,46 @@ Lab `legacy-merge`) as far as the collision mode of a universe is concerned.
   guard and a budget stop. Tests: `tests/spaceflight/test_step_collapse.py`.
 - **PR structure.** PR #27 is retargeted from `main` to `checkpoint/collision-engine-repair-2026-10-28`, so it contains the
   mission-design work only; the checkpoint's own content reaches `main` separately, when the owner decides.
+
+## D-072 — Owner decision: real collision outcomes everywhere, assumed materials, universes saved to disk (2026-12-23)
+
+Supersedes D-071 (stop on contact in every universe) and the material part (M1) of D-069. The step-collapse guard of D-071 stays.
+
+- **Policy.** Every universe the application creates (sandbox, presets, Orbit Lab runs) resolves contacts with the outcome models
+  (`outcome-v1`). A contact that involves a spacecraft still stops the simulation and fails its mission. A sandbox may ask for
+  `stop-on-contact`; `legacy-merge` is reachable from code only.
+- **Materials.** A body without a chosen material gets one assumed from its type (`assumed_material`); the create form names it.
+- **Energy check.** The self-gravity of a merged remnant is computed as layers (denser body as core). With a uniform remnant, 17 of
+  48 natural rock impacts on an Earth failed the energy check and were silently replaced by a plain merge; now none.
+- **Budgets.** At most 8 fragments and 2 debris parcels per event, to keep a universe light after an impact.
+- **Display.** A step reports the positions at each contact (`contactFrames`), so approach, touch and debris are shown in order.
+  The burst is started by the displayed time, anchored to the struck body and labelled as a visual effect; it has no influence on the
+  physics. The earlier, heavier effect layers were removed.
+- **Persistence.** `backend/storage.py` saves universes, snapshots, missions and Orbit Lab runs every 3 s and at shutdown, by
+  atomic rename, one file per universe. An unreadable file is set aside, never deleted. Files are read by a restricted unpickler.
+- **numpy.** REBOUND tries `import numpy` at every particle access; where numpy is missing that cost 3.3 ms each time on Windows
+  and mission design ran out of time. `backend/__init__.py` records the absence once.
+- **Tests.** The marker `dormant_collisions` is now `plain_merges`: those tests pin the engine without assumed materials.
+- **Orbit Lab view.** A run no longer shows the outer Solar System guides of D-064: they framed the scene so wide that the two compared
+  orbits were a few pixels. This was the cause of the failing Experiment 01 journey (`npm run e2e`), which passes now.
+- **Reconnect.** When the backend answers again, the page re-reads the universes, so the first Play after a restart works.
+- **Not done.** Tidal deformation and craters (offered, not chosen). The outcome models remain provisional and unreviewed.
+
+## D-082 — Node 26, and no other (2026-12-26)
+
+- **Owner's decision.** Node 20 has had no support since 2026-04-30. Node 26 is the long-term release since 2026-10-28 and is supported until 2029-04-30. `.nvmrc`, `engines`,
+  CI and `scripts/run_tests.py` say 26; it replaces the pin to 20 (D-068). npm only warns on another version, `run_tests.py` refuses it.
+- **One thing broke:** ten unit tests about the stored theme and the entry sequence. Node now has a `localStorage` of its own, undefined unless it is given a file, and Vitest does
+  not put the one of jsdom over it. The test processes run with `--no-experimental-webstorage`. The application was never affected: a browser has its own.
+- **GitHub's actions** (`checkout`, `setup-node`, `setup-python`, `upload-artifact`) went to v7, which runs on Node 24. The versions before were built for Node 20, and GitHub warned of it.
+
+## D-083 — Missions are switched off for users (2026-12-27)
+
+(D-073 to D-081 belong to PR #29, which is not merged.)
+
+- **Owner's decision** after trying them: they do not work well enough. #27 and #28 are merged, because the collision work, saved universes and repairs of #28 are built on #27; the
+  way into missions is closed. The button stays on the rail, faded, and cannot be pressed. The universe made for missions is not offered, and a spacecraft of a universe saved
+  earlier can be looked at and deleted but not flown.
+- **One switch**, `frontend/src/missionsEnabled.ts`. `VITE_MISSIONS=on` when Vite starts brings everything back. The mission tests use it and go on running, so that the code does not
+  decay while it is hidden. The backend is unchanged: its routes answer as before, and nothing in the interface calls them to make a mission.
+- **What it says about the tests:** they all passed. They fly the routes their author thought of, and that is not the same as somebody using it.

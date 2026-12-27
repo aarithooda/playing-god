@@ -1,5 +1,6 @@
 import React from 'react';
 import { Icon, type IconName } from './Icon';
+import { MISSIONS_OFF, missionsEnabled } from '../../missionsEnabled';
 import { useTheme } from '../../sim/useTheme';
 
 export type ToolId = 'create' | 'universes' | 'missions' | 'orbitlab' | 'events' | 'history' | 'diagnostics';
@@ -20,7 +21,7 @@ export const TOOLS: readonly ToolDef[] = [
   { id: 'universes', label: 'Universes', icon: 'universes', title: 'Universes', description: 'Switch universes, load a preset, save snapshots.' },
   { id: 'missions', label: 'Missions', icon: 'mission', title: 'Mission design', description: 'Spacecraft, manoeuvres and missions to other bodies.' },
   { id: 'orbitlab', label: 'Orbit Lab', icon: 'orbitlab', title: 'Orbit Lab', description: 'Compare a baseline orbit with a modified run.' },
-  { id: 'events', label: 'Events', icon: 'events', title: 'Events', description: 'Collisions (the simulation stops at a contact) and burns, newest first.' },
+  { id: 'events', label: 'Events', icon: 'events', title: 'Events', description: 'Collisions and burns, newest first.' },
   { id: 'history', label: 'History', icon: 'history', title: 'History', description: 'Scrub and replay what the backend recorded.' },
   { id: 'diagnostics', label: 'Diagnostics', icon: 'diagnostics', title: 'Diagnostics', description: 'Whole-system totals computed by the backend.' },
 ];
@@ -60,8 +61,9 @@ export const ToolRail: React.FC<ToolRailProps> = ({ activeTool, drawerOpen, onSe
       <Icon name="light" size={24} />
     </div>
     {TOOLS.map((tool, index) => {
-      const pressed = drawerOpen && activeTool === tool.id;
-      const badge = badges[tool.id];
+      const off = tool.id === 'missions' && !missionsEnabled();
+      const pressed = drawerOpen && activeTool === tool.id && !off;
+      const badge = off ? undefined : badges[tool.id];
       return (
         <React.Fragment key={tool.id}>
           {index === TOOLS.length - 1 && <span className="pg-rail__spacer" aria-hidden="true" />}
@@ -71,7 +73,8 @@ export const ToolRail: React.FC<ToolRailProps> = ({ activeTool, drawerOpen, onSe
             aria-pressed={pressed}
             aria-controls="tool-drawer"
             aria-label={badge ? `${tool.label} (${badge})` : tool.label}
-            title={tool.description}
+            title={off ? MISSIONS_OFF : tool.description}
+            disabled={off}
             onClick={() => onSelect(tool.id)}
           >
             <Icon name={tool.icon} size={21} />

@@ -49,6 +49,8 @@ import type {
   SimulationStateDto,
   SnapshotSummaryDto,
   StepResponseDto,
+  ContactFrameDto,
+  MotionPointDto,
   UniverseListDto,
   UniverseSummaryDto,
   Vec3,
@@ -853,7 +855,27 @@ export function parseStepResponse(v: unknown): StepResponseDto {
     events: (o.events as unknown[]).map(parseEventDto),
     ...(warnings && warnings.length ? { warnings } : {}),
     ...(detection ? { detection } : {}),
+    ...(o.contactFrames === undefined || o.contactFrames === null ? {} : { contactFrames: parseContactFrames(o.contactFrames) }),
   };
+}
+
+function parseContactFrames(v: unknown): ContactFrameDto[] {
+  if (!Array.isArray(v)) bad("step.contactFrames");
+  const points = (p: unknown, what: string): MotionPointDto[] => {
+    if (!Array.isArray(p)) bad(what);
+    return (p as unknown[]).map((x) => {
+      const b = obj(x, what);
+      return { id: str(b.id, `${what}.id`), massKg: num(b.massKg, `${what}.massKg`), positionM: vec3(b.positionM, `${what}.positionM`), velocityMPerS: vec3(b.velocityMPerS, `${what}.velocityMPerS`) };
+    });
+  };
+  return (v as unknown[]).map((f) => {
+    const o = obj(f, "step.contactFrames[]");
+    return {
+      eventIds: strArray(o.eventIds, "contactFrame.eventIds"),
+      contactTimeS: num(o.contactTimeS, "contactFrame.contactTimeS"), before: points(o.before, "contactFrame.before"),
+      resolvedTimeS: num(o.resolvedTimeS, "contactFrame.resolvedTimeS"), after: points(o.after, "contactFrame.after"),
+    };
+  });
 }
 
 // ---------- Simulation Lab ----------

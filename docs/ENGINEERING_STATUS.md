@@ -327,3 +327,39 @@ test_a_parcel_hitting_a_same_material_spinning_body_keeps_the_bodys_material_and
 seed the debris realisation; in about one run in ten the targeted parcel meets another fragment first, and the test requires the
 parcel to take part in exactly one event. A one-line fix is proposed in a comment on the PR; it is not applied (it changes an
 existing collision-engine test).
+
+## 16. Collision outcomes everywhere, persistence and repairs (2026-12-23)
+
+Branch `overnight/collisions-and-repairs-2026-12-23`, stacked on pull request #27. Decision D-072. It supersedes what §15 says about the
+collision policy, the dormant engine and the unapplied fix of the intermittent test.
+
+Checked on Windows 11, Python 3.11, Node 24 (the project pins Node 20, which CI uses), installed Chrome:
+
+| Check | Result |
+|---|---|
+| Backend suite (80 files) | 1754 passed, 4 failed in `test_contact_refinement.py` (it lacked the `plain_merges` marker); the file passes since |
+| The same suite on PR #27 before this work, same machine | 1694 passed, 29 failed, 3 errors (mostly mission design running out of time: the numpy lookup of D-072) |
+| `tsc`, Vitest, build | clean; 759 passed; OK |
+| Playwright, stubbed API | 21 passed |
+| Real-backend journeys | collision, mission and Experiment 01 all passed |
+| Backend killed under an open page and started again | same universe and state, no false notice, first Play works (checked by a throw-away script; the backend half is `tests/smoke/`) |
+
+Not verified: the outcome models against an independent review; the visuals on more than one machine.
+
+## 25. Missions switched off for users, #27 and #28 to `main` (2026-12-27)
+
+Sections 17 to 24 belong to PR #29, which stays open. The owner tried the missions of #29 and found that they do not work well enough; what exactly fails is not yet known. Decision: merge #27 and #28, and close the way into missions (D-083).
+
+- **Missions:** button on the rail faded and disabled, mission universe not offered, "Plan a manoeuvre" disabled. `VITE_MISSIONS=on` brings them back; the mission tests run that way.
+- **Taken over from #29:** Node 26 (D-082), and the typefaces served by the application.
+- **Defect found on the way, also in `main` until now:** when Google's font server does not answer, the page stays empty, because its stylesheet holds back the scripts. Reproduced by blocking that request (empty after 12 s); with the typefaces in the application no such request is made.
+- **Universes saved by #29's version cannot be read here.** They are set aside as `*.unreadable-<time>`, not deleted, and the application starts with an empty sandbox.
+
+| Check | Result |
+|---|---|
+| GitHub, Node 26, commit `dde1035` | backend 1756 passed, 2 expected failures; Vitest 763; Playwright (stubbed) 22; mission journey passed |
+| Windows 11, Node 26.15.1, real-backend journeys | collision, mission and Experiment 01 passed |
+| Windows 11, backend suite | 1755 passed; of the 3 timing tests one failed, and in six repeats all three passed four times |
+| Windows 11, Playwright (stubbed) | 21 passed, 1 failed: `rendering-profile.spec.ts` got 10 frames per second and wants more than 10 |
+
+The laptop ran on battery with its processor at 40 % of its nominal speed, and slept during one round. In that round the mission and Experiment 01 journeys ran into their time limits; both passed later on the same code. The frame-rate test did not pass on this laptop with the final code. The same test on the version before this change was not measured there.

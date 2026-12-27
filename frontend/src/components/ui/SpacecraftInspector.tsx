@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { MissionDto, SpacecraftUpdateDto } from '../../api/types';
+import { MISSIONS_OFF } from '../../missionsEnabled';
 import { formatAngle, formatLength, formatMass, formatSpan, formatSpeed, parseNumber } from '../../sim/spaceflight/format';
 import type { ActionResult } from '../../sim/useSimulation';
 import type { BodyView } from '../../sim/viewModel';
@@ -19,7 +20,8 @@ interface SpacecraftInspectorProps {
   onUpdate: (id: string, patch: SpacecraftUpdateDto) => Promise<ActionResult>;
   onDelete: (id: string) => Promise<ActionResult>;
   onFocus: (id: string) => void;
-  onOpenMissions: () => void;
+  /** Missing while missions are switched off. */
+  onOpenMissions?: () => void;
   onClose?: () => void;
 }
 
@@ -201,7 +203,7 @@ export const SpacecraftInspector: React.FC<SpacecraftInspectorProps> = ({ craft,
           </div>
         )}
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-          <button type="button" style={primaryBtnStyle} onClick={onOpenMissions}>Plan a manoeuvre</button>
+          <button type="button" style={primaryBtnStyle} onClick={onOpenMissions} disabled={!onOpenMissions} title={onOpenMissions ? undefined : MISSIONS_OFF}>Plan a manoeuvre</button>
           <button type="button" style={btnStyle} onClick={() => onFocus(craft.id)} title="Fly the camera to this spacecraft's orbit and follow it">Focus</button>
           {!editing && <button type="button" style={btnStyle} onClick={startEdit} disabled={!!editBlockedReason || sc.thrusting}>Edit propulsion</button>}
           <span style={{ flex: 1 }} />

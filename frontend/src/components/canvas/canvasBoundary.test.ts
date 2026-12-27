@@ -42,7 +42,7 @@ describe("UI-0 renderer boundary", () => {
     expect(referenceTypes).not.toMatch(/mass\w*\??\s*:/i);
     const flightTypes = contract.slice(contract.indexOf("export interface SpaceflightSceneInput"));
     expect(flightTypes).not.toMatch(/mass\w*\??\s*:/i);
-    for (const file of ["CollisionEffectsLayer", "DebrisParticles", "SurfaceMarks", "ReferenceOrbitLayer", "MainBeltLayer", "SpaceflightLayer", "SpacecraftMarker"]) {
+    for (const file of ["CollisionEffectsLayer", "DebrisCloud", "SurfaceMarks", "ReferenceOrbitLayer", "MainBeltLayer", "SpaceflightLayer", "SpacecraftMarker"]) {
       const text = sources.get(`components/canvas/${file}.tsx`)!;
       expect(text).not.toMatch(/api\/client|useSimulation|backend/);
     }

@@ -93,7 +93,8 @@ def test_a_parcel_hitting_a_same_material_spinning_body_keeps_the_bodys_material
     parcel = max((b for b in svc.snapshot().bodies if b.representation == "debris-parcel"), key=lambda b: b.massKg)
     hunter, travel = _aim_at(svc, parcel, mass=50.0 * parcel.massKg, radius=3.0 * parcel.radiusM, material=ROCK, spin=SPIN)
     out = svc.step(3.0 * travel)
-    hits = [e for e in out.events if parcel.id in e.bodyIds]
+    # the contact of these two: the parcel may touch another piece of the same impact first (ids, and so the pieces, differ per run)
+    hits = [e for e in out.events if parcel.id in e.bodyIds and hunter.id in e.bodyIds]
     assert hits, "the aimed body did not reach the parcel"
     (event,) = hits
     assert event.type == "collision" and "material_unspecified" not in event.warnings
@@ -151,6 +152,7 @@ def test_a_mixed_hit_and_run_loses_no_material_and_carries_no_such_warning():
     assert all(bd.material.profileId == "silicate-rock" for bd in out.bodies if bd.representation == "debris-parcel")
 
 
+@pytest.mark.plain_merges
 def test_a_later_impact_on_a_material_less_product_is_the_labelled_legacy_merge():
     """The consequence of the policy, made visible: the next contact of a mixed product is a `merger` whose record says
     `material_unspecified` (no material is invented for it)."""

@@ -8,6 +8,7 @@ import { SpaceflightLayer } from './SpaceflightLayer';
 import { StarfieldShell } from './StarfieldShell';
 import { MilkyWayBackdrop } from './MilkyWayBackdrop';
 import { CollisionEffectsLayer } from './CollisionEffectsLayer';
+import { DebrisCloud } from './DebrisCloud';
 import { TrajectoryLayer } from './TrajectoryLayer';
 import { ReferenceOrbitLayer } from './ReferenceOrbitLayer';
 import { MainBeltLayer } from './MainBeltLayer';
@@ -140,12 +141,30 @@ const MotionDriver: React.FC<{ motion?: MotionBuffer; transform: RenderTransform
     }
     const next = new Map<string, ScenePosition>();
     for (const [id, p] of frame.positions) next.set(id, toScenePosition({ x: p[0], y: p[1], z: p[2] }, transform));
-    displayPositions.replace(next);
+    displayPositions.replace(next, frame.timeS, motion!.heldFrameWallMs !== null);
   }, -100);
   // When the frame has been drawn (after every root rendered it): a Pause pressed before this froze the previous frame (MotionBuffer.hold).
   useEffect(() => (motion ? addAfterEffect(() => motion.frameDrawn(performance.now())) : undefined), [motion]);
   return null;
 };
+
+/**
+ * The bodies to mount: the committed ones, plus any the newest state no longer has but the buffer still shows (the display is one step
+ * behind, so a body an impact destroyed must stay until the impact is on screen). Each body hides itself while it has no displayed position.
+ */
+function useDrawnBodies(bodies: SceneBody[], motion: MotionBuffer | undefined, transform: RenderTransform): SceneBody[] {
+  const seen = useRef<{ transform: RenderTransform; bodies: Map<string, SceneBody> }>({ transform, bodies: new Map() });
+  return useMemo(() => {
+    if (seen.current.transform !== transform || !motion) seen.current = { transform, bodies: new Map() };
+    const known = seen.current.bodies;
+    const buffered = motion?.bufferedIds() ?? new Set<string>();
+    for (const id of [...known.keys()]) if (!buffered.has(id)) known.delete(id);
+    const current = new Set(bodies.map((b) => b.id));
+    const leaving = [...known.values()].filter((b) => !current.has(b.id));
+    for (const b of bodies) known.set(b.id, b);
+    return leaving.length ? [...bodies, ...leaving] : bodies;
+  }, [bodies, motion, transform]);
+}
 
 /** A group that follows a body's displayed position every frame (its children are drawn relative to it). */
 const FollowBody: React.FC<{ bodyId: string; fallback: ScenePosition; displayPositions: DisplayPositions; children: React.ReactNode }> = ({ bodyId, fallback, displayPositions, children }) => {
@@ -548,6 +567,7 @@ export const UniverseCanvas: React.FC<UniverseCanvasProps> = ({
   spaceflight,
 }) => {
   const displayPositions = useMemo(() => new DisplayPositions(), []);
+  const drawnBodies = useDrawnBodies(bodies, motion, transform);
   const axesVisible = viewControls?.state.axesVisible ?? showAxes;
   const gridEnabled = viewControls?.state.gridEnabled ?? showGrid;
   const hasStar = bodies.some((b) => b.kind === 'star');
@@ -583,7 +603,7 @@ export const UniverseCanvas: React.FC<UniverseCanvasProps> = ({
       {(gridEnabled || placementMode) && <GridOverlay transform={transform} />}
       {axesVisible && <AxesOverlay transform={transform} />}
       {trajectories.length > 0 && <TrajectoryLayer trajectories={trajectories} transform={transform} selectedBodyId={selectedBodyId} motion={motion} />}
-      {collisionEffects.length > 0 && <CollisionEffectsLayer effects={collisionEffects} transform={transform} />}
+      {collisionEffects.length > 0 && <CollisionEffectsLayer effects={collisionEffects} transform={transform} displayPositions={displayPositions} />}
       {spaceflight && (
         <SpaceflightLayer input={spaceflight} bodies={bodies} transform={transform} displayPositions={displayPositions}
           selectedBodyId={selectedBodyId} live={motion !== undefined} />
@@ -638,7 +658,11 @@ export const UniverseCanvas: React.FC<UniverseCanvasProps> = ({
           onDoubleClick={placementMode ? undefined : () => onFocusBody(body.id)}
         />
       ))}
-      {bodies.filter((body) => body.kind !== 'spacecraft').map((body) => (
+      {drawnBodies.filter((body) => body.representation === 'debris-parcel').map((body) => (
+        <DebrisCloud key={body.id} body={body} displayPositions={displayPositions}
+          onClick={placementMode ? undefined : () => onSelectBody(body.id)} onDoubleClick={placementMode ? undefined : () => onFocusBody(body.id)} />
+      ))}
+      {drawnBodies.filter((body) => body.kind !== 'spacecraft' && body.representation !== 'debris-parcel').map((body) => (
         <CelestialBody
           key={body.id}
           position={body.position}

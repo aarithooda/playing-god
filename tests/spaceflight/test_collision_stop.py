@@ -114,9 +114,19 @@ def test_two_bodies_colliding_in_a_stop_on_contact_universe_are_stopped_not_merg
         svc.step(1.0)
 
 
-def test_a_contact_between_two_celestial_bodies_stops_the_simulation_too():
-    """D-071: not only spacecraft. A rock falling on the Earth is reported and stops the simulation; both bodies are kept."""
+def test_an_impact_of_two_celestial_bodies_does_not_stop_a_universe_with_a_spacecraft():
+    """D-072: only a contact OF a spacecraft stops the simulation. A rock falling on the Earth has a real impact; the craft flies on."""
     svc, earth = earth_service()  # the default engine, as every universe the application creates
+    craft = add_craft(svc, earth, 2.0e7)  # far away, never involved
+    rock = svc.add_body(body("rock", 1.0e20, 1.0e5, x=(R_EARTH + 2.0e6, 0.0, 0.0), v=(-3.0e3, 0.0, 0.0)))
+    step = svc.step(2000.0)
+    assert [e.type for e in step.events] == ["collision"] and set(step.events[0].bodyIds) == {earth, rock.id}
+    assert step.halt is None and step.advancedS == 2000.0
+    assert craft_of(step, craft.id).spacecraft.orbit.regime == "bound"
+
+
+def test_in_stop_on_contact_mode_a_contact_between_two_celestial_bodies_stops_the_simulation_too():
+    svc, earth = earth_service(STOP_ON_CONTACT_CONFIG)
     craft = add_craft(svc, earth, 2.0e7)  # far away, never involved
     rock = svc.add_body(body("rock", 1.0e20, 1.0e5, x=(R_EARTH + 2.0e6, 0.0, 0.0), v=(-3.0e3, 0.0, 0.0)))
     step = svc.step(2000.0)
@@ -126,6 +136,7 @@ def test_a_contact_between_two_celestial_bodies_stops_the_simulation_too():
     assert [b.massKg for b in step.bodies if b.id in (earth, rock.id)] == [M_EARTH, 1.0e20]  # nothing merged
 
 
+@pytest.mark.plain_merges
 def test_the_dormant_modes_still_leave_spacecraft_contacts_to_the_halt_when_named_explicitly():
     """The merge resolver and the outcome engine are dormant (no universe uses them), but while their code is kept its coexistence
     with spacecraft is pinned: in an engine built with a dormant configuration a body-body contact is theirs, and the spacecraft

@@ -5,6 +5,7 @@ through the user-visible journey: health, create bodies, inspect, step, contact 
 statuses. What it is NOT: a browser test. It does not load the React app, the Vite proxy or Three.js; those are
 covered by vitest (component/unit level) and by the manual browser journey recorded in context/STATUS.md.
 """
+import os
 import socket
 import subprocess
 import sys
@@ -20,13 +21,13 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def launch(port: int | None = None):
-    """Starts the backend exactly as documented; returns (process, base url) once /healthz answers."""
+def launch(port: int | None = None, data_dir: str = "off"):
+    """Starts the backend exactly as documented, but never on the universes saved by a real run; returns (process, base url) once /healthz answers."""
     port = port or free_port()
     proc = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", str(port),
          "--log-level", "warning"],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={**os.environ, "PG_DATA_DIR": data_dir})
     base = f"http://127.0.0.1:{port}"
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
@@ -86,14 +87,11 @@ def test_full_api_journey_over_http(server):
         assert c.patch(f"/api/v1/bodies/{a['id']}", json={"name": "Alpha"}).json()["name"] == "Alpha"
 
         out = c.post("/api/v1/simulation/step", json={"dtS": 60.0}).json()  # contact at ~99 s
-        # stop-on-contact (D-071; the pair merged into one 3000 kg body before): reported, stopped at the contact, both kept
-        assert [e["type"] for e in out["events"]] == ["contact"] and len(out["bodies"]) == 2
-        assert [x["massKg"] for x in out["bodies"]] == [2000.0, 1000.0] and out["warnings"] == ["collision_stopped"]
-        assert 99.0 < out["simulationTimeS"] < 99.2 and set(out["halt"]["bodyIds"]) == {a["id"], b["id"]}
+        # a real outcome (D-072): reported once, mass conserved, and the simulation goes on
+        assert [e["type"] for e in out["events"]] == ["collision"] and set(out["events"][0]["bodyIds"]) == {a["id"], b["id"]}
+        assert 99.0 < out["events"][0]["estimatedContactTimeS"] < 99.2 and out["simulationTimeS"] == 110.0 and "halt" not in out
+        assert abs(sum(x["massKg"] for x in out["bodies"]) - 3000.0) < 1e-9
         assert c.get("/api/v1/events").json() == {"events": out["events"]}
-        refused = c.post("/api/v1/simulation/step", json={"dtS": 10.0})
-        assert refused.status_code == 409 and refused.json()["code"] == "simulation_halted"
-        assert c.delete(f"/api/v1/bodies/{b['id']}").status_code == 204  # still there: removing it resolves the contact
         assert c.post("/api/v1/simulation/step", json={"dtS": 10.0}).json()["advancedS"] == 10.0
 
         assert c.post("/api/v1/simulation/step", json={"dtS": 0}).status_code == 422
@@ -211,8 +209,8 @@ def test_orbit_lab_journey_over_http(server):
         assert [u["id"] for u in c.get("/api/v1/universes").json()["universes"]] == ["uni-default"]
 
 
-def test_restart_loses_universes_and_default_is_recreated():
-    """Universes live in memory only (OD-5): after a restart the old ids are gone and a fresh default exists."""
+def test_without_a_data_directory_a_restart_loses_universes_and_default_is_recreated():
+    """PG_DATA_DIR=off: universes live in memory only. After a restart the old ids are gone and a fresh default exists."""
     proc, base = launch()
     port = int(base.rsplit(":", 1)[1])
     try:
@@ -230,5 +228,29 @@ def test_restart_loses_universes_and_default_is_recreated():
             gone = c.get(f"/api/v1/universes/{before}/state")
             assert gone.status_code == 404 and gone.json()["code"] == "universe_not_found"
             assert c.post(f"/api/v1/universes/{before}/step?activationEpoch=2", json={"dtS": 1.0}).status_code == 404
+    finally:
+        stop(proc)
+
+
+def test_a_killed_backend_comes_back_with_its_universes(tmp_path):
+    proc, base = launch(data_dir=str(tmp_path))
+    try:
+        uid = httpx.post(f"{base}/api/v1/universes", json={"name": "Kept", "source": {"kind": "preset", "presetId": "earth-moon-j2000"}, "activate": True}).json()["id"]
+        epoch = httpx.get(f"{base}/api/v1/universes").json()["activationEpoch"]
+        stepped = httpx.post(f"{base}/api/v1/universes/{uid}/step?activationEpoch={epoch}", json={"dtS": 86400.0}, timeout=30)
+        assert stepped.status_code == 200
+        state = httpx.get(f"{base}/api/v1/universes/{uid}/state").json()
+        saved, answered, deadline = tmp_path / f"{uid}.universe", time.time_ns(), time.monotonic() + 30
+        while not (saved.exists() and saved.stat().st_mtime_ns > answered) and time.monotonic() < deadline:
+            time.sleep(0.1)  # it saves on its own; nobody asks it to
+        time.sleep(1.0)  # the index follows the universes
+    finally:
+        proc.kill()
+        proc.wait(timeout=10)
+    proc, base = launch(data_dir=str(tmp_path))
+    try:
+        listed = httpx.get(f"{base}/api/v1/universes").json()
+        assert listed["activeUniverseId"] == uid and listed["activationEpoch"] > epoch
+        assert httpx.get(f"{base}/api/v1/universes/{uid}/state").json() == {**state}
     finally:
         stop(proc)

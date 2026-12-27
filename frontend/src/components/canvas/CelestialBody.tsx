@@ -193,6 +193,9 @@ export const CelestialBody: React.FC<CelestialBodyProps> = ({
   useFrame((_, delta) => {
     const node = root.current;
     const live = bodyId !== undefined ? displayPositions?.get(bodyId) : undefined;
+    // While the buffer drives the scene, a body without a position does not exist at the displayed time (debris of an impact that is not on
+    // screen yet, or a body an impact already destroyed).
+    if (node) node.visible = live !== undefined || bodyId === undefined || !displayPositions?.active;
     if (node && live) {
       // Smooth-motion path: this frame's position comes from the motion buffer (interpolated between authoritative states).
       node.position.set(live[0], live[1], live[2]);
@@ -232,6 +235,7 @@ export const CelestialBody: React.FC<CelestialBodyProps> = ({
       });
     }
     body.current.scale.setScalar(displayScale);
+    if (bodyId !== undefined) displayPositions?.setRadius(bodyId, radius * displayScale);
   });
 
   return (

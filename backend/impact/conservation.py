@@ -35,6 +35,7 @@ class State:
     inertia: Optional[float] = None  # kg m^2; None = no rotation model (its spin must be zero)
     self_bound: bool = True  # False for a debris PARCEL: a dispersed population has no compact-sphere self-gravity (its collision radius is
     # only the radius of a sphere of its bulk density, so crediting it the binding energy of that sphere would invent energy)
+    parts: tuple = ()  # ((mass, bulk density), ...) of the bodies a merged remnant is made of; () = one uniform sphere
 
 
 def _sub(a: Sequence[float], b: Sequence[float]) -> Vec:
@@ -106,8 +107,24 @@ def mutual_potential(bodies: Sequence[State], g: float, floor_at_contact: bool =
 
 
 def self_gravity(bodies: Sequence[State], g: float) -> float:
-    """Uniform-sphere binding energy -3/5 G m^2 / R of each compact body (approximation); debris parcels contribute zero."""
-    return -0.6 * g * math.fsum(b.mass * b.mass / b.radius for b in bodies if b.self_bound)
+    """Binding energy of each compact body: a uniform sphere, -3/5 G m^2 / R (approximation), or for a merged remnant the denser body
+    inside and the lighter one as a shell around it, in the same volume. Mixing them into one uniform sphere instead would lift the
+    target's own mass to make room for the lighter material deep inside it: a rock less dense than the planet it hits then "created"
+    energy, and natural impacts (2-12 km/s) were rejected. Debris parcels contribute zero."""
+    return -g * math.fsum(_layered(b.parts, b.radius) if len(b.parts) == 2 else 0.6 * b.mass * b.mass / b.radius for b in bodies if b.self_bound)
+
+
+def _layered(parts: tuple, radius: float) -> float:
+    """integral of M(r) dm / r over a uniform core and a uniform shell filling a sphere of `radius` in the proportion of their volumes."""
+    (m_core, rho_core), (m_shell, rho_shell) = sorted(parts, key=lambda p: -p[1])
+    v_core, v_shell = m_core / rho_core, m_shell / rho_shell
+    f = (v_core / (v_core + v_shell)) ** (1.0 / 3.0)  # radius of the core / radius
+    core = 0.6 * m_core * m_core / (f * radius)
+    # 1 - f^n for a thin shell, without cancellation
+    log_f = math.log1p(-v_shell / (v_core + v_shell)) / 3.0
+    a2, a3, a5 = (-math.expm1(n * log_f) for n in (2, 3, 5))
+    rho = m_shell / a3  # shell mass per r^3 (in units of radius^3)
+    return core + 3.0 * rho * (m_core * a2 / 2.0 + rho * (a5 / 5.0 - f ** 3 * a2 / 2.0)) / radius
 
 
 def placement_shift(bodies: Sequence[State], g: float) -> float:

@@ -1,4 +1,5 @@
 import os
+from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -16,9 +17,23 @@ from backend.models import (Body, BodyCreate, BodyUpdate, EventList, SimulationS
 from backend.simulation import (CommitGuard, ConflictError, NotFoundError, SimulationBusyError, SimulationFailure,
                                 SimulationService, StepTimeoutError, get_service)
 from backend.spaceflight.engine import SpaceflightError
-from backend.universes import get_legacy_guard
+from backend.storage import Store, data_dir
+from backend.universes import get_legacy_guard, get_registry
 
-app = FastAPI(title="Playing God backend")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """The universes of the last run come back, and are saved while this one runs (backend/storage.py)."""
+    directory = data_dir()
+    store = Store(get_registry(), directory) if directory is not None else None
+    if store is not None:
+        store.start()
+    yield
+    if store is not None:
+        store.stop()
+
+
+app = FastAPI(title="Playing God backend", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

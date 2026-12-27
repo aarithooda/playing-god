@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.main import app
-from backend.simulation import SimulationService, get_service
+from backend.simulation import STOP_ON_CONTACT_CONFIG, SimulationService, get_service
 
 BODY = {
     "name": "Probe",
@@ -135,9 +135,29 @@ def test_step_rejects_non_finite_dt(client, literal):
     assert r.status_code == 422
 
 
-def test_step_with_a_contact_stops_reports_the_event_and_the_events_endpoint_agrees(client):
-    """Stop-on-contact (D-071). Before it this pair merged into one 3000 kg body with a `merger` event; the merger event's shape is
-    still pinned, for the dormant mode, in tests/test_events_endpoint.py."""
+def test_step_with_a_contact_resolves_it_and_the_simulation_goes_on(client):
+    """The default since D-072: the contact has an outcome, reported once by the step and by the log, and nothing is halted."""
+    a = make(client, name="A", massKg=2000.0, positionM={"x": -100.0, "y": 0.0, "z": 0.0}, velocityMPerS={"x": 1.0, "y": 0, "z": 0})
+    b = make(client, name="B", massKg=1000.0, radiusM=0.8, positionM={"x": 100.0, "y": 0.0, "z": 0.0}, velocityMPerS={"x": -1.0, "y": 0, "z": 0})
+    out = client.post("/api/v1/simulation/step", json={"dtS": 120.0}).json()
+    assert out["advancedS"] == 120.0 and "halt" not in out and "collision_stopped" not in out.get("warnings", [])
+    (ev,) = out["events"]
+    assert ev["type"] == "collision" and set(ev["bodyIds"]) == {a["id"], b["id"]}
+    assert ev["estimatedContactTimeS"] == pytest.approx(99.1, abs=0.01)
+    assert sum(x["massKg"] for x in out["bodies"]) == pytest.approx(3000.0, rel=1e-12)
+    (frame,) = out["contactFrames"]
+    assert frame["eventIds"] == [ev["id"]] and [p["id"] for p in frame["before"]] == [a["id"], b["id"]]
+    assert frame["before"][1]["positionM"]["x"] - frame["before"][0]["positionM"]["x"] == pytest.approx(1.8, rel=1e-6)  # touching
+    assert {p["id"] for p in frame["after"]} == {x["id"] for x in out["bodies"]}
+    assert client.get("/api/v1/events").json() == {"events": out["events"]}
+    after = client.post("/api/v1/simulation/step", json={"dtS": 10.0}).json()
+    assert after["advancedS"] == 10.0 and "contactFrames" not in after
+
+
+def test_in_stop_on_contact_mode_a_step_stops_reports_the_event_and_the_events_endpoint_agrees(client):
+    """The mode a sandbox can ask for (it was the default under D-071)."""
+    stopping = SimulationService(STOP_ON_CONTACT_CONFIG)
+    app.dependency_overrides[get_service] = lambda: stopping
     a = make(client, name="A", massKg=2000.0, positionM={"x": -100.0, "y": 0.0, "z": 0.0}, velocityMPerS={"x": 1.0, "y": 0, "z": 0})
     b = make(client, name="B", massKg=1000.0, radiusM=0.8, positionM={"x": 100.0, "y": 0.0, "z": 0.0}, velocityMPerS={"x": -1.0, "y": 0, "z": 0})
     assert client.get("/api/v1/events").json() == {"events": []}

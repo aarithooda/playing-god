@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Callable, Iterable
 
 from backend.errors import CodedError, universe_not_found
 from backend.simulation import CommitGuard, ConflictError, EngineSnapshot, SimulationService
@@ -82,6 +82,23 @@ class UniverseRegistry:
     def list(self) -> list[Universe]:
         with self._lock:
             return list(self._universes.values())
+
+    # ---------- saving (backend/storage.py) ----------
+    def export_index(self) -> dict:
+        with self._lock:
+            return {"active": self._active_id, "epoch": self._epoch, "counter": self._counter, "order": list(self._universes),
+                    "deleted": sorted(self._deleted_ids)}
+
+    def adopt(self, universes: "Iterable[Universe]", index: dict) -> None:
+        """Take over saved universes at startup. The epoch moves on: a browser tab from before the restart must re-read first."""
+        with self._lock:
+            default = self._universes[DEFAULT_UNIVERSE_ID]
+            saved = {u.id: u for u in universes}
+            self._universes = saved if DEFAULT_UNIVERSE_ID in saved else {DEFAULT_UNIVERSE_ID: default, **saved}
+            self._deleted_ids = set(index.get("deleted", ()))
+            self._counter = max(index.get("counter", 0), self._counter)
+            self._epoch = index.get("epoch", 0) + 1
+            self._active_id = index["active"] if index.get("active") in self._universes else DEFAULT_UNIVERSE_ID
 
     # ---------- lifecycle ----------
     def create(self, name: str | None = None, role: str = "sandbox", engine: SimulationService | None = None,
