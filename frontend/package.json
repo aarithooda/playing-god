@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "engines": { "node": ">=20 <21" },
+  "engines": { "node": ">=26 <27" },
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
@@ -16,6 +16,9 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@fontsource/cormorant-garamond": "^6.0.0",
+    "@fontsource/geist": "^6.0.0",
+    "@fontsource/geist-mono": "^6.0.0",
     "@react-three/drei": "^9.122.0",
     "@react-three/fiber": "^8.18.0",
     "@types/three": "^0.186.0",
