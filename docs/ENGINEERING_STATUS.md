@@ -5,7 +5,7 @@ running commands in this session; where something was **not** run or **not** ver
 `context/STATUS.md`, `context/HANDOFF.md` and `context/INTEGRATION_BRANCH.md` are historical logs: where they disagree with this file,
 this file wins (it is newer and was checked against the code).
 
-The detailed architecture is in [ARCHITECTURE.md](ARCHITECTURE.md), priorities in [ROADMAP.md](ROADMAP.md), decisions (D-001 .. D-066) in
+The detailed architecture is in [ARCHITECTURE.md](ARCHITECTURE.md), priorities in [ROADMAP.md](ROADMAP.md), decisions (D-001 .. D-070) in
 [`context/DECISIONS.md`](../context/DECISIONS.md) (kept there; it is the canonical decision history, not duplicated under `docs/`).
 
 ## 1. Repository state
@@ -86,7 +86,7 @@ incomplete; **Partial**; **Defect**; **Absent**; **Unknown**. "Run" = I ran the 
 | Multi-universe registry, activation epoch, snapshots, history | `universes.py`, `history.py`, `api_universes.py` | **Verified** (automated); persistence **Absent** | `test_universe_registry`, `test_snapshots`, `test_history`, `test_api_universes` pass | State lost on restart; max 8 universes, 10 snapshots each; history capped (200k positions). Bit-identical restore holds within one process only. |
 | Legacy merge collisions | `collisions.py` | **Verified** (automated) | tests pass | Conserves mass/momentum only; energy not conserved. Single merged body, no fragments. |
 | Outcome-v1 collision engine (detection, contact refinement, selector, outcome models in `impact/models/`, fragments, conservation, spin, materials, replay, serialisation) | `backend/impact/` | **Partial / Impl-unverified** | ~all `tests/impact/` pass except KD-1/KD-3 items; real-backend e2e passed one scenario | Scientific content **provisional** (D-038, D-059): owner-accepted, **not** independently reviewed; CP-SCI-1/CP-5 unsigned. **Cratering is Unsupported** for every shipped profile (crater size/depth = 0, `applier.py:381`). Most material quantities are unsourced except 8 cited moment-of-inertia annotations (D-060). Replay is same-platform only. Convergence studies for grazing, near-miss, high-speed and multi-body cases not done (D-063). |
-| Collision mode per universe (preset vs sandbox default) | `api_universes.py`, `impact/config.py` | **Defect** | 5 failing tests (KD-1) | Presets silently moved to `outcome-v1`; docs/comments/tests still say `legacy-merge`. |
+| Collision mode per universe (preset vs sandbox default) | `api_universes.py`, `impact/config.py` | **Verified** (automated) since `b052592` (KD-1 fixed, D-067) | `tests/impact/test_mode_defaults.py` | Presets and Orbit Lab `legacy-merge`; sandboxes `outcome-v1`. A merge-only retry after an engine failure lasts one step (D-069, H1). |
 | Collision effects / surface marks / inspector (frontend) | `frontend/src/components/canvas/CollisionEffectsLayer.tsx`, `ui/CollisionInspector.tsx`, `sim/collision/` | **Impl/unverified** (visual) | vitest + Playwright + real-backend e2e pass | Effects are **visual only**, labelled provisional; no GPU run; frame pacing with effects unmeasured (STAGE12_DOD_AUDIT). |
 | Solar System presets (J2000, with/without moons), archived JPL Horizons data | `backend/presets/`, `backend/presets/sources/` | **Verified** (pipeline) | `tests/validation/test_preset_solar_system.py`, `test_preset_moons.py`, `test_reference_orbits.py` (SHA-256 of archives) pass | Pipeline check only; not an ephemeris accuracy claim. Material annotations are coarse class choices. |
 | Ring World / `saturn-particle-rings` | `backend/presets/data/saturn-particle-rings.json`, `frontend/src/sim/ringWorld.ts`, `ringDisturb.ts`, `canvas/RingGrains.tsx` | **Verified** (statement accurate) | `tests/test_preset_saturn_particle_rings.py` (no grains in backend state, zero total momentum) and vitest pass | Backend simulates Saturn + 5 moons as point masses. **Ring grains are frontend-only, massless visual particles, never integrated by REBOUND.** "Intruder" reactions (swallowed/flung out) are also cosmetic. |
@@ -126,8 +126,8 @@ incomplete; **Partial**; **Defect**; **Absent**; **Unknown**. "Run" = I ran the 
 - **KD-8: `.playwright-mcp` console log was tracked** (generated clutter); untracked and ignored in this consolidation.
 
 Technical debt and scientific limitations beyond the above: collision science is provisional and unreviewed; `simulation.py` is
-1,159 lines carrying engine, history and collision orchestration; frontend/backend material tables are twins that must be kept in
-sync by hand (`frontend/src/sim/defaultMaterial.ts` vs `backend/impact/materials.py`); everything is in-memory and single-process;
+1,159 lines carrying engine, history and collision orchestration; the frontend's list of selectable material profiles (`frontend/src/sim/defaultMaterial.ts`) is kept in
+sync with the backend registry by hand (no material is inferred from a body type since D-069, M1); everything is in-memory and single-process;
 performance beyond the existing 64-body frame profile and 200-body step-latency test is unmeasured.
 
 State consistency and concurrency: one lock per engine serialises writes; reads return the last committed state; activation epoch
@@ -192,3 +192,138 @@ KD-1 and on the motion work; the dirty `collision-implementation` worktree await
 ## 13. Motion milestone (2026-10-26, branch `motion/integration`)
 
 See D-068 in `context/DECISIONS.md` and the data-flow section of `docs/ARCHITECTURE.md`. Node 20 is pinned (`.nvmrc`, CI, runner check, `engines`); repository write access was reduced to the owner (3 collaborators removed; they keep public read access only). Motion verification and CI state are in the PR for the branch. The extended Experiment 01 journey (`npm run e2e`) fails at the same step ("timed out waiting for the reference path to add pixels") on Windows as on Linux, and it fails identically on the baseline `main` checkout without any motion change, so it is **not caused by the motion work**; it is a regression on current `main` (the journey passed 11/11 on 2026-10-25 per `context/WORKLOG.md`) whose cause is not established. Practical note: orphaned dev servers/backends from earlier runs on ports 5183/8011 make this journey fail earlier and misleadingly (stale processes were found and stopped).
+
+## 14. Collision-engine repair milestone — development paused (2026-10-28)
+
+Branch `checkpoint/collision-engine-repair-2026-10-28`, cut from `main` `df7c435` and pushed; **not merged into `main`**. It holds the
+repairs and owner decisions recorded in D-069 (`context/DECISIONS.md`) after the 2026-10-28 collision-engine audit. Collision-physics
+development is **intentionally deferred** at this point: the engine is neither complete nor scientifically validated.
+
+What the milestone contains:
+- **H1** the merge-only retry after a collision-engine failure lasts one step and only follows real engine failures
+  (`tests/impact/test_engine_failure_policy.py`, `tests/test_stall_resilience.py`).
+- **H3** debris parcels carry their material; two parcels aggregate; parcel-body contacts use the ordinary pipeline
+  (`tests/impact/test_product_materials.py`).
+- **M1** the create-body form no longer infers a material from the display body type; "Not specified" sends none
+  (`frontend/src/components/ui/createBodyMaterial.test.tsx`).
+- **M3** degraded collision detection is reported in the step response (`collision_detection_degraded`, `detection`)
+  (`tests/impact/test_detection_visibility.py`, `frontend/src/api/parse.test.ts`).
+- **H2 / H4 / M2** owner decisions, documented in D-069 (below).
+
+Validation on the branch content (Windows, Python 3.11.7, Node 24.18.0 — the project pins Node 20; see README):
+backend `pytest` 1453 passed (1 deprecation warning from starlette); vitest 699 passed (70 files); `tsc --noEmit` clean; `npm run build` OK; Playwright
+(`npm run test:e2e`, stubbed API, software WebGL) 17 passed; real-backend collision journey (`npm run e2e:collision`) 10/10 passed.
+The Experiment 01 journey (`npm run e2e`) still fails at "timed out waiting for the reference path to add pixels", the pre-existing
+failure recorded in §13; no file of this milestone touches Orbit Lab or reference-path rendering. Playwright 1.64 expects Chromium
+build 1248; with only 1243 installed, point `PW_CHROMIUM_PATH` (Playwright test) / `E2E_CHROMIUM` (the journeys) at its
+`chrome-headless-shell.exe`.
+
+Known limitations (unchanged by design, owner decisions D-069):
+- **Mixed-material outcomes (H2).** D-035 is kept: a product of two different materials has no material, so a mixed system drops out
+  of the outcome models after its first mixed impact (later contacts are the labelled legacy merge). No mixing/composition model
+  exists; the loss is reported as `product_material_unspecified`.
+- **Legacy multi-contact merge (H4, D-036).** In `legacy-merge` (presets, Orbit Lab, the one-step retry) a detection pass with three or
+  more contacts can still merge bodies that do not touch. Outstanding defect, not repaired.
+- **Collision-effect timing (M2).** While playing, flash/cloud/debris effects lead the drawn bodies by about one step and stay apart
+  from them on pause; fixing it needs a CP-3 amendment of `CollisionEffectInput` (smallest change described in D-069).
+- **Science.** All collision outcome models and material quantities are **provisional**: owner-accepted for development, not
+  independently reviewed; CP-SCI-1 and CP-5 are waived (D-059), not signed. Cratering is unsupported; the other gaps listed in D-069
+  remain.
+
+Resuming locally (commands as in README "Install" / "Run"):
+```bash
+git fetch origin
+git switch checkpoint/collision-engine-repair-2026-10-28
+source .venv/Scripts/activate            # PowerShell: .venv\Scripts\Activate.ps1
+uvicorn backend.main:app --reload --port 8000     # terminal 1, GET /health
+cd frontend && npm ci && npm run dev              # terminal 2, open http://localhost:5173
+```
+Checks: `python -m pytest -q`; in `frontend/`: `npx vitest run`, `npx tsc --noEmit`, `npm run build`, `npm run test:e2e`,
+`npm run e2e:collision`.
+
+## 15. Space Mission Design milestone (2026-11-15, revised 2026-11-16)
+
+Branch `claude/clever-curie-d7sf4k`, built on the checkpoint of §14 (`75abe67`); pull request #27 open against
+`checkpoint/collision-engine-repair-2026-10-28` (retargeted from `main` on 2026-11-16 so that it holds the mission-design work
+only), **not merged**. Decisions D-070 and D-071; reference [SPACE_MISSION_DESIGN.md](SPACE_MISSION_DESIGN.md) (usage,
+architecture, physics, validation, limits).
+
+What it contains: spacecraft as particles of the universe's own REBOUND simulation with their own kind, data and UI; orbits from
+classical elements about any body; impulsive and finite burns with propellant accounting; a transfer planner (patched-conic first
+guess, N-body shooting) for planet → moon missions; missions judged on the simulated state; the `earth-moon-j2000` preset; the
+Missions tool, spacecraft inspector and scene layer.
+
+**Collision policy (owner decision D-071, 2026-11-16).** Every universe stops at the instant of first contact, reports it and
+keeps one consistent state: sandbox, presets, Orbit Lab, everything. Nothing merges or fragments; no debris or aftermath. The merge
+resolver and the collision-outcome engine of §14 are dormant: kept in the tree and tested (marker `dormant_collisions`), but not
+reachable from any route, preset or Orbit Lab run.
+
+**Integrator stall (fixed, D-071).** Universes with a spacecraft or moons use IAS15's PRS23 step criterion, whose step collapses
+without bound where a body's acceleration passes through zero (exactly collinear configurations). A guard now hands a collapsed
+step to the GLOBAL criterion for a few steps. Root cause, fix, evidence: SPACE_MISSION_DESIGN.md §5.8,
+`tests/spaceflight/test_step_collapse.py`.
+
+Verification of the final code (Linux container, Python 3.11.18, Node 22.23.4 — the project pins Node 20, which CI uses —
+Chromium headless with software WebGL). The backend count below is the same number CI reports for the same commit:
+
+| Check | Result |
+|---|---|
+| Backend `python -m pytest` | **1724 passed, 2 xfailed**, 0 failed (3 min 59 s) |
+| `tsc --noEmit` | clean |
+| Vitest | **762 passed** (76 files) |
+| `npm run build` | OK (the existing >500 kB chunk warning) |
+| Playwright, stubbed API (`npm run test:e2e`) | **20 passed** (the 17 existing + 3 in `e2e/mission-design.spec.ts`) |
+| Real-backend mission journey (`npm run e2e:mission`) | **ALL PASSED** (9 stages covering the 10-step journey and the collision stop) |
+| Real-backend collision journey (`npm run e2e:collision`) | **ALL PASSED** (10 stages; rewritten for stop-on-contact) |
+| Experiment 01 journey (`npm run e2e`) | not run (the pre-existing failure of §13; no file of this milestone touches Orbit Lab's reference path) |
+
+Backend test inventory (1726 collected): baseline on `75abe67` 1453 (1451 passed, 2 xfailed); this milestone adds 273. Of the
+total, 249 are `tests/spaceflight/` and `tests/validation/test_spaceflight_validation.py` (mission design, the review fixes, the
+step collapse), 17 are `tests/test_collision_policy.py` (the active collision path), and 67 cases in 15 older files carry the
+marker `dormant_collisions`. Frontend: baseline 699 Vitest and 17 Playwright; now 762 and 20.
+
+An earlier revision of this section and of the pull request said "1690 passed" while CI reported 1691: the local figure had been
+recorded before one test was split into two parametrised cases. Both figures are superseded by the table above, which was taken
+from the final code.
+
+Existing tests changed, and why:
+- D-070, additive: `frontend/src/components/canvas/canvasBoundary.test.ts` (the pinned canvas prop list gains `spaceflight`),
+  `frontend/src/components/ui/ToolDrawer.test.tsx` (the fixture gains the `missions` tool).
+- D-071, the policy change the owner asked for:
+  - marked `dormant_collisions`, assertions unchanged (55 functions, 67 cases): the tests that pin merging or collision outcomes
+    through a default engine, in `tests/test_simulation_service.py`, `test_stress_p003.py`, `test_diagnostics_service.py`,
+    `test_events_endpoint.py`, `test_body_render_metadata.py`, `test_history.py`, `test_step_guard.py`, `test_stall_resilience.py`,
+    `validation/test_independent_physics.py` and six files of `tests/impact/`;
+  - rewritten to pin the policy: `tests/impact/test_mode_defaults.py` (whole file), two tests of `tests/impact/test_contracts.py`,
+    one each of `tests/test_snapshots.py`, `tests/test_api_simulation.py`, `tests/smoke/test_live_server.py`, two spaceflight tests;
+  - `tests/test_step_guard.py::test_watchdog_stops_a_genuinely_stalled_engine_and_rolls_back` switches the new guard off, because the
+    guard cures the stall that test needs in order to exercise the watchdog;
+  - frontend: `DiagnosticsPanel.test.tsx` (two notes that described mergers), the real-backend collision journey (rewritten).
+  No test was deleted or skipped.
+
+Independent review (before the PR was opened): a separate pass over the backend diff reported 15 findings (9 reproduced). 13 fixed,
+1 reduced, each with a regression test (`tests/spaceflight/test_review_fixes.py`); the fifteenth, the PRS23 step collapse, was
+fixed afterwards (above). Details: SPACE_MISSION_DESIGN.md §8a.
+
+Honest classification:
+- **Implemented and verified:** spacecraft entities; orbit initialisation; impulsive and finite manoeuvres; the mission workflow; the
+  Earth → Moon transfer and insertion in the Earth-Moon preset (backend tests, independent references, and a browser journey on the
+  real backend); planned/actual trajectory display; stop-on-contact for every pair of bodies in every universe (closed-form contact
+  times, API, and a browser journey on the real backend); the step-collapse guard (plain-REBOUND reproduction, application test,
+  agreement with the reference criterion to round-off).
+- **Implemented, partially verified:** mission design inside the 21-body Solar System preset (completes when driven by a script;
+  no automated test and not driven through the UI); visual quality was checked on headless software WebGL screenshots only, not on a
+  GPU or by eye on a real display; the guard's threshold rests on a physical bound and on the existing suites staying bit-identical,
+  not on a proof that no healthy system can ever step below it.
+- **Not implemented:** every transfer geometry other than planet parking orbit → that planet's moon; plane changes; mid-course
+  corrections; atmosphere, J2 and other perturbations; landing; rendezvous (list in SPACE_MISSION_DESIGN.md §9). Any collision
+  outcome: by decision, a collision only stops the simulation.
+- **Dormant, kept:** the merge resolver, the collision-outcome engine (`backend/impact/`, 4,300 lines, 858 tests) and the collision
+  inspector and effects of the frontend. Owner decision open: delete or keep.
+
+Known pre-existing issue, not caused by this work and now confined to dormant code: `tests/impact/test_product_materials.py::
+test_a_parcel_hitting_a_same_material_spinning_body_keeps_the_bodys_material_and_spin_and_links_the_event` fails intermittently
+(4 of 16 runs on the untouched `75abe67`, 2 of 16 on this branch; it failed one CI run of this PR). Cause: body ids are random and
+seed the debris realisation; in about one run in ten the targeted parcel meets another fragment first, and the test requires the
+parcel to take part in exactly one event. A one-line fix is proposed in a comment on the PR; it is not applied (it changes an
+existing collision-engine test).

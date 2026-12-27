@@ -540,3 +540,146 @@ Entry format: Date · Decision · Context/reason · Alternatives · Consequences
   5. *Pause on press.* After item 2 the picture froze exactly when the Pause handler ran, but the handler ran on `click`, i.e. on the RELEASE of the mouse button: with human-length presses (50-170 ms) the rendered planet kept moving after the press in 20 of 20 presses (measured on the rendered three.js objects after each render). Pause now acts on `pointerdown`; the click ending the press (which lands on the Play control that replaces Pause) is swallowed; keyboard activation still pauses on click: 0 of 90 presses moved afterwards.
   6. *Pause at the physical press (2026-10-28).* Item 5 was still measured from when the handler ran. Measured in headed Chrome with the GPU against the press's hardware timestamp (`event.timeStamp`) at the maximum speed: the browser dispatched the press 1-45 ms after it, behind the frame it was computing, and that frame (not on screen at the press) was the one frozen: the planet ended one frame further on than the user saw (7 of 12 presses, 1-6 orbits); a step released by the play-loop timer in that window moved the clock after the handler; the held look-ahead steps made the trail recorder drop the oldest points (the drawn ones), and the trail was redrawn 25-180 ms after the handler; a display stalled at the newest state moved its trail cut when a held state arrived; a recorded-line rebuild computed just before the press reached the screen after it. Fixed at the source of each: `SimulationBar` passes the event's timestamp; `MotionBuffer.hold(now, pressedAtMs)` freezes the last frame whose drawing FINISHED before the press (`frameDrawn`, called after each render; the last `FRAME_MEMORY` frames and their segments are kept), exposes `heldFrameWallMs`, and a hold while already held changes nothing; `pause()` takes back a release committed after the press (only Play-loop releases); a held push records trail points without trimming, and trimming never drops points the display may still draw; at a state's exact time the buffer stays in the segment ending there; `TrajectoryLayer` keeps the last few builds of the recorded line mounted and picks, per frame, the newest one (playing) or exactly the build the frozen frame showed, chosen once per pause (paused). Verified by pixel comparison of every frame drawn in the 2.5 s after the handler with the frame on screen at the press (starfield twinkle, a display-only clock effect, stopped for the measurement): 0 differing frames in 216 presses (normal speed 20, maximum 40, maximum at 4x CPU throttle 16, rapid Pause/Resume with 0-600 ms late step responses 140). Unavoidable: a frame the browser finished drawing after the press but before the handler can run is shown for one frame (up to ~100 ms on a loaded page) before the frozen frame replaces it.
   Source of truth for display time: `MotionBuffer` (see `docs/ARCHITECTURE.md`). Remaining: not seen on a GPU or by eye; a newly selected body's trail is dense only from the next release on (the older part is the recorded history).
+
+## D-069 — Collision-engine repair phase after the 2026-10-28 audit (preserved on a checkpoint branch, not merged)
+- Date: 2026-10-28. Author: Claude Opus 5.5, owner-requested repair session working from the audit in the same session. Not
+  independently reviewed. Preserved on branch `checkpoint/collision-engine-repair-2026-10-28` (from `main` `df7c435`), NOT merged into
+  `main`. Collision-engine development is PAUSED here by the owner: the items below are a documented milestone, not a completed or
+  scientifically validated engine (see `docs/ENGINEERING_STATUS.md` §14).
+- **H1 repaired.** The merge-only retry of D-065 / `c779415` left `_deferred = False` after a successful retry, so one failure turned a
+  universe into a plain merger for good (also after reset) while `collision_config.mode` still said `outcome-v1`; and ANY step exception
+  was retried as a collision failure. Now only an exception raised by contact detection/resolution (`_resolve_contacts`) is retried,
+  the retry lasts one step, and the configured mode is restored afterwards. `tests/test_stall_resilience.py::
+  test_a_valid_step_succeeds_after_a_transient_failure` had encoded the misclassification (a non-collision `_advance` failure expected to
+  produce `collisions_merged_fallback`); it now expects the rollback in both modes. Tests: `tests/impact/test_engine_failure_policy.py`.
+- **H2 — OWNER DECISION (2026-10-28): keep D-035, no mixing model.** A product keeps a material only when both colliding bodies have
+  the same material reference; otherwise it has none (and therefore no rotation state: its angular momentum is booked and reported
+  unmodelled). This is INTENTIONAL POLICY, not a pending repair; a mixing/composition model (plan 3.9 "layered stripping") remains
+  unimplemented SCIENTIFIC functionality. The loss is never silent: `product_material_unspecified` is on the `collision` event and its
+  record for every outcome-v1 path that loses it (remnant, fragments, parcels; the parcel descriptor's `materialProfileId` is null too),
+  and on the STEP response when a legacy `merger` of two different materials loses it (mode `legacy-merge`, e.g. a user adds bodies
+  with materials to a preset, and the H1 merge-only retry), because the `merger` event itself stays byte-exact (D-033). Hit-and-run
+  loses nothing (each remnant keeps its own material; the debris is the target's). A later contact of a material-less product is the
+  `material_unspecified` legacy merge, as D-033 DQ-2 requires. Consequence, stated: a system of mixed materials drops out of the outcome
+  models after its first mixed impact. Tests: `tests/impact/test_product_materials.py`.
+- **H3 repaired.** Parcels now carry a material under the same rule (their descriptor's `materialProfileId` follows it too: before it
+  named the target's profile even for mixed events); the impact state records each body's representation; two parcels aggregate into
+  one parcel (plan 3.9 explicit rule; descriptor mass follows the parcel, no rotation state, no impact site); a parcel-body contact goes
+  through the ordinary pipeline (plan 3.10) with `debris_parcel_contact`; a parcel taking part in a contact is accounted for like a
+  body in the energy partition (uniform sphere of its collision radius, before and after: approximation; excluding it made merges into a
+  parcel appear to create energy and fail validation), and it never gets a rotation state. Effect: debris falling back on its same-material parent no longer strips the
+  parent's material and spin. **Open:** whether rigid-body models (LS12, cratering) should apply to a statistical parcel at all; the
+  plan routes it through the ordinary pipeline, and the warning says so. Tests: `tests/impact/test_product_materials.py`.
+- **H4 — OWNER DECISION (2026-10-28): D-036 stands; NOT repaired, outstanding defect.** The legacy resolver still merges
+  non-touching bodies when one detection pass reports three or more contacts (pinned by
+  `test_legacy_resolver_merges_bodies_that_do_not_touch_in_a_ring_of_six`, golden values unchanged). It affects presets, Orbit Lab, any
+  `legacy-merge` universe and the one-step merge-only retry of H1. `backend/collisions.py` is unchanged by D-069; the retry is pinned to
+  give exactly the legacy-mode result and to restore the configured mode (`tests/impact/test_engine_failure_policy.py`).
+- **M1 repaired.** The create-body form inferred a material from the display `bodyType` (stars as `gas-envelope-hhe`, ice giants as solid
+  `water-ice`), against D-033 DQ-2 (a) and D-029. The default is now "Not specified" and sends no material; an explicit choice is sent as
+  chosen. Test: `frontend/src/components/ui/createBodyMaterial.test.tsx`.
+- **M3 repaired.** Degraded detection is in the step response (warning `collision_detection_degraded`, `detection` summary; absent
+  otherwise), in both modes; the rest of a chunk after a resolution is judged (diagnostic only, integration unchanged). Frontend parses
+  it; no UI notice is shown yet. Tests: `tests/impact/test_detection_visibility.py`, `frontend/src/api/parse.test.ts`.
+- **M2 — OWNER DECISION (2026-10-28): deferred; renderer and motion buffer unchanged (CP-3 / D-053).** Confirmed discrepancy:
+  `MotionBuffer` (D-068) draws bodies at a displayed time about one step interval BEHIND the newest state by design, while
+  `useCollisionEffects` (`UniverseWorkspace.tsx`) is fed the newest state's time (`sim.simulationTimeS`) and positions. User-visible while
+  playing: the flash and cloud start about one step before the drawn bodies touch; debris samples are drawn around each parcel's
+  newest position, ahead of the parcel's own sphere; the cloud is centred on the fixed contact point and grows with that time without
+  an end; on pause the bodies freeze at the last drawn frame and the effects at the newest state, so they stay apart. History view
+  (no buffer) is consistent. Not fixable without the decision: `CollisionEffectInput` carries points and a cloud/flash state already
+  evaluated at one time, so the layer cannot re-evaluate them per frame. Smallest future change (needs a CP-3 boundary amendment):
+  give `CollisionEffectInput` the event time, the cloud's initial radius and speed, the flash lifetime and per-parcel sample offsets
+  with parcel ids (all already in the `VisualEventDescription`), and let `CollisionEffectsLayer` evaluate them in `useFrame` at the
+  buffer's displayed time with the canvas's `DisplayPositions` (no new time source, no new canvas prop; `canvasBoundary.test.ts`
+  pins the contract type, so the amendment is visible). Decision needed: approve that input-shape change (or another) under CP-3.
+- Scientific gaps unchanged and NOT addressed (no sourced model or constants): cratering/ejecta, propagation, iron/ice LS12 targets,
+  projectile erosion, fragment rotation/composition, cross-platform replay tolerance, CP-SCI-1/CP-5. Science remains PROVISIONAL (D-059).
+
+## D-070 — Space Mission Design: spacecraft are particles of the universe's own simulation; stop-on-contact (2026-11-15)
+
+Context: second product pillar (Space Mission Design), built on `checkpoint/collision-engine-repair-2026-10-28` (`75abe67`). Reference:
+`docs/SPACE_MISSION_DESIGN.md`.
+
+- **One simulation.** A spacecraft is a REBOUND particle (`craft-<12 hex>`, `kind`/`bodyType` `spacecraft`) of the universe's
+  `SimulationService`, integrated by IAS15 with everything else. Rejected: a separate propagator for spacecraft (two sources of truth,
+  no interaction with step/reset/snapshot/history, and "planned" and "actual" could never be honestly compared).
+- **Side table, not particle fields.** Propellant, engine, manoeuvre nodes, missions and the halt live in one `SpaceflightBook` of
+  immutable records per universe, copied wherever the engine copies its other side tables (step capture, mutation checkpoint,
+  snapshot, reset, digest). `SimulationService` gains them through `SpaceflightMixin` (`backend/spaceflight/engine.py`) so
+  `simulation.py` grows by hooks only. `backend/spaceflight/` does not import `backend/impact/`.
+- **Burns.** Impulsive: velocity jump + rocket-equation mass at an exact integration target. Finite: REBOUND `additional_forces` with
+  the analytic mass `m0 − ṁ(t − t0)` at IAS15 sub-step times; ignition and cut-off are integration targets. Rejected: fixed
+  sub-stepping of a burn (step-size dependent) and integrating mass as an extra variable (not needed for constant thrust).
+- **IAS15 step criterion.** A universe holding a spacecraft uses PRS23 (as universes with moons already do, D-030): the default global
+  criterion needs ~1e6 steps per simulated day with a low-orbit craft next to slow bodies (measured).
+- **Planner.** Patched conics give only the first guess (and are labelled an estimate); the plan is found by shooting on a private copy
+  of the universe's REBOUND simulation (1-D root find on the signed periapsis radius against departure time). Supported geometry is
+  deliberately narrow (planet parking orbit → that planet's moon); everything else returns `unsupported` with the reason. Rejected:
+  presenting a patched-conic or Lambert solution as the trajectory (it misses the Moon by thousands of km in the N-body simulation).
+- **Missions are judged on the actual state** after every committed step (bound orbit, clear of the surface, apsides within tolerance,
+  inside the SOI, sustained for one revolution). Plan-versus-simulation agreement is measured at each node against explicit tolerances
+  (1 km, 1 m/s) and reported.
+- **Collision policy of this phase: stop, report, keep a consistent state.** New collision mode `stop-on-contact` (third value of
+  `CollisionMode`); any contact that involves a spacecraft stops the simulation **in every mode**. The system is put back to first
+  contact with the existing `refine_contact`; a `contact` event and `halt` are published; steps are refused (409 `simulation_halted`)
+  until reset, snapshot restore, or removal/edit of one of the pair. No collision physics was added or repaired; the outcome engine is
+  untouched apart from the mode name.
+- **RESOLVED by D-071 (owner decision, 2026-11-16): every universe stops on contact.** As first delivered it read: OWNER DECISION
+  NEEDED, default collision mode of existing universes. Left unchanged on purpose: sandbox `outcome-v1`, existing
+  presets and Orbit Lab `legacy-merge` (D-045, D-060, D-067 and their tests pin this, and the task forbids weakening existing tests).
+  `stop-on-contact` is used by the new `earth-moon-j2000` preset and by universes created with `collisionMode: "stop-on-contact"`.
+  Making it the default everywhere is a change of `SANDBOX_CONFIG`/the preset default plus deliberate updates of the tests that pin
+  merges and outcomes.
+- **Orbit reference plane** is the simulation's x-y plane (ecliptic in the presets); bodies have no spin axis, so planet-equatorial
+  inclinations are not available. Stated in the UI and the docs.
+- **Frontend.** No integrator in the browser (unchanged rule): conics are drawn from backend elements, flown paths from recorded
+  positions, the planned path from the planner's samples; all body-relative. One new canvas prop (`spaceflight`), visible in
+  `canvasBoundary.test.ts` (CP-3 amendment, additive).
+- **Independent review before the PR.** A separate review pass over the backend diff reported 15 findings (9 reproduced): 13 fixed and 1 reduced,
+  with regression tests (`tests/spaceflight/test_review_fixes.py`), 1 documented (PRS23 step collapse on exactly collinear head-on
+  configurations, the price of the step criterion a low orbit needs). Summary in `docs/SPACE_MISSION_DESIGN.md` §8a.
+- Verification and measured tolerances: `docs/SPACE_MISSION_DESIGN.md` §7; `tests/spaceflight/`,
+  `tests/validation/test_spaceflight_validation.py`, `frontend/e2e/mission.real-backend.e2e.mjs`.
+
+## D-071 — Owner decision: every collision stops the simulation; the PRS23 step collapse is fixed (2026-11-16)
+
+Owner instruction after reviewing the D-070 handoff. Supersedes D-045 (sandbox `outcome-v1`), D-060 and D-067 (presets and Orbit
+Lab `legacy-merge`) as far as the collision mode of a universe is concerned.
+
+- **Policy.** Stop-on-contact is the collision behaviour of every universe the application creates: the startup sandbox, new
+  sandboxes, all presets, Orbit Lab baseline and modified runs, derived engines. `CollisionConfig()` and `SimulationService()`
+  default to it (`DEFAULT_MODE`, `SimulationService.DEFAULT_CONFIG`); `create_preset_universe`, `create_universe` and `orbit_lab`
+  construct it; `collisionMode` in a request accepts only `"stop-on-contact"`. No particle fragmentation, debris, ejecta or
+  collision aftermath exists on the active path.
+- **The merge resolver and the collision-outcome engine are dormant, not deleted.** `backend/impact/`, `MergeResolver`, the
+  collision-record routes, the collision inspector and effects in the frontend remain in the tree and unreachable: nothing the
+  application does can select `legacy-merge` or `outcome-v1`. Reason for keeping them: the instruction was to remove them from the
+  active collision path, deleting about 4,300 lines of engine and its 858 tests is a step
+  the owner did not ask for, and a later collision phase can start from tested code. **Open for the owner:** delete them, or keep
+  them.
+- **Tests.** (a) 55 existing test functions (67 cases) that pin merging or collision outcomes through an engine created without a configuration carry
+  the marker `dormant_collisions`: for them only, the engine default is `outcome-v1`, as when they were written
+  (`tests/conftest.py`). Their assertions are unchanged. (b) The tests that pinned the old defaults are rewritten to pin the policy
+  (`tests/impact/test_mode_defaults.py`, two tests of `test_contracts.py`, `test_snapshots.py`, `test_api_simulation.py`, the
+  live-server journey, two spaceflight tests). (c) New `tests/test_collision_policy.py`: the active path against closed forms
+  (Kepler and free-fall contact times to 1e-8 / 1e-9, fast and near-relativistic passes, grazing geometry, several pairs, a
+  converging ring, no aftermath with materials and spin, presets, resolve and continue, the API). (d) The real-backend collision
+  journey (`npm run e2e:collision`) now drives a contact stop through the UI.
+- **H4 of D-069** (the legacy resolver could merge bodies that do not touch when three or more contacts were reported in one pass)
+  can no longer occur in the application; it remains a defect of the dormant resolver.
+- **PRS23 step collapse (the limitation recorded under D-070).** Root cause, from REBOUND `src/integrator_ias15.c`: the PRS23
+  timescale of a particle, `tau^2 = 2|a|^2 / (|j|^2 + |a||s|)`, is the time left until a zero of that particle's acceleration, so the
+  step shrinks geometrically towards the zero and never passes it. Reached on exactly collinear configurations (two bodies closing
+  head-on along the line through a third; three masses on a line). Fix: `StepCollapseGuard` (`backend/collisions.py`) lets the
+  GLOBAL criterion choose 32 steps once PRS23 has driven the step below 1e-3 of the fastest conceivable contact-crossing time (or
+  64 ulp of the time variable), then PRS23 resumes. Every step is still chosen by a valid IAS15 error criterion; above the
+  threshold nothing changes (existing golden-value tests pass unchanged; zero hand-overs on the reference lunar mission). Rejected:
+  REBOUND's `min_dt` floor (it also gets the reproduction through, in 70 to 21,000 steps depending on the floor, but a floor is a
+  step no error criterion asked for: one high enough to be efficient can bind in a legitimate fast close approach, one low enough
+  to be safe crawls through the region where the acceleration is round-off noise); selecting GLOBAL for universes with a spacecraft (a million steps per simulated
+  day); AARSETH85 as the standing criterion (it changes every existing trajectory at round-off level). The same guard also cures
+  the stall of three masses at rest on a line that D-030 / `select_ias15` avoid by choosing GLOBAL. The planner's copies carry the
+  guard and a budget stop. Tests: `tests/spaceflight/test_step_collapse.py`.
+- **PR structure.** PR #27 is retargeted from `main` to `checkpoint/collision-engine-repair-2026-10-28`, so it contains the
+  mission-design work only; the checkpoint's own content reaches `main` separately, when the owner decides.
